@@ -84,24 +84,48 @@ def my_dashboard():
 @dashboards_bp.route("/dashboard/manufacturer")
 @role_required(ROLE_MANUFACTURER)
 def manufacturer_dashboard():
-    return render_template("dashboards/manufacturer_dashboard.html")
+    return _business_dashboard("dashboards/manufacturer_dashboard.html")
 
 
 @dashboards_bp.route("/dashboard/distributor")
 @role_required(ROLE_DISTRIBUTOR)
 def distributor_dashboard():
-    return render_template("dashboards/distributor_dashboard.html")
+    return _business_dashboard("dashboards/distributor_dashboard.html")
 
 
 @dashboards_bp.route("/dashboard/dealer")
 @role_required(ROLE_DEALER)
 def dealer_dashboard():
-    return render_template("dashboards/dealer_dashboard.html")
+    return _business_dashboard("dashboards/dealer_dashboard.html")
+
+
+def _business_dashboard(template):
+    from modules.activity import recent_for_user
+    from modules.workspace import dashboard_context
+
+    return render_template(
+        template,
+        activities=recent_for_user(current_user.id, current_user.created_at),
+        **dashboard_context(current_user.role),
+    )
 
 
 @dashboards_bp.route("/dashboard/admin")
 @role_required(ROLE_ADMIN)
 def admin_dashboard():
-    from modules.user_management import status_counts
+    from modules.activity import recent_account_events
+    from modules.user_management import (
+        pending_users,
+        recent_registrations,
+        role_counts,
+        status_counts,
+    )
 
-    return render_template("dashboards/admin_dashboard.html", counts=status_counts())
+    return render_template(
+        "dashboards/admin_dashboard.html",
+        counts=status_counts(),
+        role_counts=role_counts(),
+        pending_users=pending_users(),
+        recent_registrations=recent_registrations(),
+        account_events=recent_account_events(),
+    )

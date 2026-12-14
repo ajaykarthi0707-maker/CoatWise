@@ -1,6 +1,6 @@
 {% extends "dashboards/_layout.html" %}
 {% block title %}Manufacturer Dashboard{% endblock %}
 {% block content %}
-{% with icon = 'buildings' %}{% include "dashboards/_welcome.html" %}{% endwith %}
-<p class="cw-phase-note"><i class="bi bi-info-circle" aria-hidden="true"></i> Manufacturer modules will be added in the next phase.</p>
+{% with icon = workspace_icon %}{% include "dashboards/_welcome.html" %}{% endwith %}
+{% include "dashboards/_business_body.html" %}
 {% endblock %}

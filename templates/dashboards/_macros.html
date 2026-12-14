@@ -1,0 +1,54 @@
+{# Shared dashboard pieces, used by all four roles. #}
+
+{% macro stat_card(label, value, icon, tone='', href=None, note=None) %}
+{% set classes = 'cw-tile' ~ (' cw-tile-' ~ tone if tone else '') %}
+{% if href %}<a class="{{ classes }} cw-tile-link" href="{{ href }}">{% else %}<div class="{{ classes }}">{% endif %}
+    <span class="cw-tile-icon"><i class="bi bi-{{ icon }}" aria-hidden="true"></i></span>
+    <span class="cw-tile-body">
+        <span class="cw-tile-label">{{ label }}</span>
+        <span class="cw-tile-value">{{ value }}</span>
+        {% if note %}<span class="cw-tile-note">{{ note }}</span>{% endif %}
+    </span>
+{% if href %}</a>{% else %}</div>{% endif %}
+{% endmacro %}
+
+{% macro status_badge(status) %}
+<span class="cw-status cw-status-{{ status|lower }}">{{ status }}</span>
+{% endmacro %}
+
+{# rows: label, detail, created_at, icon; optional full_name / company_name / user_id #}
+{% macro activity_list(rows, empty='No activity recorded yet.') %}
+{% if rows %}
+<ul class="cw-activity">
+    {% for row in rows %}
+    <li>
+        <span class="cw-activity-icon"><i class="bi bi-{{ row.icon }}" aria-hidden="true"></i></span>
+        <span class="cw-activity-body">
+            {% if row.full_name %}
+            <a class="cw-link" href="{{ url_for('user_management.user_detail', user_id=row.user_id) }}">{{ row.full_name }}</a>
+            <span class="cw-activity-company">{{ row.company_name }}</span>
+            {% endif %}
+            <span class="cw-activity-label">{{ row.label }}{% if row.detail %} <span class="cw-activity-detail">({{ row.detail }})</span>{% endif %}</span>
+            <time datetime="{{ row.created_at.isoformat() }}">{{ row.created_at.strftime('%d %b %Y, %H:%M') }}</time>
+        </span>
+    </li>
+    {% endfor %}
+</ul>
+{% else %}
+<p class="cw-empty cw-empty-sm"><i class="bi bi-clock-history" aria-hidden="true"></i> {{ empty }}</p>
+{% endif %}
+{% endmacro %}
+
+{# The signed-in user's own profile and company details. #}
+{% macro profile_details(user) %}
+<dl class="row cw-details mb-0">
+    <dt class="col-sm-4">Full Name</dt><dd class="col-sm-8">{{ user.full_name }}</dd>
+    <dt class="col-sm-4">Email Address</dt><dd class="col-sm-8">{{ user.email }}</dd>
+    <dt class="col-sm-4">Phone Number</dt><dd class="col-sm-8">{{ user.phone }}</dd>
+    <dt class="col-sm-4">Company Name</dt><dd class="col-sm-8">{{ user.company_name }}</dd>
+    <dt class="col-sm-4">Company Address</dt><dd class="col-sm-8 cw-prewrap">{{ user.company_address }}</dd>
+    <dt class="col-sm-4">Role</dt><dd class="col-sm-8">{{ user.role_label }}</dd>
+    <dt class="col-sm-4">Account Status</dt><dd class="col-sm-8">{{ status_badge(user.account_status) }}</dd>
+    <dt class="col-sm-4">Registered On</dt><dd class="col-sm-8">{{ user.created_at.strftime('%d %b %Y, %H:%M') }}</dd>
+</dl>
+{% endmacro %}

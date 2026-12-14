@@ -5,6 +5,14 @@
 Phase 1: authentication, registration and role-based access control for four
 roles (Manufacturer, Distributor, Dealer, Admin), backed by MySQL.
 
+Phase 2: a dashboard for each role, admin user management with search and
+filters, and profile pages (edit profile, change password) for every user.
+The manufacturing, ordering, inventory and Paint Passport modules are
+placeholders until their own phases.
+
+> **Upgrading from Phase 1:** run `flask --app app init-db` once. It adds the
+> new `activity_log` table and leaves existing data untouched.
+
 ## Requirements
 
 - Python 3.10 or newer
@@ -51,8 +59,8 @@ or run the SQL yourself:
 mysql -u root -p -e "source database/schema.sql"
 ```
 
-Both create the `coatwise_db` database with the `users` and `login_attempts`
-tables. The commands are safe to run again.
+Both create the `coatwise_db` database with the `users`, `login_attempts` and
+`activity_log` tables. The commands are safe to run again.
 
 ### 4. Create the first Admin account
 
@@ -83,7 +91,11 @@ Open <http://127.0.0.1:5000>.
 | Distributor dashboard | `/dashboard/distributor` |
 | Dealer dashboard | `/dashboard/dealer` |
 | Admin dashboard | `/dashboard/admin` |
-| Admin user management | `/admin/users` |
+| Admin user management (search: `?q=`, `?role=`, `?status=`) | `/admin/users` |
+| My profile / edit / change password | `/profile`, `/profile/edit`, `/profile/password` |
+| Manufacturer placeholder modules | `/manufacturer/<module>` |
+| Distributor placeholder modules | `/distributor/<module>` |
+| Dealer placeholder modules | `/dealer/<module>` |
 
 1. A business registers and is saved with status `PENDING`.
 2. The Admin logs in, opens **User Management**, and approves or rejects it.
@@ -108,7 +120,9 @@ once. Set `APP_BASE_URL` in production so links always use your real address.
 
 ## Running the tests
 
-The tests cover the 18 Phase 1 scenarios and run against a real MySQL server,
+The tests cover the 18 Phase 1 scenarios (`tests/test_phase1.py`) and the
+Phase 2 dashboards, user management, profiles and access rules
+(`tests/test_phase2.py`). They run against a real MySQL server,
 in a separate `coatwise_test_db` database that is created automatically and
 emptied before each test. Your `coatwise_db` data is not touched.
 
@@ -131,6 +145,9 @@ python -m pytest -v
   idle, and a new session is issued at login. Set `SESSION_COOKIE_SECURE=true`
   once the site runs on HTTPS.
 - Forgot-password answers identically whether or not the email exists.
+- Profile forms update only the signed-in user's own name and phone; email,
+  company details, role and account status are never read from them.
+- Changing a password needs the current password and signs out other devices.
 
 ## Project structure
 
@@ -145,9 +162,12 @@ CoatWise/
 ├── modules/
 │   ├── authentication.py   login, logout, forgot/reset password
 │   ├── registration.py     registration and validation
-│   ├── user_management.py  admin user management
-│   └── role_management.py  roles, @role_required, dashboards
-├── templates/              login, register, password pages, dashboards, admin
+│   ├── user_management.py  admin user management, search, statistics
+│   ├── role_management.py  roles, @role_required, dashboards
+│   ├── workspace.py        dashboard content, sidebar, placeholder modules
+│   ├── profile.py          view/edit profile, change password
+│   └── activity.py         activity log ("recent activity")
+├── templates/              login, register, password pages, dashboards, admin, profile
 ├── static/                 css, js, images
 └── tests/                  functional tests
 ```

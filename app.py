@@ -1,6 +1,7 @@
 """CoatWise - Smart Paint Manufacturing & Supply Chain Management.
 
 Phase 1: authentication, registration and role-based access control.
+Phase 2: role-based dashboards, admin user management and user profiles.
 
 Run:            flask --app app run --debug
 Create tables:  flask --app app init-db
@@ -22,7 +23,9 @@ from modules.role_management import (
     dashboards_bp,
     role_label,
 )
-from modules.user_management import user_management_bp
+from modules.profile import profile_bp
+from modules.user_management import pending_count, user_management_bp
+from modules.workspace import sidebar_nav, workspace_bp
 
 csrf = CSRFProtect()
 
@@ -48,8 +51,12 @@ def create_app(test_config=None):
     app.register_blueprint(registration_bp)
     app.register_blueprint(dashboards_bp)
     app.register_blueprint(user_management_bp)
+    app.register_blueprint(profile_bp)
+    app.register_blueprint(workspace_bp)
 
     app.jinja_env.filters["role_label"] = role_label
+    app.jinja_env.globals["sidebar_nav"] = sidebar_nav
+    app.jinja_env.globals["pending_approvals"] = pending_count
 
     @app.context_processor
     def inject_globals():

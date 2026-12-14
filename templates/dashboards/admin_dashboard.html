@@ -1,36 +1,126 @@
 {% extends "dashboards/_layout.html" %}
+{% from "dashboards/_macros.html" import stat_card, status_badge, activity_list %}
 {% block title %}Admin Dashboard{% endblock %}
 {% block content %}
 {% with icon = 'shield-lock' %}{% include "dashboards/_welcome.html" %}{% endwith %}
 
-<section class="cw-panel">
-    <div class="cw-panel-head">
-        <h2>Registrations</h2>
-        <a class="btn cw-btn-primary btn-sm" href="{{ url_for('user_management.users') }}">
-            <i class="bi bi-people me-1" aria-hidden="true"></i>Manage Users
-        </a>
-    </div>
-    <div class="row g-3">
-        <div class="col-6 col-lg-3">
-            <a class="cw-stat cw-stat-pending" href="{{ url_for('user_management.users', status='PENDING') }}">
-                <span class="cw-stat-value">{{ counts.PENDING }}</span><span class="cw-stat-label">Pending approval</span>
-            </a>
-        </div>
-        <div class="col-6 col-lg-3">
-            <a class="cw-stat cw-stat-approved" href="{{ url_for('user_management.users', status='APPROVED') }}">
-                <span class="cw-stat-value">{{ counts.APPROVED }}</span><span class="cw-stat-label">Approved</span>
-            </a>
-        </div>
-        <div class="col-6 col-lg-3">
-            <a class="cw-stat cw-stat-rejected" href="{{ url_for('user_management.users', status='REJECTED') }}">
-                <span class="cw-stat-value">{{ counts.REJECTED }}</span><span class="cw-stat-label">Rejected</span>
-            </a>
-        </div>
-        <div class="col-6 col-lg-3">
-            <a class="cw-stat cw-stat-inactive" href="{{ url_for('user_management.users', status='INACTIVE') }}">
-                <span class="cw-stat-value">{{ counts.INACTIVE }}</span><span class="cw-stat-label">Inactive</span>
-            </a>
-        </div>
-    </div>
+<section class="cw-tiles" aria-label="Registered users">
+    {{ stat_card('Total registered users', counts.TOTAL, 'people', href=url_for('user_management.users')) }}
+    {{ stat_card('Manufacturers', role_counts.MANUFACTURER, 'buildings', href=url_for('user_management.users', role='MANUFACTURER')) }}
+    {{ stat_card('Distributors', role_counts.DISTRIBUTOR, 'truck', href=url_for('user_management.users', role='DISTRIBUTOR')) }}
+    {{ stat_card('Dealers', role_counts.DEALER, 'shop', href=url_for('user_management.users', role='DEALER')) }}
 </section>
+
+<section class="cw-tiles" aria-label="Account status">
+    {{ stat_card('Pending approval', counts.PENDING, 'hourglass-split', tone='pending', href=url_for('user_management.users', status='PENDING')) }}
+    {{ stat_card('Approved users', counts.APPROVED, 'check-circle', tone='approved', href=url_for('user_management.users', status='APPROVED')) }}
+    {{ stat_card('Rejected users', counts.REJECTED, 'x-circle', tone='rejected', href=url_for('user_management.users', status='REJECTED')) }}
+    {{ stat_card('Deactivated users', counts.INACTIVE, 'pause-circle', tone='inactive', href=url_for('user_management.users', status='INACTIVE')) }}
+</section>
+
+<div class="row g-3">
+    <div class="{{ 'col-xl-7' if counts.TOTAL else 'col-12' }}">
+        <section class="cw-panel cw-panel-flush h-100">
+            <div class="cw-panel-head cw-panel-head-pad">
+                <h2>Pending approval requests</h2>
+                <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('user_management.users', status='PENDING') }}">View all</a>
+            </div>
+            {% if pending_users %}
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead>
+                        <tr><th>Applicant</th><th>Requested Role</th><th>Registered</th><th>Actions</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for user in pending_users %}
+                        <tr>
+                            <td>
+                                <a class="cw-link" href="{{ url_for('user_management.user_detail', user_id=user.id) }}">{{ user.full_name }}</a>
+                                <span class="cw-cell-sub">{{ user.company_name }}</span>
+                            </td>
+                            <td>{{ user.role|role_label }}</td>
+                            <td class="text-nowrap">{{ user.created_at.strftime('%d %b %Y') }}</td>
+                            <td class="text-nowrap">{% with return_to = 'dashboard' %}{% include "admin/_actions.html" %}{% endwith %}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="cw-empty"><i class="bi bi-check2-all" aria-hidden="true"></i> No registrations are waiting for approval.</p>
+            {% endif %}
+        </section>
+    </div>
+
+    {% if counts.TOTAL %}
+    <div class="col-xl-5">
+        <section class="cw-panel h-100">
+            <div class="cw-panel-head"><h2>Users by role</h2></div>
+            <div class="cw-chart-box">
+                <canvas data-chart-values='{{ [role_counts.MANUFACTURER, role_counts.DISTRIBUTOR, role_counts.DEALER]|tojson }}'
+                        data-chart-labels='{{ ["Manufacturers", "Distributors", "Dealers"]|tojson }}'
+                        data-chart-tone="navy" role="img"
+                        aria-label="Users by role: {{ role_counts.MANUFACTURER }} manufacturers, {{ role_counts.DISTRIBUTOR }} distributors, {{ role_counts.DEALER }} dealers."></canvas>
+            </div>
+            <div class="cw-panel-head cw-panel-head-gap"><h2>Users by account status</h2></div>
+            <div class="cw-chart-box">
+                <canvas data-chart-values='{{ [counts.PENDING, counts.APPROVED, counts.REJECTED, counts.INACTIVE]|tojson }}'
+                        data-chart-labels='{{ ["Pending", "Approved", "Rejected", "Deactivated"]|tojson }}'
+                        data-chart-tone="teal" role="img"
+                        aria-label="Users by account status: {{ counts.PENDING }} pending, {{ counts.APPROVED }} approved, {{ counts.REJECTED }} rejected, {{ counts.INACTIVE }} deactivated."></canvas>
+            </div>
+        </section>
+    </div>
+    {% endif %}
+</div>
+
+<div class="row g-3">
+    <div class="col-xl-7">
+        <section class="cw-panel cw-panel-flush h-100">
+            <div class="cw-panel-head cw-panel-head-pad">
+                <h2>Recent registrations</h2>
+                <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('user_management.users') }}">
+                    <i class="bi bi-people" aria-hidden="true"></i> Manage users
+                </a>
+            </div>
+            {% if recent_registrations %}
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead>
+                        <tr><th>User</th><th>Role</th><th>Registered</th><th>Status</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for user in recent_registrations %}
+                        <tr>
+                            <td>
+                                <a class="cw-link" href="{{ url_for('user_management.user_detail', user_id=user.id) }}">{{ user.full_name }}</a>
+                                <span class="cw-cell-sub">{{ user.company_name }}</span>
+                            </td>
+                            <td>{{ user.role|role_label }}</td>
+                            <td class="text-nowrap">{{ user.created_at.strftime('%d %b %Y, %H:%M') }}</td>
+                            <td>{{ status_badge(user.account_status) }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="cw-empty"><i class="bi bi-inbox" aria-hidden="true"></i> No users have registered yet.</p>
+            {% endif %}
+        </section>
+    </div>
+    <div class="col-xl-5">
+        <section class="cw-panel h-100">
+            <div class="cw-panel-head"><h2>Recent account activity</h2></div>
+            {{ activity_list(account_events, empty='No approvals, rejections or account changes yet.') }}
+        </section>
+    </div>
+</div>
+{% endblock %}
+{% block scripts %}
+{% if counts.TOTAL %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"
+        integrity="sha384-Sse/HDqcypGpyTDpvZOJNnG0TT3feGQUkF9H+mnRvic+LjR+K1NhTt8f51KIQ3v3" crossorigin="anonymous"></script>
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+{% endif %}
 {% endblock %}

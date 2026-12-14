@@ -1,0 +1,37 @@
+{% extends "dashboards/_layout.html" %}
+{% from "dashboards/_macros.html" import activity_list, profile_details, status_badge %}
+{% block title %}My Profile{% endblock %}
+{% block content %}
+<div class="cw-page-head">
+    <div>
+        <p class="cw-eyebrow">Account</p>
+        <h1>My Profile</h1>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        <a class="btn cw-btn-primary btn-sm" href="{{ url_for('profile.edit') }}"><i class="bi bi-pencil-square me-1" aria-hidden="true"></i>Edit Profile</a>
+        <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('profile.change_password') }}"><i class="bi bi-key" aria-hidden="true"></i> Change Password</a>
+    </div>
+</div>
+
+<div class="row g-3">
+    <div class="col-xl-7">
+        <section class="cw-panel h-100">
+            <div class="cw-panel-head">
+                <h2>Profile &amp; company details</h2>
+                {{ status_badge(current_user.account_status) }}
+            </div>
+            {{ profile_details(current_user) }}
+            <p class="cw-panel-note">
+                <i class="bi bi-lock" aria-hidden="true"></i>
+                Your email address, company details, role and account status can be changed only by the administrator.
+            </p>
+        </section>
+    </div>
+    <div class="col-xl-5">
+        <section class="cw-panel h-100">
+            <div class="cw-panel-head"><h2>Recent activity</h2></div>
+            {{ activity_list(activities) }}
+        </section>
+    </div>
+</div>
+{% endblock %}

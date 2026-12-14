@@ -1,4 +1,5 @@
 {% extends "dashboards/_layout.html" %}
+{% from "dashboards/_macros.html" import activity_list %}
 {% block title %}{{ user.full_name }}{% endblock %}
 {% block content %}
 <div class="cw-page-head">
@@ -26,9 +27,10 @@
 <section class="cw-panel">
     <div class="cw-panel-head"><h2>Actions</h2></div>
     <div class="d-flex flex-wrap align-items-center gap-3">
-        <div>{% with return_status = '' %}{% include "admin/_actions.html" %}{% endwith %}</div>
+        <div>{% with return_to = 'detail' %}{% include "admin/_actions.html" %}{% endwith %}</div>
         <form method="post" action="{{ url_for('user_management.assign_role', user_id=user.id) }}" class="d-flex align-items-center gap-2">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="return_to" value="detail">
             <label for="role" class="form-label mb-0">Assign role</label>
             <select name="role" id="role" class="form-select form-select-sm w-auto">
                 {% for role in business_roles %}
@@ -38,5 +40,10 @@
             <button type="submit" class="btn btn-sm cw-btn-action cw-btn-neutral">Save</button>
         </form>
     </div>
+</section>
+
+<section class="cw-panel">
+    <div class="cw-panel-head"><h2>Recent activity</h2></div>
+    {{ activity_list(activities) }}
 </section>
 {% endblock %}

@@ -1,0 +1,50 @@
+{% extends "dashboards/_layout.html" %}
+{% block title %}Edit Profile{% endblock %}
+{% macro invalid(field) %}{{ 'is-invalid' if errors.get(field) }}{% endmacro %}
+{% macro feedback(field, fallback) %}<div class="invalid-feedback">{{ errors.get(field) or fallback }}</div>{% endmacro %}
+{% block content %}
+<div class="cw-page-head">
+    <div>
+        <p class="cw-eyebrow"><a class="cw-link" href="{{ url_for('profile.view') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> My Profile</a></p>
+        <h1>Edit Profile</h1>
+    </div>
+</div>
+
+<section class="cw-panel cw-form-panel">
+    <form method="post" action="{{ url_for('profile.edit') }}" class="needs-validation" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label for="full_name" class="form-label">Full Name</label>
+                <input type="text" class="form-control {{ invalid('full_name') }}" id="full_name" name="full_name"
+                       value="{{ form.full_name }}" autocomplete="name" maxlength="120" required>
+                {{ feedback('full_name', 'Full name is required.') }}
+            </div>
+            <div class="col-md-6">
+                <label for="phone" class="form-label">Phone Number</label>
+                <input type="tel" class="form-control {{ invalid('phone') }}" id="phone" name="phone"
+                       value="{{ form.phone }}" autocomplete="tel" maxlength="20"
+                       pattern="^\+?[0-9\s\-().]{10,20}$" required>
+                {{ feedback('phone', 'Please enter a valid phone number (10 to 15 digits).') }}
+            </div>
+        </div>
+
+        <h2 class="cw-form-subhead">Registered details <span>(read only)</span></h2>
+        <dl class="row cw-details">
+            <dt class="col-sm-4">Email Address</dt><dd class="col-sm-8">{{ current_user.email }}</dd>
+            <dt class="col-sm-4">Company Name</dt><dd class="col-sm-8">{{ current_user.company_name }}</dd>
+            <dt class="col-sm-4">Company Address</dt><dd class="col-sm-8 cw-prewrap">{{ current_user.company_address }}</dd>
+            <dt class="col-sm-4">Role</dt><dd class="col-sm-8">{{ current_user.role_label }}</dd>
+        </dl>
+        <p class="cw-panel-note">
+            <i class="bi bi-lock" aria-hidden="true"></i>
+            These details can be changed only by the administrator.
+        </p>
+
+        <div class="d-flex flex-wrap gap-2 mt-3">
+            <button type="submit" class="btn cw-btn-primary btn-sm">Save changes</button>
+            <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('profile.view') }}">Cancel</a>
+        </div>
+    </form>
+</section>
+{% endblock %}

@@ -43,3 +43,24 @@ CREATE TABLE IF NOT EXISTS login_attempts (
     KEY idx_attempts_email_time (email, attempted_at),
     KEY idx_attempts_ip_time (ip_address, attempted_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  activity_log  (Phase 2: "recent activity" on dashboards)
+--  user_id  = the account the event is about
+--  actor_id = who did it; NULL when the user acted on their own account
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS activity_log (
+    id         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    user_id    INT UNSIGNED NOT NULL,
+    actor_id   INT UNSIGNED NULL,
+    action     VARCHAR(40)  NOT NULL,
+    detail     VARCHAR(255) NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_activity_user_time (user_id, created_at),
+    KEY idx_activity_time (created_at),
+    CONSTRAINT fk_activity_user FOREIGN KEY (user_id)
+        REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_activity_actor FOREIGN KEY (actor_id)
+        REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

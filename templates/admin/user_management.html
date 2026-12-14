@@ -1,6 +1,7 @@
 {% extends "dashboards/_layout.html" %}
 {% block title %}User Management{% endblock %}
 {% block content %}
+{% set filtered = status_filter or role_filter or q %}
 <div class="cw-page-head">
     <div>
         <p class="cw-eyebrow">Administration</p>
@@ -8,12 +9,41 @@
     </div>
 </div>
 
-<ul class="nav cw-filter">
-    <li><a class="{{ 'active' if not status_filter }}" href="{{ url_for('user_management.users') }}">All <span>{{ counts.TOTAL }}</span></a></li>
+<form method="get" action="{{ url_for('user_management.users') }}" class="cw-panel cw-search" role="search">
+    {% if status_filter %}<input type="hidden" name="status" value="{{ status_filter }}">{% endif %}
+    <div class="cw-search-field">
+        <label for="q" class="form-label">Search</label>
+        <div class="input-group cw-input">
+            <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+            <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="100"
+                   placeholder="Name, email, company or role">
+        </div>
+    </div>
+    <div class="cw-search-role">
+        <label for="role_filter" class="form-label">Role</label>
+        <select class="form-select" id="role_filter" name="role">
+            <option value="">All roles</option>
+            {% for role in business_roles %}
+            <option value="{{ role }}" {{ 'selected' if role_filter == role }}>{{ role_labels[role] }}</option>
+            {% endfor %}
+        </select>
+    </div>
+    <div class="cw-search-buttons">
+        <button type="submit" class="btn cw-btn-primary btn-sm"><i class="bi bi-search me-1" aria-hidden="true"></i>Search</button>
+        {% if filtered %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('user_management.users') }}">Clear</a>{% endif %}
+    </div>
+</form>
+
+<ul class="nav cw-filter" aria-label="Filter by account status">
+    <li><a class="{{ 'active' if not status_filter }}" href="{{ url_for('user_management.users', role=role_filter or None, q=q or None) }}">All <span>{{ counts.TOTAL }}</span></a></li>
     {% for st in ('PENDING', 'APPROVED', 'REJECTED', 'INACTIVE') %}
-    <li><a class="{{ 'active' if status_filter == st }}" href="{{ url_for('user_management.users', status=st) }}">{{ st.title() }} <span>{{ counts[st] }}</span></a></li>
+    <li><a class="{{ 'active' if status_filter == st }}" href="{{ url_for('user_management.users', status=st, role=role_filter or None, q=q or None) }}">{{ st.title() }} <span>{{ counts[st] }}</span></a></li>
     {% endfor %}
 </ul>
+
+{% if filtered %}
+<p class="cw-result-count" aria-live="polite">{{ users|length }} user{{ 's' if users|length != 1 }} found.</p>
+{% endif %}
 
 <section class="cw-panel cw-panel-flush">
     {% if users %}
@@ -44,6 +74,8 @@
                         <form method="post" action="{{ url_for('user_management.assign_role', user_id=user.id) }}" class="cw-role-form">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <input type="hidden" name="return_status" value="{{ status_filter }}">
+                            <input type="hidden" name="return_role" value="{{ role_filter }}">
+                            <input type="hidden" name="return_q" value="{{ q }}">
                             <select name="role" class="form-select form-select-sm" aria-label="Role for {{ user.full_name }}" data-autosubmit>
                                 {% for role in business_roles %}
                                 <option value="{{ role }}" {{ 'selected' if user.role == role }}>{{ role_labels[role] }}</option>
@@ -55,7 +87,7 @@
                     <td class="text-nowrap">{{ user.created_at.strftime('%d %b %Y') }}</td>
                     <td><span class="cw-status cw-status-{{ user.account_status|lower }}">{{ user.account_status }}</span></td>
                     <td class="text-nowrap">
-                        {% with return_status = status_filter %}{% include "admin/_actions.html" %}{% endwith %}
+                        {% with return_status = status_filter, return_role = role_filter, return_q = q %}{% include "admin/_actions.html" %}{% endwith %}
                         <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('user_management.user_detail', user_id=user.id) }}">
                             <i class="bi bi-eye" aria-hidden="true"></i> View
                         </a>
@@ -65,8 +97,10 @@
             </tbody>
         </table>
     </div>
+    {% elif filtered %}
+    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No users match these filters.</p>
     {% else %}
-    <p class="cw-empty"><i class="bi bi-inbox" aria-hidden="true"></i> No users {{ 'with status ' ~ status_filter.title() if status_filter else 'have registered yet' }}.</p>
+    <p class="cw-empty"><i class="bi bi-inbox" aria-hidden="true"></i> No users have registered yet.</p>
     {% endif %}
 </section>
 {% endblock %}

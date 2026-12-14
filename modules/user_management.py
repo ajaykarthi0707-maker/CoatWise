@@ -1,8 +1,18 @@
 """Admin-only user management: review, approve, reject, activate, deactivate
 and assign business roles."""
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+from flask_login import current_user
 
 from database.db import execute, query_all, query_one
+from modules.activity import (
+    ACTION_ACTIVATED,
+    ACTION_APPROVED,
+    ACTION_DEACTIVATED,
+    ACTION_REJECTED,
+    ACTION_ROLE_CHANGED,
+    log_activity,
+    recent_for_user,
+)
 from modules.role_management import (
     BUSINESS_ROLES,
     ROLE_ADMIN,
@@ -37,6 +47,15 @@ STATUS_ACTIONS = {
     "deactivate": ((STATUS_APPROVED,), STATUS_INACTIVE, "has been deactivated."),
 }
 
+ACTION_FOR_STATUS_CHANGE = {
+    "approve": ACTION_APPROVED,
+    "reject": ACTION_REJECTED,
+    "activate": ACTION_ACTIVATED,
+    "deactivate": ACTION_DEACTIVATED,
+}
+
+SEARCH_MAX_LENGTH = 100
+
 
 def status_counts():
     """Number of non-admin users in each account status."""
@@ -52,6 +71,48 @@ def status_counts():
     return counts
 
 
+def role_counts():
+    """Number of registered users in each business role (any status)."""
+    counts = dict.fromkeys(BUSINESS_ROLES, 0)
+    rows = query_all(
+        "SELECT role, COUNT(*) AS n FROM users WHERE role <> %s GROUP BY role",
+        (ROLE_ADMIN,),
+    )
+    for row in rows:
+        counts[row["role"]] = row["n"]
+    return counts
+
+
+def pending_count():
+    return query_one(
+        "SELECT COUNT(*) AS n FROM users WHERE role <> %s AND account_status = %s",
+        (ROLE_ADMIN, STATUS_PENDING),
+    )["n"]
+
+
+def pending_users(limit=5):
+    """Oldest registrations still waiting for a decision."""
+    return query_all(
+        f"SELECT {_USER_COLUMNS} FROM users WHERE role <> %s AND account_status = %s "
+        "ORDER BY created_at, id LIMIT %s",
+        (ROLE_ADMIN, STATUS_PENDING, limit),
+    )
+
+
+def recent_registrations(limit=6):
+    return query_all(
+        f"SELECT {_USER_COLUMNS} FROM users WHERE role <> %s "
+        "ORDER BY created_at DESC, id DESC LIMIT %s",
+        (ROLE_ADMIN, limit),
+    )
+
+
+def _like_pattern(text):
+    """``text`` as a LIKE pattern, with its own wildcards taken literally."""
+    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
 def _get_managed_user(user_id):
     """Fetch a regular (non-admin) user or answer 404."""
     user = query_one(
@@ -63,32 +124,56 @@ def _get_managed_user(user_id):
     return user
 
 
-def _back_to_list():
-    status = (request.form.get("return_status") or "").upper()
-    if status in ALL_STATUSES:
-        return redirect(url_for("user_management.users", status=status))
-    return redirect(url_for("user_management.users"))
+def _list_filters(source, prefix=""):
+    """Read the status / role / search filters from a query string or form."""
+    status = (source.get(prefix + "status") or "").upper()
+    role = normalize_role(source.get(prefix + "role"))
+    return {
+        "status": status if status in ALL_STATUSES else "",
+        "role": role if role in BUSINESS_ROLES else "",
+        "q": (source.get(prefix + "q") or "").strip()[:SEARCH_MAX_LENGTH],
+    }
+
+
+def _back_to_list(user_id=None):
+    """Return to the page the action was started from, keeping its filters."""
+    return_to = request.form.get("return_to")
+    if return_to == "dashboard":
+        return redirect(url_for("dashboards.admin_dashboard"))
+    if return_to == "detail" and user_id is not None:
+        return redirect(url_for("user_management.user_detail", user_id=user_id))
+    filters = {k: v for k, v in _list_filters(request.form, "return_").items() if v}
+    return redirect(url_for("user_management.users", **filters))
 
 
 @user_management_bp.route("/users")
 @role_required(ROLE_ADMIN)
 def users():
-    status_filter = (request.args.get("status") or "").upper()
-    if status_filter not in ALL_STATUSES:
-        status_filter = ""
+    filters = _list_filters(request.args)
 
     sql = f"SELECT {_USER_COLUMNS} FROM users WHERE role <> %s"
     params = [ROLE_ADMIN]
-    if status_filter:
+    if filters["status"]:
         sql += " AND account_status = %s"
-        params.append(status_filter)
+        params.append(filters["status"])
+    if filters["role"]:
+        sql += " AND role = %s"
+        params.append(filters["role"])
+    if filters["q"]:
+        sql += (
+            " AND (full_name LIKE %s OR email LIKE %s "
+            "OR company_name LIKE %s OR role LIKE %s)"
+        )
+        params.extend([_like_pattern(filters["q"])] * 4)
     sql += " ORDER BY created_at DESC, id DESC"
 
     return render_template(
         "admin/user_management.html",
         users=query_all(sql, params),
         counts=status_counts(),
-        status_filter=status_filter,
+        status_filter=filters["status"],
+        role_filter=filters["role"],
+        q=filters["q"],
         business_roles=BUSINESS_ROLES,
         role_labels=ROLE_LABELS,
     )
@@ -97,9 +182,11 @@ def users():
 @user_management_bp.route("/users/<int:user_id>")
 @role_required(ROLE_ADMIN)
 def user_detail(user_id):
+    user = _get_managed_user(user_id)
     return render_template(
         "admin/user_detail.html",
-        user=_get_managed_user(user_id),
+        user=user,
+        activities=recent_for_user(user["id"], user["created_at"]),
         business_roles=BUSINESS_ROLES,
         role_labels=ROLE_LABELS,
     )
@@ -120,6 +207,7 @@ def change_status(user_id, action):
         (new_status, user_id, ROLE_ADMIN, *allowed_from),
     )
     if affected:
+        log_activity(user_id, ACTION_FOR_STATUS_CHANGE[action], actor_id=current_user.id)
         flash(f"{user['full_name']} {confirmation}", "success")
     else:
         flash(
@@ -127,7 +215,7 @@ def change_status(user_id, action):
             f"{user['account_status'].title()}.",
             "warning",
         )
-    return _back_to_list()
+    return _back_to_list(user_id)
 
 
 @user_management_bp.route("/users/<int:user_id>/role", methods=["POST"])
@@ -139,11 +227,18 @@ def assign_role(user_id):
     # Only the three business roles may be assigned - never ADMIN.
     if new_role not in BUSINESS_ROLES:
         flash("Only Manufacturer, Distributor or Dealer can be assigned.", "danger")
-        return _back_to_list()
+        return _back_to_list(user_id)
 
-    execute(
+    affected, _ = execute(
         "UPDATE users SET role = %s WHERE id = %s AND role <> %s",
         (new_role, user_id, ROLE_ADMIN),
     )
+    if affected:
+        log_activity(
+            user_id,
+            ACTION_ROLE_CHANGED,
+            f"{role_label(user['role'])} to {role_label(new_role)}",
+            actor_id=current_user.id,
+        )
     flash(f"{user['full_name']} is now assigned the role {role_label(new_role)}.", "success")
-    return _back_to_list()
+    return _back_to_list(user_id)

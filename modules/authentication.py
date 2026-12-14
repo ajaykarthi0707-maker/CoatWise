@@ -27,6 +27,7 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from database.db import execute, query_one
+from modules.activity import ACTION_LOGIN, ACTION_PASSWORD_CHANGED, log_activity
 from modules.registration import clean_email, password_problem
 from modules.role_management import (
     STATUS_APPROVED,
@@ -78,6 +79,9 @@ class User(UserMixin):
         self.full_name = row["full_name"]
         self.company_name = row["company_name"]
         self.email = row["email"]
+        self.phone = row["phone"]
+        self.company_address = row["company_address"]
+        self.created_at = row["created_at"]
         self.role = row["role"]
         self.account_status = row["account_status"]
         self._password_hash = row["password_hash"]
@@ -219,6 +223,7 @@ def _attempt_login():
     session.clear()
     session.permanent = True
     login_user(User(row), remember=remember)
+    log_activity(row["id"], ACTION_LOGIN)
     return None
 
 
@@ -364,6 +369,7 @@ def reset_password(token):
             (generate_password_hash(password), row["id"]),
         )
         _clear_failed_attempts(row["email"])
+        log_activity(row["id"], ACTION_PASSWORD_CHANGED, "Reset by e-mail link")
         logout_user()
         session.clear()
         flash(

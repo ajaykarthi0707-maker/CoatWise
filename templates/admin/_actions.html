@@ -1,9 +1,13 @@
-{# Status buttons for one user. Expects: user, return_status #}
+{# Status buttons for one user. Expects: user. Optional: return_to ('dashboard'
+   or 'detail'), or the list filters return_status / return_role / return_q. #}
 {% set s = user.account_status %}
 {% macro action(name, label, style, icon) %}
 <form method="post" action="{{ url_for('user_management.change_status', user_id=user.id, action=name) }}" class="d-inline">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <input type="hidden" name="return_status" value="{{ return_status }}">
+    <input type="hidden" name="return_to" value="{{ return_to|default('') }}">
+    <input type="hidden" name="return_status" value="{{ return_status|default('') }}">
+    <input type="hidden" name="return_role" value="{{ return_role|default('') }}">
+    <input type="hidden" name="return_q" value="{{ return_q|default('') }}">
     <button type="submit" class="btn btn-sm cw-btn-action cw-btn-{{ style }}"
             {% if name in ('reject', 'deactivate') %}data-confirm="{{ label }} {{ user.full_name }}?"{% endif %}>
         <i class="bi bi-{{ icon }}" aria-hidden="true"></i> {{ label }}
