@@ -1,7 +1,8 @@
-"""Phase 2 workspaces: what each business dashboard shows, the sidebar
-navigation, and the placeholder pages for modules that arrive in later phases.
+"""Business workspaces: what each dashboard shows, the sidebar navigation, and
+the placeholder pages for modules that arrive in later phases.
 
-No manufacturing, ordering or inventory logic lives here - only navigation.
+Phase 3 adds the manufacturer's Product, Formulation and Raw Material modules;
+their dashboard figures are read from MySQL. Everything else is navigation.
 """
 from collections import namedtuple
 
@@ -22,29 +23,37 @@ workspace_bp = Blueprint("workspace", __name__)
 
 # A navigation section. ``endpoint`` is set only when the section already
 # exists (for example the profile pages); otherwise it is a placeholder page.
-Section = namedtuple("Section", "slug title icon summary endpoint", defaults=(None,))
+# ``sidebar`` is False for sections already listed under "Account".
+Section = namedtuple(
+    "Section", "slug title icon summary endpoint sidebar", defaults=(None, True)
+)
 
-# The modules that own these numbers are built in later phases, so every
-# business counter starts at zero. Nothing here is an estimate.
+# The modules that own these numbers are built in later phases, so these
+# counters stay at zero. Nothing here is an estimate.
 NOT_YET_AVAILABLE = 0
 
 WORKSPACES = {
     ROLE_MANUFACTURER: {
         "prefix": "manufacturer",
         "icon": "buildings",
+        # Live figures come first (see manufacturer_stats); these follow.
         "stats": (
             ("Distributors connected", "diagram-3"),
-            ("Paint products", "palette"),
             ("Production batches", "boxes"),
         ),
         "connection": None,
         "sections": (
             Section("products", "Product Management", "palette",
-                    "Create and maintain your paint product catalogue."),
+                    "Create and maintain your paint product catalogue.",
+                    "products.index"),
+            Section("formulations", "Formulation Management", "eyedropper",
+                    "Define the ingredients and quantities of each paint.",
+                    "formulations.index"),
+            Section("raw-materials", "Raw Material Management", "droplet-half",
+                    "Track pigments, binders, solvents and other raw materials.",
+                    "raw_materials.index"),
             Section("production", "Production Management", "gear-wide-connected",
                     "Plan and track production batches."),
-            Section("raw-materials", "Raw Material Management", "droplet-half",
-                    "Track pigments, binders, solvents and other raw materials."),
             Section("quality-control", "Quality Control", "clipboard2-check",
                     "Record quality tests for each production batch."),
             Section("distributors", "Distributor Management", "diagram-3",
@@ -97,7 +106,7 @@ WORKSPACES = {
             Section("paint-passport", "Digital Paint Passport", "qr-code",
                     "Look up the origin and quality record of a paint batch."),
             Section("profile", "Profile Management", "person-gear",
-                    "View and update your profile.", "profile.view"),
+                    "View and update your profile.", "profile.view", False),
         ),
     },
 }
@@ -109,13 +118,44 @@ def section_url(role, section):
     return url_for(f"workspace.{WORKSPACES[role]['prefix']}_section", slug=section.slug)
 
 
+def manufacturer_stats(manufacturer_id):
+    """Phase 3 summary cards, counted from the manufacturer's own records."""
+    from modules import formulations, products, raw_materials
+
+    product_stats = products.stats(manufacturer_id)
+    material_stats = raw_materials.stats(manufacturer_id)
+    formulation_stats = formulations.stats(manufacturer_id)
+    return [
+        {"label": "Total Products", "icon": "palette", "value": product_stats["total"],
+         "href": url_for("products.index"),
+         "note": f"{product_stats['inactive']} inactive"},
+        {"label": "Active Products", "icon": "check2-circle", "value": product_stats["active"],
+         "href": url_for("products.index", status="ACTIVE"), "tone": "approved",
+         "note": "Available for sale"},
+        {"label": "Total Formulations", "icon": "eyedropper", "value": formulation_stats["total"],
+         "href": url_for("formulations.index"),
+         "note": f"{formulation_stats['active']} active version"
+                 f"{'s' if formulation_stats['active'] != 1 else ''}"},
+        {"label": "Total Raw Materials", "icon": "droplet-half", "value": material_stats["total"],
+         "href": url_for("raw_materials.index"),
+         "note": f"{material_stats['active']} active"},
+        {"label": "Low Stock Materials", "icon": "exclamation-triangle",
+         "value": material_stats["low_stock"],
+         "href": url_for("raw_materials.index", stock="low"),
+         "tone": "pending" if material_stats["low_stock"] else "",
+         "note": "At or below minimum level"},
+    ]
+
+
 def dashboard_context(role):
     """Template values for a business dashboard."""
     workspace = WORKSPACES[role]
-    return {
+    live = manufacturer_stats(current_user.id) if role == ROLE_MANUFACTURER else []
+    context = {
         "workspace_icon": workspace["icon"],
-        "stats": [
-            {"label": label, "icon": icon, "value": NOT_YET_AVAILABLE}
+        "stats": live + [
+            {"label": label, "icon": icon, "value": NOT_YET_AVAILABLE,
+             "note": "Module opens in a later phase"}
             for label, icon in workspace["stats"]
         ],
         "connection": workspace["connection"],
@@ -129,7 +169,13 @@ def dashboard_context(role):
             }
             for s in workspace["sections"]
         ],
+        "has_placeholders": any(s.endpoint is None for s in workspace["sections"]),
     }
+    if role == ROLE_MANUFACTURER:
+        from modules.raw_materials import low_stock
+
+        context["low_stock"] = low_stock(current_user.id, limit=5)
+    return context
 
 
 # --- Sidebar ---------------------------------------------------------------------
@@ -153,18 +199,27 @@ def sidebar_nav(pending_approvals=0):
         users_url = url_for("user_management.users")
         pending_url = url_for("user_management.users", status="PENDING")
         on_pending = request.full_path.rstrip("?") == pending_url
+        overview_url = url_for("manufacturing_overview.index")
         groups.append(("Administration", [
             _item("User Management", "people", users_url,
                   active=request.path.startswith(users_url) and not on_pending),
             _item("Pending Approvals", "person-check", pending_url,
                   active=on_pending, badge=pending_approvals or None),
+            _item("Manufacturing Overview", "buildings", overview_url,
+                  active=request.path.startswith(overview_url)),
         ]))
     else:
-        groups.append((f"{current_user.role_label} modules", [
-            _item(s.title, s.icon, section_url(role, s), soon=s.endpoint is None)
-            for s in WORKSPACES[role]["sections"]
-            if s.endpoint is None
-        ]))
+        items = []
+        for s in WORKSPACES[role]["sections"]:
+            if not s.sidebar:
+                continue
+            url = section_url(role, s)
+            if s.endpoint is None:
+                items.append(_item(s.title, s.icon, url, soon=True))
+            else:  # a built module: stay highlighted on its sub-pages too
+                items.append(_item(s.title, s.icon, url,
+                                   active=request.path.startswith(url)))
+        groups.append((f"{current_user.role_label} modules", items))
 
     groups.append(("Account", [
         _item("My Profile", "person-circle", url_for("profile.view"),

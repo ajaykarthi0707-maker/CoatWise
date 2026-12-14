@@ -3,4 +3,24 @@
 {% block content %}
 {% with icon = workspace_icon %}{% include "dashboards/_welcome.html" %}{% endwith %}
 {% include "dashboards/_business_body.html" %}
+
+<section class="cw-panel">
+    <div class="cw-panel-head">
+        <h2>Low stock materials</h2>
+        <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('raw_materials.index', stock='low') }}">View all</a>
+    </div>
+    {% if low_stock %}
+    <ul class="cw-list">
+        {% for m in low_stock %}
+        <li>
+            <a class="cw-link" href="{{ url_for('raw_materials.detail', material_id=m.id) }}">{{ m.material_name }}</a>
+            <span class="cw-cell-sub">{{ m.material_code }} &middot; {{ m.supplier_name }}</span>
+            <span class="cw-low-stock">{{ m.current_stock|qty }} / min {{ m.minimum_stock|qty }} {{ m.unit }}</span>
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p class="cw-empty cw-empty-sm"><i class="bi bi-check-circle" aria-hidden="true"></i> No raw material is at or below its minimum stock level.</p>
+    {% endif %}
+</section>
 {% endblock %}

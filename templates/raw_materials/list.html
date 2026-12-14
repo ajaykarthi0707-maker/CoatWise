@@ -1,0 +1,98 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import record_status, status_chips %}
+{% block title %}Raw Material Management{% endblock %}
+{% block content %}
+{% set filtered = q or category or status or low_only %}
+<div class="cw-page-head">
+    <div>
+        <p class="cw-eyebrow"><a class="cw-link" href="{{ url_for('dashboards.my_dashboard') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Dashboard</a></p>
+        <h1>Raw Material Management</h1>
+    </div>
+    <div class="cw-page-actions">
+        <a class="btn cw-btn-primary btn-sm" href="{{ url_for('raw_materials.create') }}"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Add raw material</a>
+    </div>
+</div>
+
+<form method="get" action="{{ url_for('raw_materials.index') }}" class="cw-panel cw-search" role="search">
+    {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+    {% if low_only %}<input type="hidden" name="stock" value="low">{% endif %}
+    <div class="cw-search-field">
+        <label for="q" class="form-label">Search</label>
+        <div class="input-group cw-input">
+            <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+            <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="100"
+                   placeholder="Material name, code or supplier">
+        </div>
+    </div>
+    <div class="cw-search-role">
+        <label for="category" class="form-label">Category</label>
+        <select class="form-select" id="category" name="category" data-filter-submit>
+            <option value="">All categories</option>
+            {% for c in categories %}<option value="{{ c }}" {{ 'selected' if c == category }}>{{ c }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="cw-search-buttons">
+        <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-search me-1" aria-hidden="true"></i>Search</button>
+        {% if filtered %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('raw_materials.index') }}">Clear</a>{% endif %}
+    </div>
+</form>
+
+{% call status_chips('raw_materials.index', status, counts, {'q': q or None, 'category': category or None}) %}
+    <li><a class="cw-filter-warn {{ 'active' if low_only }}" href="{{ url_for('raw_materials.index', stock='low', q=q or None, category=category or None) }}"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> Low stock <span>{{ counts.low_stock }}</span></a></li>
+{% endcall %}
+
+{% if filtered %}
+<p class="cw-result-count" aria-live="polite">{{ materials|length }} raw material{{ 's' if materials|length != 1 }} found.</p>
+{% endif %}
+
+<section class="cw-panel cw-panel-flush">
+    {% if materials %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Code</th>
+                    <th>Material</th>
+                    <th>Category</th>
+                    <th class="text-end">Available Stock</th>
+                    <th class="text-end">Minimum</th>
+                    <th class="text-end">Unit Price</th>
+                    <th>Supplier</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for m in materials %}
+                <tr>
+                    <td class="cw-mono text-nowrap">{{ m.material_code }}</td>
+                    <td><a class="cw-link" href="{{ url_for('raw_materials.detail', material_id=m.id) }}">{{ m.material_name }}</a></td>
+                    <td>{{ m.category }}</td>
+                    <td class="text-end text-nowrap">
+                        {{ m.current_stock|qty }} {{ m.unit }}
+                        {% if m.low_stock %}<span class="cw-low-stock" title="At or below the minimum stock level"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i> Low</span>{% endif %}
+                    </td>
+                    <td class="text-end text-nowrap">{{ m.minimum_stock|qty }} {{ m.unit }}</td>
+                    <td class="text-end text-nowrap">{{ m.unit_price|money }} <span class="cw-cell-sub">per {{ m.unit }}</span></td>
+                    <td>{{ m.supplier_name }}</td>
+                    <td>{{ record_status(m.status) }}</td>
+                    <td class="text-nowrap">
+                        <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('raw_materials.detail', material_id=m.id) }}"><i class="bi bi-eye" aria-hidden="true"></i> View</a>
+                        <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('raw_materials.edit', material_id=m.id) }}"><i class="bi bi-pencil" aria-hidden="true"></i> Edit</a>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% elif filtered %}
+    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No raw materials match these filters.</p>
+    {% else %}
+    <div class="cw-empty">
+        <i class="bi bi-droplet-half" aria-hidden="true"></i> You have not added any raw materials yet.
+        <div class="mt-3"><a class="btn cw-btn-primary btn-sm" href="{{ url_for('raw_materials.create') }}">Add your first raw material</a></div>
+    </div>
+    {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

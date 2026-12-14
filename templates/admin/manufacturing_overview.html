@@ -1,0 +1,49 @@
+{% extends "dashboards/_layout.html" %}
+{% block title %}Manufacturing Overview{% endblock %}
+{% block content %}
+<div class="cw-page-head">
+    <div>
+        <p class="cw-eyebrow">Administration</p>
+        <h1>Manufacturing Overview</h1>
+        <p class="cw-page-sub">Read-only view of each manufacturer's catalogue. Only manufacturers can change their own records.</p>
+    </div>
+</div>
+
+<section class="cw-panel cw-panel-flush">
+    {% if manufacturers %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Manufacturer</th>
+                    <th>Account</th>
+                    <th class="text-end">Products</th>
+                    <th class="text-end">Active Products</th>
+                    <th class="text-end">Formulations</th>
+                    <th class="text-end">Raw Materials</th>
+                    <th class="text-end">Low Stock</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for m in manufacturers %}
+                <tr>
+                    <td><a class="cw-link" href="{{ url_for('manufacturing_overview.manufacturer', manufacturer_id=m.id) }}">{{ m.company_name }}</a>
+                        <span class="cw-cell-sub">{{ m.full_name }}</span></td>
+                    <td><span class="cw-status cw-status-{{ m.account_status|lower }}">{{ m.account_status }}</span></td>
+                    <td class="text-end">{{ m.products }}</td>
+                    <td class="text-end">{{ m.active_products }}</td>
+                    <td class="text-end">{{ m.formulations }}</td>
+                    <td class="text-end">{{ m.raw_materials }}</td>
+                    <td class="text-end">{% if m.low_stock %}<span class="cw-low-stock">{{ m.low_stock }}</span>{% else %}0{% endif %}</td>
+                    <td><a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('manufacturing_overview.manufacturer', manufacturer_id=m.id) }}"><i class="bi bi-eye" aria-hidden="true"></i> View</a></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="cw-empty"><i class="bi bi-buildings" aria-hidden="true"></i> No manufacturers have registered yet.</p>
+    {% endif %}
+</section>
+{% endblock %}

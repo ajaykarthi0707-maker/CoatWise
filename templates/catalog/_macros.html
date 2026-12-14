@@ -1,0 +1,123 @@
+{# Shared pieces of the Phase 3 manufacturer modules. #}
+
+{% macro record_status(status) %}
+<span class="cw-status cw-status-{{ status|lower }}">{{ status }}</span>
+{% endmacro %}
+
+{% macro invalid(errors, field) %}{{ 'is-invalid' if errors.get(field) }}{% endmacro %}
+
+{% macro feedback(errors, field, fallback='') %}
+<div class="invalid-feedback">{{ errors.get(field) or fallback }}</div>
+{% endmacro %}
+
+{# Page title with a back link and optional action buttons (caller). #}
+{% macro page_head(title, back_url, back_label, eyebrow=None) %}
+<div class="cw-page-head">
+    <div>
+        <p class="cw-eyebrow"><a class="cw-link" href="{{ back_url }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ back_label }}</a></p>
+        <h1>{{ title }}</h1>
+        {% if eyebrow %}<p class="cw-page-sub">{{ eyebrow }}</p>{% endif %}
+    </div>
+    {% if caller %}<div class="cw-page-actions">{{ caller() }}</div>{% endif %}
+</div>
+{% endmacro %}
+
+{# Text input with label, server error and client-side fallback message. #}
+{% macro text_field(form, errors, name, label, fallback, required=True, maxlength=None, col='col-md-6', type='text', placeholder='', list=None, extra='', help=None) %}
+<div class="{{ col }}">
+    <label for="{{ name }}" class="form-label">{{ label }}{% if not required %} <span class="cw-optional">(optional)</span>{% endif %}</label>
+    <input type="{{ type }}" class="form-control {{ invalid(errors, name) }}" id="{{ name }}" name="{{ name }}"
+           value="{{ form.get(name) if form.get(name) is not none else '' }}"
+           {% if maxlength %}maxlength="{{ maxlength }}"{% endif %}
+           {% if placeholder %}placeholder="{{ placeholder }}"{% endif %}
+           {% if list %}list="{{ list }}"{% endif %}
+           {% if help %}aria-describedby="{{ name }}_help"{% endif %}
+           {{ 'required' if required }} {{ extra|safe }}>
+    {{ feedback(errors, name, fallback) }}
+    {% if help %}<div class="form-text" id="{{ name }}_help">{{ help }}</div>{% endif %}
+</div>
+{% endmacro %}
+
+{# Non-negative decimal input. #}
+{% macro number_field(form, errors, name, label, fallback, required=True, step='0.001', min='0', col='col-md-4', help=None) %}
+{{ text_field(form, errors, name, label, fallback, required=required, col=col, type='number',
+              extra='step="' ~ step ~ '" min="' ~ min ~ '" inputmode="decimal"', help=help) }}
+{% endmacro %}
+
+{% macro unit_select(form, errors, name, label, unit_choices, col='col-md-4', fallback='Choose a unit.') %}
+<div class="{{ col }}">
+    <label for="{{ name }}" class="form-label">{{ label }}</label>
+    <select class="form-select {{ invalid(errors, name) }}" id="{{ name }}" name="{{ name }}" required>
+        <option value="">Choose a unit</option>
+        {% for code, text in unit_choices %}
+        <option value="{{ code }}" {{ 'selected' if form.get(name) == code }}>{{ text }}</option>
+        {% endfor %}
+    </select>
+    {{ feedback(errors, name, fallback) }}
+</div>
+{% endmacro %}
+
+{% macro status_select(form, errors, col='col-md-4') %}
+<div class="{{ col }}">
+    <label for="status" class="form-label">Status</label>
+    <select class="form-select {{ invalid(errors, 'status') }}" id="status" name="status">
+        <option value="ACTIVE" {{ 'selected' if form.get('status', 'ACTIVE') == 'ACTIVE' }}>Active</option>
+        <option value="INACTIVE" {{ 'selected' if form.get('status') == 'INACTIVE' }}>Inactive</option>
+    </select>
+    {{ feedback(errors, 'status') }}
+</div>
+{% endmacro %}
+
+{# Activate / deactivate button for a record. #}
+{% macro status_toggle(action_url, status, name, next=None) %}
+{% set to = 'INACTIVE' if status == 'ACTIVE' else 'ACTIVE' %}
+<form method="post" action="{{ action_url }}" class="d-inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="status" value="{{ to }}">
+    {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+    {% if to == 'INACTIVE' %}
+    <button type="submit" class="btn btn-sm cw-btn-action cw-btn-neutral" data-confirm="Deactivate {{ name }}?">
+        <i class="bi bi-pause-fill" aria-hidden="true"></i> Deactivate
+    </button>
+    {% else %}
+    <button type="submit" class="btn btn-sm cw-btn-action cw-btn-approve">
+        <i class="bi bi-play-fill" aria-hidden="true"></i> Activate
+    </button>
+    {% endif %}
+</form>
+{% endmacro %}
+
+{% macro delete_button(action_url, name, disabled_reason=None) %}
+{% if disabled_reason %}
+<button type="button" class="btn btn-sm cw-btn-action cw-btn-reject" disabled title="{{ disabled_reason }}">
+    <i class="bi bi-trash" aria-hidden="true"></i> Delete
+</button>
+{% else %}
+<form method="post" action="{{ action_url }}" class="d-inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="btn btn-sm cw-btn-action cw-btn-reject"
+            data-confirm="Delete {{ name }}? This cannot be undone.">
+        <i class="bi bi-trash" aria-hidden="true"></i> Delete
+    </button>
+</form>
+{% endif %}
+{% endmacro %}
+
+{% macro datalist(id, values) %}
+<datalist id="{{ id }}">{% for v in values %}<option value="{{ v }}">{% endfor %}</datalist>
+{% endmacro %}
+
+{# Count chips for the status filter. counts: total / active / inactive #}
+{% macro status_chips(endpoint, status, counts, args) %}
+<ul class="nav cw-filter" aria-label="Filter by status">
+    <li><a class="{{ 'active' if not status }}" href="{{ url_for(endpoint, **args) }}">All <span>{{ counts.total }}</span></a></li>
+    <li><a class="{{ 'active' if status == 'ACTIVE' }}" href="{{ url_for(endpoint, status='ACTIVE', **args) }}">Active <span>{{ counts.active }}</span></a></li>
+    <li><a class="{{ 'active' if status == 'INACTIVE' }}" href="{{ url_for(endpoint, status='INACTIVE', **args) }}">Inactive <span>{{ counts.inactive }}</span></a></li>
+    {{ caller() if caller }}
+</ul>
+{% endmacro %}
+
+{# Total requirement per kind of unit, e.g. "35 kg + 60 L". #}
+{% macro totals_text(totals) %}
+{% for unit, qty in totals %}<strong>{{ qty|qty }} {{ unit }}</strong>{{ ' + ' if not loop.last }}{% else %}&mdash;{% endfor %}
+{% endmacro %}

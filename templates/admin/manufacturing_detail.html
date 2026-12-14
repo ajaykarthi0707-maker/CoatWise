@@ -1,0 +1,66 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head, record_status %}
+{% block title %}{{ company.company_name }} · Manufacturing{% endblock %}
+{% block content %}
+{{ page_head(company.company_name, url_for('manufacturing_overview.index'), 'Manufacturing Overview', 'Read-only view') }}
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Products ({{ products|length }})</h2></div>
+    {% if products %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Code</th><th>Product</th><th>Category</th><th>Paint Type</th><th>Packaging</th><th class="text-end">Base Price</th><th>Status</th></tr></thead>
+            <tbody>
+                {% for p in products %}
+                <tr>
+                    <td class="cw-mono">{{ p.product_code }}</td><td>{{ p.product_name }}</td><td>{{ p.category }}</td>
+                    <td>{{ p.paint_type }}</td><td class="cw-cell-small">{{ p.packaging_sizes }}</td>
+                    <td class="text-end text-nowrap">{{ p.base_price|money }} / {{ p.unit }}</td><td>{{ record_status(p.status) }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}<p class="cw-empty cw-empty-sm">No products.</p>{% endif %}
+</section>
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Formulations ({{ formulations|length }})</h2></div>
+    {% if formulations %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Product</th><th>Formulation</th><th>Version</th><th class="text-end">Batch</th><th>Ingredients</th><th>Status</th></tr></thead>
+            <tbody>
+                {% for f in formulations %}
+                <tr>
+                    <td>{{ f.product_name }}</td><td>{{ f.formulation_name }}</td><td>v{{ f.version_number }}</td>
+                    <td class="text-end">{{ f.batch_quantity|qty }} {{ f.batch_unit }}</td><td>{{ f.item_count }}</td><td>{{ record_status(f.status) }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}<p class="cw-empty cw-empty-sm">No formulations.</p>{% endif %}
+</section>
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Raw materials ({{ materials|length }})</h2></div>
+    {% if materials %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Code</th><th>Material</th><th>Category</th><th class="text-end">Available</th><th class="text-end">Minimum</th><th>Supplier</th><th>Status</th></tr></thead>
+            <tbody>
+                {% for m in materials %}
+                <tr>
+                    <td class="cw-mono">{{ m.material_code }}</td><td>{{ m.material_name }}</td><td>{{ m.category }}</td>
+                    <td class="text-end text-nowrap">{{ m.current_stock|qty }} {{ m.unit }}{% if m.low_stock %} <span class="cw-low-stock">Low</span>{% endif %}</td>
+                    <td class="text-end text-nowrap">{{ m.minimum_stock|qty }} {{ m.unit }}</td>
+                    <td>{{ m.supplier_name }}</td><td>{{ record_status(m.status) }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}<p class="cw-empty cw-empty-sm">No raw materials.</p>{% endif %}
+</section>
+{% endblock %}

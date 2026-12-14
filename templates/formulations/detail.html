@@ -1,0 +1,125 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head, record_status, totals_text %}
+{% block title %}{{ formulation.formulation_name }}{% endblock %}
+{% block content %}
+{% call page_head(formulation.formulation_name, url_for('formulations.index'), 'Formulations',
+                  formulation.product_name ~ ' (' ~ formulation.product_code ~ ') · Version ' ~ formulation.version_number) %}
+    <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('formulations.edit', formulation_id=formulation.id) }}"><i class="bi bi-pencil" aria-hidden="true"></i> Edit (new version)</a>
+    <form method="post" action="{{ url_for('formulations.change_status', formulation_id=formulation.id) }}" class="d-inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% if formulation.status == 'ACTIVE' %}
+        <input type="hidden" name="status" value="INACTIVE">
+        <button type="submit" class="btn btn-sm cw-btn-action cw-btn-neutral" data-confirm="Deactivate version {{ formulation.version_number }}?"><i class="bi bi-pause-fill" aria-hidden="true"></i> Deactivate</button>
+        {% else %}
+        <input type="hidden" name="status" value="ACTIVE">
+        <button type="submit" class="btn btn-sm cw-btn-action cw-btn-approve" data-confirm="Make version {{ formulation.version_number }} the active formulation? Any other active version of this product is deactivated."><i class="bi bi-play-fill" aria-hidden="true"></i> Activate</button>
+        {% endif %}
+    </form>
+{% endcall %}
+
+<div class="row g-3">
+    <div class="col-xl-8">
+        <section class="cw-panel cw-panel-flush">
+            <div class="cw-panel-head cw-panel-head-pad">
+                <h2>Ingredients for {{ formulation.batch_quantity|qty }} {{ formulation.batch_unit }}</h2>
+                {{ record_status(formulation.status) }}
+            </div>
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead><tr><th>#</th><th>Raw Material</th><th class="text-end">Quantity</th><th class="text-end">Available Stock</th></tr></thead>
+                    <tbody>
+                        {% for i in items %}
+                        <tr>
+                            <td class="cw-mono">{{ i.line_no }}</td>
+                            <td><a class="cw-link" href="{{ url_for('raw_materials.detail', material_id=i.raw_material_id) }}">{{ i.material_name }}</a>
+                                <span class="cw-cell-sub">{{ i.material_code }}{{ ' · inactive' if i.material_status == 'INACTIVE' }}</span></td>
+                            <td class="text-end text-nowrap">{{ i.quantity|qty }} {{ i.unit }}</td>
+                            <td class="text-end text-nowrap">{{ i.current_stock|qty }} {{ i.material_unit }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <p class="cw-total-line">Total material requirement per batch: {{ totals_text(totals) }}
+                <span class="cw-cell-sub">Mass, volume and pieces are totalled separately; they cannot be added together.</span></p>
+        </section>
+
+        <section class="cw-panel" id="calculate">
+            <div class="cw-panel-head"><h2>Calculate requirements for a production quantity</h2></div>
+            <form method="get" action="{{ url_for('formulations.detail', formulation_id=formulation.id) }}#calculate" class="cw-calc-form" novalidate>
+                <div>
+                    <label for="calc_quantity" class="form-label">Quantity to produce</label>
+                    <input type="number" class="form-control {{ 'is-invalid' if calc_errors.get('quantity') }}" id="calc_quantity" name="quantity"
+                           value="{{ calc.quantity }}" step="0.001" min="0.001" inputmode="decimal" required>
+                    <div class="invalid-feedback">{{ calc_errors.get('quantity') or 'Enter a quantity greater than zero.' }}</div>
+                </div>
+                <div>
+                    <label for="calc_unit" class="form-label">Unit</label>
+                    <select class="form-select {{ 'is-invalid' if calc_errors.get('unit') }}" id="calc_unit" name="unit">
+                        {% for code, text in unit_choices %}
+                        <option value="{{ code }}" {{ 'selected' if (calc.unit or formulation.batch_unit) == code }}>{{ text }}</option>
+                        {% endfor %}
+                    </select>
+                    <div class="invalid-feedback">{{ calc_errors.get('unit') }}</div>
+                </div>
+                <div><button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-calculator me-1" aria-hidden="true"></i>Calculate</button></div>
+            </form>
+
+            {% if result %}
+            <p class="cw-calc-summary">
+                For <strong>{{ result.requested_quantity|qty }} {{ result.requested_unit }}</strong>
+                (scale factor &times;{{ result.scale_factor|qty }} of the {{ result.batch_quantity|qty }} {{ result.batch_unit }} batch):
+            </p>
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead><tr><th>Raw Material</th><th class="text-end">Per batch</th><th class="text-end">Required</th><th class="text-end">Available</th><th>Stock check</th></tr></thead>
+                    <tbody>
+                        {% for line in result.lines %}
+                        <tr>
+                            <td>{{ line.material_name }} <span class="cw-cell-sub">{{ line.material_code }}</span></td>
+                            <td class="text-end text-nowrap">{{ line.base_quantity|qty }} {{ line.unit }}</td>
+                            <td class="text-end text-nowrap"><strong>{{ line.required_quantity|qty }} {{ line.unit }}</strong>
+                                {% if line.unit != line.stock_unit %}<span class="cw-cell-sub">= {{ line.required_in_stock_unit|qty }} {{ line.stock_unit }}</span>{% endif %}</td>
+                            <td class="text-end text-nowrap">{{ line.available_stock|qty }} {{ line.stock_unit }}</td>
+                            <td>{% if line.sufficient %}<span class="cw-status cw-status-active">Sufficient</span>{% else %}<span class="cw-status cw-status-rejected">Short</span>{% endif %}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <p class="cw-total-line">Total material requirement: {{ totals_text(result.totals) }}</p>
+            <p class="cw-panel-note"><i class="bi bi-info-circle" aria-hidden="true"></i> This is a calculation only. No stock is reserved or deducted.</p>
+            {% endif %}
+        </section>
+    </div>
+
+    <div class="col-xl-4">
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Details</h2></div>
+            <dl class="row cw-details mb-0">
+                <dt class="col-6">Formulation ID</dt><dd class="col-6 cw-mono">#{{ formulation.id }}</dd>
+                <dt class="col-6">Product</dt><dd class="col-6"><a class="cw-link" href="{{ url_for('products.detail', product_id=formulation.product_id) }}">{{ formulation.product_name }}</a></dd>
+                <dt class="col-6">Version</dt><dd class="col-6">{{ formulation.version_number }}</dd>
+                <dt class="col-6">Batch Quantity</dt><dd class="col-6">{{ formulation.batch_quantity|qty }} {{ formulation.batch_unit }}</dd>
+                <dt class="col-6">Ingredients</dt><dd class="col-6">{{ items|length }}</dd>
+                <dt class="col-6">Status</dt><dd class="col-6">{{ record_status(formulation.status) }}</dd>
+                <dt class="col-6">Created</dt><dd class="col-6">{{ formulation.created_at.strftime('%d %b %Y, %H:%M') }}</dd>
+            </dl>
+        </section>
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Version history</h2></div>
+            <ul class="cw-list">
+                {% for v in history %}
+                <li class="{{ 'cw-list-current' if v.id == formulation.id }}">
+                    <a class="cw-link" href="{{ url_for('formulations.detail', formulation_id=v.id) }}">Version {{ v.version_number }}</a>
+                    {% if v.id == formulation.id %}<span class="cw-cell-sub">(viewing)</span>{% endif %}
+                    <span class="cw-cell-sub">{{ v.formulation_name }} &middot; {{ v.item_count }} ingredient{{ 's' if v.item_count != 1 }} &middot; {{ v.created_at.strftime('%d %b %Y') }}</span>
+                    {{ record_status(v.status) }}
+                </li>
+                {% endfor %}
+            </ul>
+        </section>
+    </div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

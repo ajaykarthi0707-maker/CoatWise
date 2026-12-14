@@ -4,7 +4,7 @@
 
 <section class="cw-tiles" aria-label="Summary">
     {% for stat in stats %}
-    {{ stat_card(stat.label, stat.value, stat.icon, note='Module opens in a later phase') }}
+    {{ stat_card(stat.label, stat.value, stat.icon, tone=stat.tone or '', href=stat.href, note=stat.note) }}
     {% endfor %}
     {{ stat_card('Account status', current_user.account_status|title, 'patch-check', tone='approved',
                  note='Registered ' ~ current_user.created_at.strftime('%d %b %Y')) }}
@@ -42,7 +42,7 @@
 <section class="cw-panel cw-panel-plain">
     <div class="cw-panel-head">
         <h2>Quick access</h2>
-        <span class="cw-panel-hint">These modules are placeholders until their phase is built.</span>
+        {% if has_placeholders %}<span class="cw-panel-hint">Modules marked "Coming soon" are placeholders until their phase is built.</span>{% endif %}
     </div>
     <div class="cw-quick-grid">
         {% for section in sections %}

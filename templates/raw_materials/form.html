@@ -1,0 +1,59 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head, text_field, number_field, unit_select, status_select, invalid, feedback, datalist %}
+{% set title = 'Edit Raw Material' if material else 'Add Raw Material' %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+{% if material %}
+{{ page_head(title, url_for('raw_materials.detail', material_id=material.id), material.material_name) }}
+{% else %}
+{{ page_head(title, url_for('raw_materials.index'), 'Raw materials') }}
+{% endif %}
+
+<section class="cw-panel cw-form-panel">
+    <form method="post" class="needs-validation" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="row g-3">
+            {{ text_field(form, errors, 'material_name', 'Material Name', 'Material name is required.', maxlength=150, placeholder='Titanium Dioxide') }}
+            {{ text_field(form, errors, 'material_code', 'Material Code', 'Material code is required.', maxlength=40, placeholder='RM-TIO2',
+                          extra='pattern="[A-Za-z0-9][A-Za-z0-9\\-_\\/.]{0,39}" autocapitalize="characters"',
+                          help='Unique among your raw materials. Letters, digits, - _ / .') }}
+            {{ text_field(form, errors, 'category', 'Material Category', 'Material category is required.', maxlength=80, list='material_category_options', placeholder='Pigment') }}
+            {{ unit_select(form, errors, 'unit', 'Unit of Measurement', unit_choices, col='col-md-6') }}
+        </div>
+
+        <h2 class="cw-form-subhead">Stock <span>(maintained by hand until production is introduced)</span></h2>
+        <div class="row g-3">
+            {{ number_field(form, errors, 'opening_stock', 'Opening Stock', 'Enter 0 or more.') }}
+            {% if material %}
+            {{ number_field(form, errors, 'current_stock', 'Current Available Stock', 'Enter 0 or more.') }}
+            {% else %}
+            {{ number_field(form, errors, 'current_stock', 'Current Available Stock', 'Enter 0 or more.', required=False,
+                            help='Leave empty to start with the opening stock.') }}
+            {% endif %}
+            {{ number_field(form, errors, 'minimum_stock', 'Minimum Stock Level', 'Enter 0 or more.', required=False,
+                            help='You are warned when stock falls to this level. 0 turns the warning off.') }}
+        </div>
+
+        <h2 class="cw-form-subhead">Purchasing &amp; storage</h2>
+        <div class="row g-3">
+            {{ number_field(form, errors, 'unit_price', 'Unit Purchase Price (₹ per unit)', 'Enter a price of 0 or more.', step='0.01') }}
+            {{ text_field(form, errors, 'supplier_name', 'Supplier Name', 'Supplier name is required.', maxlength=150, col='col-md-4') }}
+            {{ text_field(form, errors, 'supplier_contact', 'Supplier Contact', '', required=False, maxlength=150, col='col-md-4', placeholder='Phone or email') }}
+            {{ text_field(form, errors, 'storage_location', 'Storage Location', '', required=False, maxlength=120, placeholder='Warehouse A, Rack 3') }}
+            {{ status_select(form, errors, col='col-md-6') }}
+            <div class="col-12">
+                <label for="description" class="form-label">Description <span class="cw-optional">(optional)</span></label>
+                <textarea class="form-control {{ invalid(errors, 'description') }}" id="description" name="description" rows="3" maxlength="1000">{{ form.get('description') or '' }}</textarea>
+                {{ feedback(errors, 'description') }}
+            </div>
+        </div>
+        {{ datalist('material_category_options', category_suggestions) }}
+
+        <div class="d-flex flex-wrap gap-2 mt-4">
+            <button type="submit" class="btn cw-btn-primary btn-sm" data-loading>{{ 'Save changes' if material else 'Add raw material' }}</button>
+            <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('raw_materials.detail', material_id=material.id) if material else url_for('raw_materials.index') }}">Cancel</a>
+        </div>
+    </form>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

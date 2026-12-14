@@ -1,0 +1,121 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head, text_field, number_field, unit_select, status_select, invalid, feedback %}
+{% set title = 'Edit Formulation' if formulation else 'Create Formulation' %}
+{% block title %}{{ title }}{% endblock %}
+
+{% macro ingredient_row(item, index, error=None) %}
+<tr class="cw-ingredient-row" data-ingredient-row>
+    <td>
+        <label class="visually-hidden" for="item_material_{{ index }}">Raw material</label>
+        <select class="form-select form-select-sm {{ 'is-invalid' if error }}" id="item_material_{{ index }}" name="item_material" data-material-select>
+            <option value="">Choose a raw material</option>
+            {% for m in materials %}
+            <option value="{{ m.id }}" data-kind="{{ unit_kinds[m.unit] }}" data-unit="{{ m.unit }}"
+                    {{ 'selected' if item.raw_material_id|string == m.id|string }}>{{ m.material_name }} ({{ m.material_code }}, {{ m.unit }})</option>
+            {% endfor %}
+        </select>
+        {% if error %}<div class="invalid-feedback d-block">{{ error }}</div>{% endif %}
+    </td>
+    <td>
+        <label class="visually-hidden" for="item_quantity_{{ index }}">Quantity</label>
+        <input type="number" class="form-control form-control-sm" id="item_quantity_{{ index }}" name="item_quantity"
+               value="{{ item.quantity }}" step="0.001" min="0.001" inputmode="decimal" data-quantity-input>
+    </td>
+    <td>
+        <label class="visually-hidden" for="item_unit_{{ index }}">Unit</label>
+        <select class="form-select form-select-sm" id="item_unit_{{ index }}" name="item_unit" data-unit-select>
+            {% for code, text in unit_choices %}
+            <option value="{{ code }}" data-kind="{{ unit_kinds[code] }}" {{ 'selected' if item.unit == code }}>{{ code }}</option>
+            {% endfor %}
+        </select>
+    </td>
+    <td class="text-end">
+        <button type="button" class="btn btn-sm cw-btn-action cw-btn-neutral" data-remove-row aria-label="Remove ingredient">
+            <i class="bi bi-x-lg" aria-hidden="true"></i>
+        </button>
+    </td>
+</tr>
+{% endmacro %}
+
+{% block content %}
+{% if formulation %}
+{{ page_head(title, url_for('formulations.detail', formulation_id=formulation.id), formulation.product_name ~ ' · v' ~ formulation.version_number) }}
+{% else %}
+{{ page_head(title, url_for('formulations.index'), 'Formulations') }}
+{% endif %}
+
+{% if not formulation and not products %}
+<section class="cw-panel cw-placeholder">
+    <span class="cw-placeholder-icon"><i class="bi bi-palette" aria-hidden="true"></i></span>
+    <h2>Add a product first</h2>
+    <p>A formulation always belongs to one of your paint products.</p>
+    <a class="btn cw-btn-primary btn-sm" href="{{ url_for('products.create') }}">Add product</a>
+</section>
+{% elif not materials %}
+<section class="cw-panel cw-placeholder">
+    <span class="cw-placeholder-icon"><i class="bi bi-droplet-half" aria-hidden="true"></i></span>
+    <h2>Add raw materials first</h2>
+    <p>Ingredients are chosen from your active raw materials.</p>
+    <a class="btn cw-btn-primary btn-sm" href="{{ url_for('raw_materials.create') }}">Add raw material</a>
+</section>
+{% else %}
+<section class="cw-panel cw-form-panel cw-form-wide">
+    {% if formulation %}
+    <p class="cw-panel-note cw-note-top">
+        <i class="bi bi-clock-history" aria-hidden="true"></i>
+        Saving creates a <strong>new version</strong> of this product's formulation. Version {{ formulation.version_number }} stays unchanged in the history.
+    </p>
+    {% endif %}
+    <form method="post" class="needs-validation" novalidate data-formulation-form>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label for="product_id" class="form-label">Product</label>
+                {% if formulation %}
+                <input type="text" class="form-control" id="product_id" value="{{ formulation.product_name }} ({{ formulation.product_code }})" disabled>
+                {% else %}
+                <select class="form-select {{ invalid(errors, 'product_id') }}" id="product_id" name="product_id" required data-product-select>
+                    <option value="">Choose a product</option>
+                    {% for p in products %}
+                    <option value="{{ p.id }}" data-kind="{{ unit_kinds[p.unit] }}" {{ 'selected' if form.get('product_id')|string == p.id|string }}>{{ p.product_name }} ({{ p.product_code }}){{ ' — inactive' if p.status == 'INACTIVE' }}</option>
+                    {% endfor %}
+                </select>
+                {{ feedback(errors, 'product_id', 'Choose one of your products.') }}
+                {% endif %}
+            </div>
+            {{ text_field(form, errors, 'formulation_name', 'Formulation Name', 'Formulation name is required.', maxlength=150, placeholder='Standard batch') }}
+            {{ number_field(form, errors, 'batch_quantity', 'Batch Reference Quantity', 'Enter a quantity greater than zero.', min='0.001',
+                            help='The ingredient quantities below produce this much paint.') }}
+            {{ unit_select(form, errors, 'batch_unit', 'Batch Unit', unit_choices) }}
+            {{ status_select(form, errors) }}
+        </div>
+
+        <h2 class="cw-form-subhead">Ingredients <span>(quantities for one reference batch)</span></h2>
+        {% if errors.get('items') %}<div class="alert alert-danger cw-alert py-2">{{ errors['items'] }}</div>{% endif %}
+        <div class="table-responsive">
+            <table class="table cw-table cw-ingredients align-middle mb-2">
+                <thead>
+                    <tr><th>Raw Material</th><th class="cw-col-qty">Quantity</th><th class="cw-col-unit">Unit</th><th><span class="visually-hidden">Remove</span></th></tr>
+                </thead>
+                <tbody data-ingredient-body>
+                    {% for item in items %}
+                    {{ ingredient_row(item, loop.index0, errors.get('items.' ~ loop.index0)) }}
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <template data-ingredient-template>{{ ingredient_row({'raw_material_id': '', 'quantity': '', 'unit': ''}, '__i__') }}</template>
+        <button type="button" class="btn btn-sm cw-btn-action cw-btn-neutral" data-add-row>
+            <i class="bi bi-plus-lg" aria-hidden="true"></i> Add ingredient
+        </button>
+        <p class="form-text mt-2">Each ingredient's unit must be the same kind as its raw material's unit (mass, volume or pieces).</p>
+
+        <div class="d-flex flex-wrap gap-2 mt-4">
+            <button type="submit" class="btn cw-btn-primary btn-sm" data-loading>{{ 'Save as new version' if formulation else 'Create formulation' }}</button>
+            <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('formulations.detail', formulation_id=formulation.id) if formulation else url_for('formulations.index') }}">Cancel</a>
+        </div>
+    </form>
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

@@ -2,17 +2,19 @@
 
 Phase 1: authentication, registration and role-based access control.
 Phase 2: role-based dashboards, admin user management and user profiles.
+Phase 3: product, formulation and raw material management (+ REST API).
 
 Run:            flask --app app run --debug
 Create tables:  flask --app app init-db
 Create admin:   flask --app app create-admin
 """
 import click
-from flask import Flask, flash, redirect, render_template, request, url_for
+from flask import Flask, flash, jsonify, redirect, render_template, request, url_for
 from flask_wtf.csrf import CSRFError, CSRFProtect
 from werkzeug.security import generate_password_hash
 
 from config import Config
+from modules.catalog_common import fmt_money, fmt_quantity
 from database import db
 from modules.authentication import auth_bp, login_manager
 from modules.registration import clean_email, clean_phone, password_problem, registration_bp
@@ -23,7 +25,12 @@ from modules.role_management import (
     dashboards_bp,
     role_label,
 )
+from modules.formulations import formulations_bp
+from modules.manufacturer_api import api_bp
+from modules.manufacturing_overview import manufacturing_overview_bp
+from modules.products import products_bp
 from modules.profile import profile_bp
+from modules.raw_materials import raw_materials_bp
 from modules.user_management import pending_count, user_management_bp
 from modules.workspace import sidebar_nav, workspace_bp
 
@@ -53,8 +60,15 @@ def create_app(test_config=None):
     app.register_blueprint(user_management_bp)
     app.register_blueprint(profile_bp)
     app.register_blueprint(workspace_bp)
+    app.register_blueprint(products_bp)
+    app.register_blueprint(raw_materials_bp)
+    app.register_blueprint(formulations_bp)
+    app.register_blueprint(manufacturing_overview_bp)
+    app.register_blueprint(api_bp)
 
     app.jinja_env.filters["role_label"] = role_label
+    app.jinja_env.filters["qty"] = fmt_quantity
+    app.jinja_env.filters["money"] = fmt_money
     app.jinja_env.globals["sidebar_nav"] = sidebar_nav
     app.jinja_env.globals["pending_approvals"] = pending_count
 
@@ -94,6 +108,12 @@ def _register_security_headers(app):
 def _register_error_handlers(app):
     @app.errorhandler(CSRFError)
     def handle_csrf_error(_error):
+        if request.path.startswith("/api/"):
+            return jsonify({
+                "success": False,
+                "error": {"message": "Missing or invalid CSRF token. Send it in "
+                                     "the X-CSRFToken header (GET /api/csrf-token)."},
+            }), 400
         flash("Your session has expired. Please submit the form again.", "warning")
         target = request.referrer if _is_same_site(request.referrer) else None
         return redirect(target or url_for("auth.login"))

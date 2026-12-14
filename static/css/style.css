@@ -1423,3 +1423,143 @@ body {
         transition: none !important;
     }
 }
+
+/* ==========================================================================
+   Phase 3 - products, formulations, raw materials
+   ========================================================================== */
+.cw-status-active { background: #e3f6ee; color: #0b5d3f; }
+
+.cw-page-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+.cw-page-sub {
+    margin: 0.25rem 0 0;
+    font-size: 0.9rem;
+    color: var(--cw-grey-600);
+}
+.cw-optional {
+    font-weight: 400;
+    color: var(--cw-grey-400);
+}
+.cw-chip {
+    display: inline-block;
+    margin: 0 0.3rem 0.3rem 0;
+    padding: 0.1rem 0.55rem;
+    border-radius: 999px;
+    background: var(--cw-teal-soft);
+    color: #0b5f58;
+    font-size: 0.78rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.cw-cell-small {
+    font-size: 0.82rem;
+    color: var(--cw-grey-600);
+}
+.cw-low-stock {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-left: 0.35rem;
+    padding: 0.1rem 0.5rem;
+    border-radius: 999px;
+    background: #fff4d9;
+    color: #7a5200;
+    font-size: 0.74rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+.cw-filter a.cw-filter-warn:not(.active) i {
+    color: #b07a00;
+}
+
+/* Simple stacked list used in side panels */
+.cw-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.cw-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.2rem 0.6rem;
+    padding: 0.65rem 0;
+    border-bottom: 1px solid var(--cw-grey-100);
+}
+.cw-list li:first-child { padding-top: 0; }
+.cw-list li:last-child { padding-bottom: 0; border-bottom: 0; }
+.cw-list li .cw-cell-sub { flex-basis: 100%; order: 3; }
+.cw-list li .cw-status,
+.cw-list li .cw-low-stock { margin-left: auto; }
+.cw-list-current .cw-link { font-weight: 700; }
+
+.cw-tile-value small {
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--cw-grey-600);
+}
+
+/* Forms */
+.cw-form-wide { max-width: 980px; }
+.cw-note-top {
+    margin: 0 0 1.25rem;
+    padding: 0 0 0.9rem;
+    border-top: 0;
+    border-bottom: 1px solid var(--cw-grey-100);
+}
+.cw-ingredients thead th { background: var(--cw-grey-50); }
+.cw-ingredients tbody td { padding: 0.5rem 0.6rem; }
+.cw-col-qty { width: 9rem; }
+.cw-col-unit { width: 7rem; }
+.cw-total-line {
+    margin: 0;
+    padding: 0.9rem 1.5rem 1.1rem;
+    border-top: 1px solid var(--cw-grey-100);
+    font-size: 0.92rem;
+}
+.cw-panel:not(.cw-panel-flush) .cw-total-line {
+    padding: 0.9rem 0 0;
+}
+.cw-calc-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0.75rem 1rem;
+    margin-bottom: 1rem;
+}
+.cw-calc-form > div:nth-child(1) { flex: 1 1 12rem; }
+.cw-calc-form > div:nth-child(2) { flex: 0 1 12rem; }
+.cw-calc-form > div:last-child { padding-top: 2rem; }
+.cw-calc-summary {
+    margin: 0.5rem 0 0.75rem;
+    font-size: 0.92rem;
+}
+
+/* Loading indicator on submit buttons (added by catalog.js) */
+.cw-loading {
+    pointer-events: none;
+    opacity: 0.75;
+}
+.cw-loading::after {
+    content: "";
+    display: inline-block;
+    width: 0.85em;
+    height: 0.85em;
+    margin-left: 0.5em;
+    vertical-align: -0.1em;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: cw-spin 0.7s linear infinite;
+}
+@keyframes cw-spin { to { transform: rotate(360deg); } }
+
+@media (max-width: 575.98px) {
+    .cw-page-actions { width: 100%; }
+    .cw-calc-form > div:last-child { padding-top: 0; }
+    .cw-col-qty { width: 6.5rem; }
+    .cw-col-unit { width: 5.5rem; }
+}

@@ -6,6 +6,7 @@ parameterized statements - values are never formatted into SQL strings.
 """
 import os
 import re
+from contextlib import contextmanager
 
 import pymysql
 from flask import current_app, g
@@ -59,6 +60,23 @@ def execute(sql, params=()):
     with get_db().cursor() as cur:
         affected = cur.execute(sql, params)
         return affected, cur.lastrowid
+
+
+@contextmanager
+def transaction():
+    """Run the enclosed queries as one unit: all are committed, or none are.
+
+    The connection normally autocommits; START TRANSACTION suspends that until
+    COMMIT or ROLLBACK. Any exception rolls everything back and is re-raised.
+    """
+    conn = get_db()
+    conn.begin()
+    try:
+        yield conn
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
 
 
 def init_db():

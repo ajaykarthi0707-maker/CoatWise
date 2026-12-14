@@ -1,0 +1,43 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head, text_field, number_field, unit_select, status_select, invalid, feedback, datalist %}
+{% set title = 'Edit Product' if product else 'Add Product' %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+{% if product %}
+{{ page_head(title, url_for('products.detail', product_id=product.id), product.product_name) }}
+{% else %}
+{{ page_head(title, url_for('products.index'), 'Products') }}
+{% endif %}
+
+<section class="cw-panel cw-form-panel">
+    <form method="post" class="needs-validation" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="row g-3">
+            {{ text_field(form, errors, 'product_name', 'Product Name', 'Product name is required.', maxlength=150, placeholder='Premium Interior Emulsion') }}
+            {{ text_field(form, errors, 'product_code', 'Product Code', 'Product code is required.', maxlength=40, placeholder='PIE-001',
+                          extra='pattern="[A-Za-z0-9][A-Za-z0-9\\-_\\/.]{0,39}" autocapitalize="characters"',
+                          help='Unique among your products. Letters, digits, - _ / .') }}
+            {{ text_field(form, errors, 'category', 'Product Category', 'Product category is required.', maxlength=80, list='category_options', placeholder='Interior Emulsion') }}
+            {{ text_field(form, errors, 'paint_type', 'Paint Type', 'Paint type is required.', maxlength=80, list='paint_type_options', placeholder='Water-based') }}
+            {{ unit_select(form, errors, 'unit', 'Unit of Measurement', unit_choices) }}
+            {{ number_field(form, errors, 'base_price', 'Base Selling Price (₹ per unit)', 'Enter a price of 0 or more.', step='0.01') }}
+            {{ status_select(form, errors) }}
+            {{ text_field(form, errors, 'packaging_sizes', 'Available Packaging Sizes', 'Enter at least one size, such as 1 L, 4 L.', col='col-12', placeholder='1 L, 4 L, 10 L, 20 L',
+                          help='Separate sizes with commas. Each size needs a unit of the same kind as the product unit.') }}
+            <div class="col-12">
+                <label for="description" class="form-label">Description <span class="cw-optional">(optional)</span></label>
+                <textarea class="form-control {{ invalid(errors, 'description') }}" id="description" name="description" rows="3" maxlength="1000">{{ form.get('description') or '' }}</textarea>
+                {{ feedback(errors, 'description') }}
+            </div>
+        </div>
+        {{ datalist('category_options', category_suggestions) }}
+        {{ datalist('paint_type_options', paint_type_suggestions) }}
+
+        <div class="d-flex flex-wrap gap-2 mt-4">
+            <button type="submit" class="btn cw-btn-primary btn-sm" data-loading>{{ 'Save changes' if product else 'Add product' }}</button>
+            <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('products.detail', product_id=product.id) if product else url_for('products.index') }}">Cancel</a>
+        </div>
+    </form>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

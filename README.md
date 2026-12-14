@@ -10,8 +10,16 @@ filters, and profile pages (edit profile, change password) for every user.
 The manufacturing, ordering, inventory and Paint Passport modules are
 placeholders until their own phases.
 
-> **Upgrading from Phase 1:** run `flask --app app init-db` once. It adds the
-> new `activity_log` table and leaves existing data untouched.
+Phase 3: Product, Formulation and Raw Material Management for manufacturers,
+with database-driven dashboard figures, a JSON REST API under `/api`, and a
+read-only Manufacturing Overview for the Admin. Formulations are versioned
+(editing saves a new version), units are checked for compatibility (mass,
+volume, pieces), and ingredient requirements scale to any production
+quantity. No stock is deducted until production arrives in Phase 4.
+
+> **Upgrading from Phase 1 or 2:** run `flask --app app init-db` once. It adds
+> the new tables (`activity_log`; `products`, `raw_materials`, `formulations`,
+> `formulation_items`) and leaves existing data untouched.
 
 ## Requirements
 
@@ -171,3 +179,27 @@ CoatWise/
 ├── static/                 css, js, images
 └── tests/                  functional tests
 ```
+
+## Phase 3 REST API
+
+Sign in through the website first; the API uses the same session. Requests
+that change data must send the CSRF token from `GET /api/csrf-token` in an
+`X-CSRFToken` header. Responses are `{"success": true, "data": ...}` or
+`{"success": false, "error": {"message": ..., "fields": {...}}}`.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET, POST | `/api/products` | List (`q`, `category`, `status`) / create |
+| GET, PUT, DELETE | `/api/products/<id>` | View / update / delete (only if unused) |
+| GET, POST | `/api/raw-materials` | List (`q`, `category`, `status`, `stock=low`) / create |
+| GET, PUT, DELETE | `/api/raw-materials/<id>` | View / update / delete (only if unused) |
+| GET, POST | `/api/formulations` | List (`q`, `product_id`, `status`) / create |
+| GET, PUT | `/api/formulations/<id>` | View with ingredients / save changes as a new version |
+| PATCH | `/api/formulations/<id>/status` | `{"status": "ACTIVE"}` or `"INACTIVE"` |
+| GET | `/api/formulations/<id>/versions` | Version history of the product's formulation |
+| GET | `/api/formulations/<id>/requirements?quantity=200&unit=L` | Scaled ingredient quantities |
+| GET | `/api/dashboard/stats`, `/api/dashboard/low-stock` | Dashboard figures |
+
+Manufacturers see and change only their own records. Admin can read any
+manufacturer's records (list endpoints need `?manufacturer_id=`) but cannot
+change them. Distributors and dealers receive 403.

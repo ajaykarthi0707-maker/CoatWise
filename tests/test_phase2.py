@@ -16,12 +16,11 @@ DASHBOARDS = {
     "DEALER": "/dashboard/dealer",
     "ADMIN": "/dashboard/admin",
 }
-# One placeholder page per business role, and every section the spec lists.
+# Placeholder pages per business role. Product and Raw Material Management
+# became real modules in Phase 3 (see MANUFACTURER_MODULES).
 SECTIONS = {
     "MANUFACTURER": {
-        "/manufacturer/products": "Product Management",
         "/manufacturer/production": "Production Management",
-        "/manufacturer/raw-materials": "Raw Material Management",
         "/manufacturer/quality-control": "Quality Control",
         "/manufacturer/distributors": "Distributor Management",
         "/manufacturer/orders": "Order Management",
@@ -42,8 +41,18 @@ SECTIONS = {
         "/dealer/paint-passport": "Digital Paint Passport",
     },
 }
+# Phase 3 manufacturer modules that replaced their Phase 2 placeholders.
+MANUFACTURER_MODULES = {
+    "/manufacturer/products": "Product Management",
+    "/manufacturer/formulations": "Formulation Management",
+    "/manufacturer/raw-materials": "Raw Material Management",
+}
 STATS = {
-    "MANUFACTURER": ["Distributors connected", "Paint products", "Production batches"],
+    "MANUFACTURER": [
+        "Total Products", "Active Products", "Total Formulations",
+        "Total Raw Materials", "Low Stock Materials",
+        "Distributors connected", "Production batches",
+    ],
     "DISTRIBUTOR": ["Dealers", "Total orders", "Pending orders"],
     "DEALER": ["Total orders", "Pending orders"],
 }
@@ -96,8 +105,9 @@ def test_business_dashboard_content(actions, client, role):
         assert label in html, label
     assert html.count('<span class="cw-tile-value">0</span>') == len(STATS[role])
 
-    # Quick-access cards and sidebar links for every placeholder section.
-    for path, title in SECTIONS[role].items():
+    # Quick-access cards and sidebar links for every section.
+    modules = MANUFACTURER_MODULES if role == "MANUFACTURER" else {}
+    for path, title in {**SECTIONS[role], **modules}.items():
         assert title in html, title
         assert f'href="{path}"' in html, path
 
@@ -326,7 +336,9 @@ def test_role_change_is_recorded(actions, app, client):
 
 
 # --- Module 7. Access control ------------------------------------------------------------------
-ALL_SECTION_PATHS = [path for paths in SECTIONS.values() for path in paths]
+ALL_SECTION_PATHS = [path for paths in SECTIONS.values() for path in paths] + list(
+    MANUFACTURER_MODULES
+)
 ADMIN_PAGES = ["/admin/users", "/admin/users?q=a&role=DEALER", "/admin/users/1"]
 
 
@@ -354,6 +366,8 @@ def test_each_role_reaches_only_its_own_pages(actions, client, role):
     for other, paths in SECTIONS.items():
         for path in paths:
             assert client.get(path).status_code == (200 if other == role else 403), path
+    for path in MANUFACTURER_MODULES:
+        assert client.get(path).status_code == (200 if role == "MANUFACTURER" else 403), path
 
     admin_status = 200 if role == "ADMIN" else 403
     assert client.get("/admin/users").status_code == admin_status

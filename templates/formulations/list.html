@@ -1,0 +1,92 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import record_status, status_chips %}
+{% block title %}Formulation Management{% endblock %}
+{% block content %}
+{% set filtered = q or status or product_id %}
+<div class="cw-page-head">
+    <div>
+        <p class="cw-eyebrow"><a class="cw-link" href="{{ url_for('dashboards.my_dashboard') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Dashboard</a></p>
+        <h1>Formulation Management</h1>
+    </div>
+    <div class="cw-page-actions">
+        <a class="btn cw-btn-primary btn-sm" href="{{ url_for('formulations.create') }}"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Create formulation</a>
+    </div>
+</div>
+
+<form method="get" action="{{ url_for('formulations.index') }}" class="cw-panel cw-search" role="search">
+    {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+    <div class="cw-search-field">
+        <label for="q" class="form-label">Search</label>
+        <div class="input-group cw-input">
+            <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+            <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="100"
+                   placeholder="Formulation name, product name or code">
+        </div>
+    </div>
+    <div class="cw-search-role">
+        <label for="product_filter" class="form-label">Product</label>
+        <select class="form-select" id="product_filter" name="product_id" data-filter-submit>
+            <option value="">All products</option>
+            {% for p in products %}<option value="{{ p.id }}" {{ 'selected' if p.id == product_id }}>{{ p.product_name }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="cw-search-buttons">
+        <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-search me-1" aria-hidden="true"></i>Search</button>
+        {% if filtered %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('formulations.index') }}">Clear</a>{% endif %}
+    </div>
+</form>
+
+{{ status_chips('formulations.index', status, counts, {'q': q or None, 'product_id': product_id or None}) }}
+
+{% if filtered %}
+<p class="cw-result-count" aria-live="polite">{{ formulations|length }} formulation version{{ 's' if formulations|length != 1 }} found.</p>
+{% endif %}
+
+<section class="cw-panel cw-panel-flush">
+    {% if formulations %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Product</th>
+                    <th>Formulation</th>
+                    <th>Version</th>
+                    <th class="text-end">Batch</th>
+                    <th>Ingredients</th>
+                    <th>Created</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for f in formulations %}
+                <tr>
+                    <td class="cw-mono">#{{ f.id }}</td>
+                    <td>{{ f.product_name }} <span class="cw-cell-sub">{{ f.product_code }}</span></td>
+                    <td><a class="cw-link" href="{{ url_for('formulations.detail', formulation_id=f.id) }}">{{ f.formulation_name }}</a></td>
+                    <td class="text-nowrap">v{{ f.version_number }}{% if f.version_number == f.latest_version %} <span class="cw-chip">latest</span>{% endif %}</td>
+                    <td class="text-end text-nowrap">{{ f.batch_quantity|qty }} {{ f.batch_unit }}</td>
+                    <td>{{ f.item_count }}</td>
+                    <td class="text-nowrap">{{ f.created_at.strftime('%d %b %Y') }}</td>
+                    <td>{{ record_status(f.status) }}</td>
+                    <td class="text-nowrap">
+                        <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('formulations.detail', formulation_id=f.id) }}"><i class="bi bi-eye" aria-hidden="true"></i> View</a>
+                        <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('formulations.edit', formulation_id=f.id) }}"><i class="bi bi-pencil" aria-hidden="true"></i> Edit</a>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% elif filtered %}
+    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No formulations match these filters.</p>
+    {% else %}
+    <div class="cw-empty">
+        <i class="bi bi-eyedropper" aria-hidden="true"></i> No formulations have been created yet.
+        <div class="mt-3"><a class="btn cw-btn-primary btn-sm" href="{{ url_for('formulations.create') }}">Create your first formulation</a></div>
+    </div>
+    {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}
