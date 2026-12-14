@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block body_class %}cw-auth{% endblock %}
+{% block body %}
+<div class="cw-auth-shell">
+    <section class="cw-hero" aria-label="CoatWise">
+        <div class="cw-hero-inner">
+            <span class="cw-hero-badge"><i class="bi bi-droplet-half" aria-hidden="true"></i> Paint Industry Platform</span>
+            <h1 class="cw-wordmark">COAT<span>WISE</span></h1>
+            <p class="cw-tagline">Smart Paint Manufacturing &amp; Supply Chain Management</p>
+            <ul class="cw-hero-points">
+                <li><i class="bi bi-buildings" aria-hidden="true"></i> Manufacturers</li>
+                <li><i class="bi bi-truck" aria-hidden="true"></i> Distributors</li>
+                <li><i class="bi bi-shop" aria-hidden="true"></i> Dealers</li>
+            </ul>
+        </div>
+        <div class="cw-swatches" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span>
+        </div>
+    </section>
+
+    <main class="cw-auth-main">
+        <div class="cw-card {% block card_class %}{% endblock %}">
+            {% block card %}{% endblock %}
+        </div>
+        <footer class="cw-auth-footer">Smart Manufacturing. Smarter Decisions.</footer>
+    </main>
+</div>
+{% endblock %}

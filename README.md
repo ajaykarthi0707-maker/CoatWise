@@ -1,0 +1,153 @@
+# COATWISE
+
+**Smart Paint Manufacturing & Supply Chain Management**
+
+Phase 1: authentication, registration and role-based access control for four
+roles (Manufacturer, Distributor, Dealer, Admin), backed by MySQL.
+
+## Requirements
+
+- Python 3.10 or newer
+- MySQL Server 8.x (or MariaDB 10.6+), running locally
+- Visual Studio Code with the **Python** extension
+
+## Setup in VS Code
+
+Open the `CoatWise` folder in VS Code (**File > Open Folder**), then open a
+terminal (**Terminal > New Terminal**) and run the steps below.
+
+### 1. Create a virtual environment and install packages
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+When VS Code asks, choose `.venv` as the interpreter
+(or **Ctrl+Shift+P > Python: Select Interpreter**).
+
+### 2. Configure the application
+
+```powershell
+Copy-Item .env.example .env
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+Open `.env`, paste the generated value as `SECRET_KEY`, and set `DB_USER` /
+`DB_PASSWORD` to your MySQL login.
+
+### 3. Create the database
+
+Either let the application do it:
+
+```powershell
+flask --app app init-db
+```
+
+or run the SQL yourself:
+
+```powershell
+mysql -u root -p -e "source database/schema.sql"
+```
+
+Both create the `coatwise_db` database with the `users` and `login_attempts`
+tables. The commands are safe to run again.
+
+### 4. Create the first Admin account
+
+```powershell
+flask --app app create-admin
+```
+
+You are asked for the name, email, phone and password (typed twice, hidden).
+This command is the only way to create an Admin; the registration page never
+offers that role and the server rejects it if posted.
+
+### 5. Run
+
+```powershell
+flask --app app run --debug
+```
+
+Open <http://127.0.0.1:5000>.
+
+## Using the application
+
+| Page | Address |
+| --- | --- |
+| Login | `/login` |
+| Registration | `/register` |
+| Forgot password | `/forgot-password` |
+| Manufacturer dashboard | `/dashboard/manufacturer` |
+| Distributor dashboard | `/dashboard/distributor` |
+| Dealer dashboard | `/dashboard/dealer` |
+| Admin dashboard | `/dashboard/admin` |
+| Admin user management | `/admin/users` |
+
+1. A business registers and is saved with status `PENDING`.
+2. The Admin logs in, opens **User Management**, and approves or rejects it.
+3. Once `APPROVED`, the user logs in with email, password and role, and lands
+   on the dashboard for that role.
+
+Account statuses:
+
+| Status | Meaning | Can log in |
+| --- | --- | --- |
+| `PENDING` | Registered, waiting for the Admin | No |
+| `APPROVED` | Approved and active | Yes |
+| `REJECTED` | Registration refused (can be approved later) | No |
+| `INACTIVE` | Deactivated by the Admin (can be activated again) | No |
+
+### Password reset e-mail
+
+Set the `MAIL_*` values in `.env` to send reset links by SMTP. While
+`MAIL_SERVER` is empty, the link is printed in the terminal running Flask, so
+the flow can be used in development. Links expire after 30 minutes and work
+once. Set `APP_BASE_URL` in production so links always use your real address.
+
+## Running the tests
+
+The tests cover the 18 Phase 1 scenarios and run against a real MySQL server,
+in a separate `coatwise_test_db` database that is created automatically and
+emptied before each test. Your `coatwise_db` data is not touched.
+
+```powershell
+python -m pytest -v
+```
+
+## Security summary
+
+- Passwords stored only as Werkzeug hashes.
+- Every SQL statement is parameterized.
+- CSRF token on every form (Flask-WTF); logout is POST only.
+- Each restricted route is protected on the server with `@role_required`;
+  a wrong role gets **403**, an anonymous visitor is sent to the login page.
+- The role chosen at login is checked against the role stored in MySQL.
+- The user is reloaded from MySQL on every request, so deactivating an account
+  or changing its password ends its sessions immediately.
+- Five failed logins for an email within 15 minutes lock further attempts.
+- Session cookies are `HttpOnly` and `SameSite=Lax`, expire after 30 minutes
+  idle, and a new session is issued at login. Set `SESSION_COOKIE_SECURE=true`
+  once the site runs on HTTPS.
+- Forgot-password answers identically whether or not the email exists.
+
+## Project structure
+
+```
+CoatWise/
+├── app.py                  application factory, CLI commands, error pages
+├── config.py               settings read from .env
+├── requirements.txt
+├── database/
+│   ├── db.py               MySQL connection and query helpers
+│   └── schema.sql          database creation commands
+├── modules/
+│   ├── authentication.py   login, logout, forgot/reset password
+│   ├── registration.py     registration and validation
+│   ├── user_management.py  admin user management
+│   └── role_management.py  roles, @role_required, dashboards
+├── templates/              login, register, password pages, dashboards, admin
+├── static/                 css, js, images
+└── tests/                  functional tests
+```

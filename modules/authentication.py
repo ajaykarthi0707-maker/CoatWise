@@ -1,0 +1,375 @@
+"""Login, logout, forgot-password and password reset."""
+import hashlib
+import smtplib
+import ssl
+import threading
+from email.message import EmailMessage
+
+from flask import (
+    Blueprint,
+    current_app,
+    flash,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
+from flask_login import (
+    LoginManager,
+    UserMixin,
+    current_user,
+    login_required,
+    login_user,
+    logout_user,
+)
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from database.db import execute, query_one
+from modules.registration import clean_email, password_problem
+from modules.role_management import (
+    STATUS_APPROVED,
+    STATUS_INACTIVE,
+    STATUS_PENDING,
+    STATUS_REJECTED,
+    dashboard_url_for,
+    normalize_role,
+    role_label,
+)
+
+auth_bp = Blueprint("auth", __name__)
+
+login_manager = LoginManager()
+login_manager.login_view = "auth.login"
+login_manager.login_message = "Please log in to access this page."
+login_manager.login_message_category = "warning"
+login_manager.session_protection = "strong"
+
+# --- Messages ------------------------------------------------------------------
+MSG_INVALID_CREDENTIALS = "Invalid email address or password."
+MSG_ROLE_MISMATCH = "Selected role does not match your account."
+MSG_PENDING = "Your account is awaiting administrator approval."
+MSG_REJECTED = "Your registration has been rejected. Please contact the administrator."
+MSG_INACTIVE = "Your account has been deactivated. Please contact the administrator."
+MSG_RESET_REQUESTED = (
+    "If an account is registered with that email address, "
+    "a password reset link has been sent to it."
+)
+MSG_RESET_LINK_INVALID = (
+    "This password reset link is invalid or has expired. Please request a new one."
+)
+
+_RESET_SALT = "coatwise-password-reset"
+# Checked when the e-mail is unknown, so that response time does not reveal
+# whether an account exists.
+_DUMMY_HASH = generate_password_hash("coatwise-timing-equalizer")
+
+
+# --- User model ------------------------------------------------------------------
+def _fingerprint(password_hash):
+    """Short digest of the stored hash; changes whenever the password changes."""
+    return hashlib.sha256(password_hash.encode("utf-8")).hexdigest()[:16]
+
+
+class User(UserMixin):
+    def __init__(self, row):
+        self.id = row["id"]
+        self.full_name = row["full_name"]
+        self.company_name = row["company_name"]
+        self.email = row["email"]
+        self.role = row["role"]
+        self.account_status = row["account_status"]
+        self._password_hash = row["password_hash"]
+
+    @property
+    def role_label(self):
+        return role_label(self.role)
+
+    def get_id(self):
+        # Binding the session to the password fingerprint signs the user out
+        # everywhere (sessions and remember-me cookies) when the password changes.
+        return f"{self.id}.{_fingerprint(self._password_hash)}"
+
+
+@login_manager.user_loader
+def load_user(session_id):
+    """Reload the user from MySQL on every request.
+
+    Returning None signs the visitor out, which happens as soon as the account
+    stops being APPROVED or its password changes.
+    """
+    user_id, _, fingerprint = str(session_id).partition(".")
+    if not user_id.isdigit():
+        return None
+    row = query_one("SELECT * FROM users WHERE id = %s", (int(user_id),))
+    if row is None or row["account_status"] != STATUS_APPROVED:
+        return None
+    if fingerprint != _fingerprint(row["password_hash"]):
+        return None
+    return User(row)
+
+
+# --- Login attempt protection ------------------------------------------------------
+def _client_ip():
+    return request.remote_addr or "unknown"
+
+
+def _is_locked_out(email):
+    cfg = current_app.config
+    minutes = cfg["LOGIN_LOCKOUT_MINUTES"]
+    by_email = query_one(
+        "SELECT COUNT(*) AS n FROM login_attempts "
+        "WHERE email = %s AND attempted_at > NOW() - INTERVAL %s MINUTE",
+        (email, minutes),
+    )["n"]
+    by_ip = query_one(
+        "SELECT COUNT(*) AS n FROM login_attempts "
+        "WHERE ip_address = %s AND attempted_at > NOW() - INTERVAL %s MINUTE",
+        (_client_ip(), minutes),
+    )["n"]
+    limit = cfg["MAX_LOGIN_ATTEMPTS"]
+    # A single address is allowed more failures in total, as an office may
+    # share one IP, but is still stopped from guessing across many accounts.
+    return by_email >= limit or by_ip >= limit * 4
+
+
+def _record_failed_attempt(email):
+    execute(
+        "INSERT INTO login_attempts (email, ip_address) VALUES (%s, %s)",
+        (email[:255], _client_ip()),
+    )
+    # Keep the table small.
+    execute("DELETE FROM login_attempts WHERE attempted_at < NOW() - INTERVAL 1 DAY")
+
+
+def _clear_failed_attempts(email):
+    execute("DELETE FROM login_attempts WHERE email = %s", (email,))
+
+
+# --- Login / logout ------------------------------------------------------------------
+@auth_bp.route("/")
+def index():
+    if current_user.is_authenticated:
+        return redirect(dashboard_url_for(current_user.role))
+    return redirect(url_for("auth.login"))
+
+
+@auth_bp.route("/login", methods=["GET", "POST"])
+def login():
+    if current_user.is_authenticated:
+        return redirect(dashboard_url_for(current_user.role))
+
+    if request.method == "POST":
+        error = _attempt_login()
+        if error is None:
+            return redirect(dashboard_url_for(current_user.role))
+        flash(error, "danger")
+        return render_template("login.html", form=request.form), 401
+
+    return render_template("login.html", form={})
+
+
+def _attempt_login():
+    """Authenticate the posted credentials. Returns an error message or None."""
+    raw_email = (request.form.get("email") or "").strip().lower()
+    password = request.form.get("password") or ""
+    selected_role = normalize_role(request.form.get("role"))
+    remember = request.form.get("remember") == "on"
+
+    if not raw_email or not password:
+        return "Please enter your email address and password."
+    if selected_role is None:
+        return "Please select your role."
+
+    email = raw_email[:255]
+    if _is_locked_out(email):
+        return (
+            "Too many failed login attempts. Please try again in "
+            f"{current_app.config['LOGIN_LOCKOUT_MINUTES']} minutes."
+        )
+
+    # 1. Does the e-mail exist?  2. Does the password match the stored hash?
+    row = query_one("SELECT * FROM users WHERE email = %s", (email,))
+    password_ok = check_password_hash(
+        row["password_hash"] if row else _DUMMY_HASH, password
+    )
+    if row is None or not password_ok:
+        _record_failed_attempt(email)
+        return MSG_INVALID_CREDENTIALS
+
+    # 3. Approved?  4. Active?
+    status = row["account_status"]
+    if status == STATUS_PENDING:
+        return MSG_PENDING
+    if status == STATUS_REJECTED:
+        return MSG_REJECTED
+    if status == STATUS_INACTIVE:
+        return MSG_INACTIVE
+    if status != STATUS_APPROVED:
+        return MSG_INVALID_CREDENTIALS
+
+    # 5. The role chosen in the form must match the role stored in MySQL.
+    if selected_role != row["role"]:
+        _record_failed_attempt(email)
+        return MSG_ROLE_MISMATCH
+
+    # 6. Create the authenticated session (fresh session, to prevent fixation).
+    _clear_failed_attempts(email)
+    session.clear()
+    session.permanent = True
+    login_user(User(row), remember=remember)
+    return None
+
+
+@auth_bp.route("/logout", methods=["POST"])
+@login_required
+def logout():
+    logout_user()
+    session.clear()
+    flash("You have been logged out successfully.", "success")
+    return redirect(url_for("auth.login"))
+
+
+# --- Forgot password / reset ------------------------------------------------------------
+def _serializer():
+    return URLSafeTimedSerializer(current_app.config["SECRET_KEY"], salt=_RESET_SALT)
+
+
+def generate_reset_token(row):
+    """Signed, time-limited token. Including the password fingerprint makes it
+    single-use: once the password changes, the token no longer matches."""
+    return _serializer().dumps(
+        {"uid": row["id"], "fp": _fingerprint(row["password_hash"])}
+    )
+
+
+def _user_for_reset_token(token):
+    try:
+        payload = _serializer().loads(
+            token, max_age=current_app.config["RESET_TOKEN_MAX_AGE"]
+        )
+    except (SignatureExpired, BadSignature):
+        return None
+    if not isinstance(payload, dict) or not isinstance(payload.get("uid"), int):
+        return None
+    row = query_one("SELECT * FROM users WHERE id = %s", (payload["uid"],))
+    if row is None or payload.get("fp") != _fingerprint(row["password_hash"]):
+        return None
+    return row
+
+
+def _reset_url(token):
+    base = current_app.config["APP_BASE_URL"]
+    if base:
+        return base + url_for("auth.reset_password", token=token)
+    return url_for("auth.reset_password", token=token, _external=True)
+
+
+def _send_email(app, message):
+    cfg = app.config
+    try:
+        if cfg["MAIL_USE_SSL"]:
+            server = smtplib.SMTP_SSL(
+                cfg["MAIL_SERVER"],
+                cfg["MAIL_PORT"],
+                timeout=15,
+                context=ssl.create_default_context(),
+            )
+        else:
+            server = smtplib.SMTP(cfg["MAIL_SERVER"], cfg["MAIL_PORT"], timeout=15)
+        with server:
+            if cfg["MAIL_USE_TLS"] and not cfg["MAIL_USE_SSL"]:
+                server.starttls(context=ssl.create_default_context())
+            if cfg["MAIL_USERNAME"]:
+                server.login(cfg["MAIL_USERNAME"], cfg["MAIL_PASSWORD"])
+            server.send_message(message)
+    except Exception:  # noqa: BLE001 - never let a mail failure reach the visitor
+        app.logger.exception("Could not send the password reset e-mail.")
+
+
+def send_reset_email(row, reset_url):
+    app = current_app._get_current_object()
+    minutes = app.config["RESET_TOKEN_MAX_AGE"] // 60
+
+    if not app.config["MAIL_SERVER"]:
+        # SMTP is not configured: write the link to the server console so the
+        # flow can still be used during development.
+        app.logger.warning(
+            "SMTP is not configured. Password reset link for %s: %s",
+            row["email"],
+            reset_url,
+        )
+        return
+
+    message = EmailMessage()
+    message["Subject"] = "CoatWise - Reset your password"
+    message["From"] = app.config["MAIL_DEFAULT_SENDER"]
+    message["To"] = row["email"]
+    message.set_content(
+        render_template(
+            "email/reset_password.txt",
+            full_name=row["full_name"],
+            reset_url=reset_url,
+            minutes=minutes,
+        )
+    )
+    # Sent in the background so the response time is the same whether or not
+    # the address belongs to an account.
+    threading.Thread(target=_send_email, args=(app, message), daemon=True).start()
+
+
+@auth_bp.route("/forgot-password", methods=["GET", "POST"])
+def forgot_password():
+    if current_user.is_authenticated:
+        return redirect(dashboard_url_for(current_user.role))
+
+    if request.method == "POST":
+        email = clean_email(request.form.get("email"))
+        if email is None:
+            flash("Please enter a valid email address.", "danger")
+            return render_template("forgot_password.html"), 400
+
+        row = query_one("SELECT * FROM users WHERE email = %s", (email,))
+        if row is not None:
+            send_reset_email(row, _reset_url(generate_reset_token(row)))
+
+        # The same message is shown whether or not the account exists.
+        flash(MSG_RESET_REQUESTED, "info")
+        return redirect(url_for("auth.login"))
+
+    return render_template("forgot_password.html")
+
+
+@auth_bp.route("/reset-password/<token>", methods=["GET", "POST"])
+def reset_password(token):
+    row = _user_for_reset_token(token)
+    if row is None:
+        flash(MSG_RESET_LINK_INVALID, "danger")
+        return redirect(url_for("auth.forgot_password"))
+
+    if request.method == "POST":
+        password = request.form.get("password") or ""
+        confirm_password = request.form.get("confirm_password") or ""
+
+        error = password_problem(password)
+        if error is None and password != confirm_password:
+            error = "Password and confirm password do not match."
+        if error:
+            flash(error, "danger")
+            return render_template("reset_password.html", token=token), 400
+
+        execute(
+            "UPDATE users SET password_hash = %s WHERE id = %s",
+            (generate_password_hash(password), row["id"]),
+        )
+        _clear_failed_attempts(row["email"])
+        logout_user()
+        session.clear()
+        flash(
+            "Your password has been updated. Please log in with your new password.",
+            "success",
+        )
+        return redirect(url_for("auth.login"))
+
+    return render_template("reset_password.html", token=token)

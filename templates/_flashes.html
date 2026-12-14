@@ -1,0 +1,13 @@
+{% with messages = get_flashed_messages(with_categories=true) %}
+{% if messages %}
+<div class="cw-flashes" aria-live="polite">
+    {% for category, message in messages %}
+    {% set icon = {'success': 'check-circle-fill', 'danger': 'exclamation-octagon-fill', 'warning': 'exclamation-triangle-fill'}.get(category, 'info-circle-fill') %}
+    <div class="alert alert-{{ category }} alert-dismissible fade show cw-alert" role="alert">
+        <i class="bi bi-{{ icon }} me-2" aria-hidden="true"></i><span>{{ message }}</span>
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+    {% endfor %}
+</div>
+{% endif %}
+{% endwith %}

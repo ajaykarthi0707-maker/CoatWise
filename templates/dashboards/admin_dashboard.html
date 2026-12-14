@@ -1,0 +1,36 @@
+{% extends "dashboards/_layout.html" %}
+{% block title %}Admin Dashboard{% endblock %}
+{% block content %}
+{% with icon = 'shield-lock' %}{% include "dashboards/_welcome.html" %}{% endwith %}
+
+<section class="cw-panel">
+    <div class="cw-panel-head">
+        <h2>Registrations</h2>
+        <a class="btn cw-btn-primary btn-sm" href="{{ url_for('user_management.users') }}">
+            <i class="bi bi-people me-1" aria-hidden="true"></i>Manage Users
+        </a>
+    </div>
+    <div class="row g-3">
+        <div class="col-6 col-lg-3">
+            <a class="cw-stat cw-stat-pending" href="{{ url_for('user_management.users', status='PENDING') }}">
+                <span class="cw-stat-value">{{ counts.PENDING }}</span><span class="cw-stat-label">Pending approval</span>
+            </a>
+        </div>
+        <div class="col-6 col-lg-3">
+            <a class="cw-stat cw-stat-approved" href="{{ url_for('user_management.users', status='APPROVED') }}">
+                <span class="cw-stat-value">{{ counts.APPROVED }}</span><span class="cw-stat-label">Approved</span>
+            </a>
+        </div>
+        <div class="col-6 col-lg-3">
+            <a class="cw-stat cw-stat-rejected" href="{{ url_for('user_management.users', status='REJECTED') }}">
+                <span class="cw-stat-value">{{ counts.REJECTED }}</span><span class="cw-stat-label">Rejected</span>
+            </a>
+        </div>
+        <div class="col-6 col-lg-3">
+            <a class="cw-stat cw-stat-inactive" href="{{ url_for('user_management.users', status='INACTIVE') }}">
+                <span class="cw-stat-value">{{ counts.INACTIVE }}</span><span class="cw-stat-label">Inactive</span>
+            </a>
+        </div>
+    </div>
+</section>
+{% endblock %}

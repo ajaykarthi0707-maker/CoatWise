@@ -1,0 +1,70 @@
+"""CoatWise configuration.
+
+Every setting is read from environment variables (or a local .env file), so no
+secret ever has to be written into the source code.
+"""
+import os
+from datetime import timedelta
+
+from dotenv import load_dotenv
+
+BASE_DIR = os.path.abspath(os.path.dirname(__file__))
+load_dotenv(os.path.join(BASE_DIR, ".env"))
+
+
+def _as_bool(value, default=False):
+    if value is None:
+        return default
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+class Config:
+    # --- Core -------------------------------------------------------------
+    SECRET_KEY = os.environ.get("SECRET_KEY")
+    APP_BASE_URL = os.environ.get("APP_BASE_URL", "").rstrip("/")
+
+    # --- MySQL ------------------------------------------------------------
+    DB_HOST = os.environ.get("DB_HOST", "127.0.0.1")
+    DB_PORT = int(os.environ.get("DB_PORT", "3306"))
+    DB_USER = os.environ.get("DB_USER", "root")
+    DB_PASSWORD = os.environ.get("DB_PASSWORD", "")
+    DB_NAME = os.environ.get("DB_NAME", "coatwise_db")
+
+    # --- Session security ---------------------------------------------------
+    SESSION_COOKIE_NAME = "coatwise_session"
+    SESSION_COOKIE_HTTPONLY = True
+    SESSION_COOKIE_SAMESITE = "Lax"
+    # Set SESSION_COOKIE_SECURE=true in .env once the site is served over HTTPS.
+    SESSION_COOKIE_SECURE = _as_bool(os.environ.get("SESSION_COOKIE_SECURE"))
+    PERMANENT_SESSION_LIFETIME = timedelta(minutes=30)
+
+    # --- "Remember me" cookie ----------------------------------------------
+    REMEMBER_COOKIE_NAME = "coatwise_remember"
+    REMEMBER_COOKIE_DURATION = timedelta(days=14)
+    REMEMBER_COOKIE_HTTPONLY = True
+    REMEMBER_COOKIE_SAMESITE = "Lax"
+    REMEMBER_COOKIE_SECURE = SESSION_COOKIE_SECURE
+
+    # --- CSRF ---------------------------------------------------------------
+    WTF_CSRF_ENABLED = True
+    WTF_CSRF_TIME_LIMIT = 3600  # seconds
+
+    # --- Login attempt protection -------------------------------------------
+    MAX_LOGIN_ATTEMPTS = int(os.environ.get("MAX_LOGIN_ATTEMPTS", "5"))
+    LOGIN_LOCKOUT_MINUTES = int(os.environ.get("LOGIN_LOCKOUT_MINUTES", "15"))
+
+    # --- Password reset -----------------------------------------------------
+    RESET_TOKEN_MAX_AGE = int(os.environ.get("RESET_TOKEN_MAX_AGE", "1800"))  # 30 min
+
+    # --- SMTP (optional) ----------------------------------------------------
+    # Reset e-mails are sent only when MAIL_SERVER is set.
+    MAIL_SERVER = os.environ.get("MAIL_SERVER", "")
+    MAIL_PORT = int(os.environ.get("MAIL_PORT", "587"))
+    MAIL_USE_TLS = _as_bool(os.environ.get("MAIL_USE_TLS"), default=True)
+    MAIL_USE_SSL = _as_bool(os.environ.get("MAIL_USE_SSL"))
+    MAIL_USERNAME = os.environ.get("MAIL_USERNAME", "")
+    MAIL_PASSWORD = os.environ.get("MAIL_PASSWORD", "")
+    MAIL_DEFAULT_SENDER = os.environ.get("MAIL_DEFAULT_SENDER", "") or MAIL_USERNAME
+
+    # Limit request bodies (forms only) to 1 MB.
+    MAX_CONTENT_LENGTH = 1 * 1024 * 1024

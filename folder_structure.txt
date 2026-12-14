@@ -1,0 +1,96 @@
+Folder PATH listing for volume New Volume
+Volume serial number is F688-1CF9
+D:.
+|   .env.example
+|   .gitignore
+|   app.py
+|   config.py
+|   folder_structure.txt
+|   README.md
+|   requirements.txt
+|   
++---.pytest_cache
+|   |   .gitignore
+|   |   CACHEDIR.TAG
+|   |   README.md
+|   |   
+|   \---v
+|       \---cache
+|               lastfailed
+|               nodeids
+|               
++---database
+|   |   db.py
+|   |   schema.sql
+|   |   __init__.py
+|   |   
+|   \---__pycache__
+|           db.cpython-312.pyc
+|           __init__.cpython-312.pyc
+|           
++---modules
+|   |   authentication.py
+|   |   registration.py
+|   |   role_management.py
+|   |   user_management.py
+|   |   __init__.py
+|   |   
+|   \---__pycache__
+|           authentication.cpython-312.pyc
+|           registration.cpython-312.pyc
+|           role_management.cpython-312.pyc
+|           user_management.cpython-312.pyc
+|           __init__.cpython-312.pyc
+|           
++---static
+|   +---css
+|   |       style.css
+|   |       
+|   +---images
+|   |       paint-bg.svg
+|   |       
+|   \---js
+|           script.js
+|           
++---templates
+|   |   auth_layout.html
+|   |   base.html
+|   |   error.html
+|   |   forgot_password.html
+|   |   login.html
+|   |   register.html
+|   |   reset_password.html
+|   |   _flashes.html
+|   |   
+|   +---admin
+|   |       user_detail.html
+|   |       user_management.html
+|   |       _actions.html
+|   |       
+|   +---dashboards
+|   |       admin_dashboard.html
+|   |       dealer_dashboard.html
+|   |       distributor_dashboard.html
+|   |       manufacturer_dashboard.html
+|   |       _layout.html
+|   |       _welcome.html
+|   |       
+|   \---email
+|           reset_password.txt
+|           
++---tests
+|   |   conftest.py
+|   |   test_phase1.py
+|   |   __init__.py
+|   |   
+|   \---__pycache__
+|           conftest.cpython-312-pytest-9.2.0.pyc
+|           conftest.cpython-312.pyc
+|           test_phase1.cpython-312-pytest-9.2.0.pyc
+|           test_phase1.cpython-312.pyc
+|           __init__.cpython-312.pyc
+|           
+\---__pycache__
+        app.cpython-312.pyc
+        config.cpython-312.pyc
+        

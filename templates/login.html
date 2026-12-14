@@ -1,0 +1,71 @@
+{% extends "auth_layout.html" %}
+{% block title %}Login{% endblock %}
+{% block card %}
+<div class="cw-card-head">
+    <div class="cw-card-brand">COAT<span>WISE</span></div>
+    <h2>Welcome back</h2>
+    <p>Sign in to your CoatWise account.</p>
+</div>
+
+{% include "_flashes.html" %}
+
+<form method="post" action="{{ url_for('auth.login') }}" class="needs-validation" novalidate>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+    <div class="mb-3">
+        <label for="email" class="form-label">Email Address</label>
+        <div class="input-group cw-input">
+            <span class="input-group-text"><i class="bi bi-envelope" aria-hidden="true"></i></span>
+            <input type="email" class="form-control" id="email" name="email"
+                   value="{{ form.get('email', '') }}"
+                   placeholder="Enter your registered email address."
+                   autocomplete="username" maxlength="255" required autofocus>
+            <div class="invalid-feedback">Please enter a valid email address.</div>
+        </div>
+    </div>
+
+    <div class="mb-3">
+        <label for="password" class="form-label">Password</label>
+        <div class="input-group cw-input">
+            <span class="input-group-text"><i class="bi bi-lock" aria-hidden="true"></i></span>
+            <input type="password" class="form-control" id="password" name="password"
+                   placeholder="Enter your password."
+                   autocomplete="current-password" maxlength="128" required>
+            <button type="button" class="btn cw-toggle-password" data-toggle-password="password"
+                    aria-label="Show password" aria-pressed="false">
+                <i class="bi bi-eye" aria-hidden="true"></i>
+            </button>
+            <div class="invalid-feedback">Please enter your password.</div>
+        </div>
+    </div>
+
+    <div class="mb-3">
+        <label for="role" class="form-label">Select Your Role</label>
+        <div class="input-group cw-input">
+            <span class="input-group-text"><i class="bi bi-person-badge" aria-hidden="true"></i></span>
+            <select class="form-select" id="role" name="role" required>
+                <option value="" disabled {{ 'selected' if not form.get('role') }}>Select your role</option>
+                {% for value, label in ROLE_LABELS.items() %}
+                <option value="{{ value }}" {{ 'selected' if form.get('role') == value }}>{{ label }}</option>
+                {% endfor %}
+            </select>
+            <div class="invalid-feedback">Please select your role.</div>
+        </div>
+    </div>
+
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div class="form-check">
+            <input class="form-check-input" type="checkbox" id="remember" name="remember"
+                   {{ 'checked' if form.get('remember') }}>
+            <label class="form-check-label" for="remember">Remember Me</label>
+        </div>
+        <a class="cw-link" href="{{ url_for('auth.forgot_password') }}">Forgot Password?</a>
+    </div>
+
+    <button type="submit" class="btn cw-btn-primary w-100">
+        <i class="bi bi-box-arrow-in-right me-2" aria-hidden="true"></i>Login
+    </button>
+</form>
+
+<p class="cw-card-foot">Don't have an account? <a class="cw-link" href="{{ url_for('registration.register') }}">Register</a></p>
+{% endblock %}

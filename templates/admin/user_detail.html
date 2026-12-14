@@ -1,0 +1,42 @@
+{% extends "dashboards/_layout.html" %}
+{% block title %}{{ user.full_name }}{% endblock %}
+{% block content %}
+<div class="cw-page-head">
+    <div>
+        <p class="cw-eyebrow"><a class="cw-link" href="{{ url_for('user_management.users') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> User Management</a></p>
+        <h1>{{ user.full_name }}</h1>
+    </div>
+    <span class="cw-status cw-status-{{ user.account_status|lower }}">{{ user.account_status }}</span>
+</div>
+
+<section class="cw-panel">
+    <dl class="row cw-details mb-0">
+        <dt class="col-sm-3">User ID</dt><dd class="col-sm-9 cw-mono">#{{ user.id }}</dd>
+        <dt class="col-sm-3">Full Name</dt><dd class="col-sm-9">{{ user.full_name }}</dd>
+        <dt class="col-sm-3">Company Name</dt><dd class="col-sm-9">{{ user.company_name }}</dd>
+        <dt class="col-sm-3">Email Address</dt><dd class="col-sm-9">{{ user.email }}</dd>
+        <dt class="col-sm-3">Phone Number</dt><dd class="col-sm-9">{{ user.phone }}</dd>
+        <dt class="col-sm-3">Company Address</dt><dd class="col-sm-9 cw-prewrap">{{ user.company_address }}</dd>
+        <dt class="col-sm-3">Role</dt><dd class="col-sm-9">{{ role_labels[user.role] }}</dd>
+        <dt class="col-sm-3">Registration Date</dt><dd class="col-sm-9">{{ user.created_at.strftime('%d %b %Y, %H:%M') }}</dd>
+        <dt class="col-sm-3">Last Updated</dt><dd class="col-sm-9">{{ user.updated_at.strftime('%d %b %Y, %H:%M') }}</dd>
+    </dl>
+</section>
+
+<section class="cw-panel">
+    <div class="cw-panel-head"><h2>Actions</h2></div>
+    <div class="d-flex flex-wrap align-items-center gap-3">
+        <div>{% with return_status = '' %}{% include "admin/_actions.html" %}{% endwith %}</div>
+        <form method="post" action="{{ url_for('user_management.assign_role', user_id=user.id) }}" class="d-flex align-items-center gap-2">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label for="role" class="form-label mb-0">Assign role</label>
+            <select name="role" id="role" class="form-select form-select-sm w-auto">
+                {% for role in business_roles %}
+                <option value="{{ role }}" {{ 'selected' if user.role == role }}>{{ role_labels[role] }}</option>
+                {% endfor %}
+            </select>
+            <button type="submit" class="btn btn-sm cw-btn-action cw-btn-neutral">Save</button>
+        </form>
+    </div>
+</section>
+{% endblock %}

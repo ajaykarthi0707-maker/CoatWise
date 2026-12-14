@@ -1,0 +1,31 @@
+<section class="cw-welcome">
+    <div class="cw-welcome-icon"><i class="bi bi-{{ icon }}" aria-hidden="true"></i></div>
+    <div>
+        <p class="cw-eyebrow">{{ current_user.role_label }} Dashboard</p>
+        <h1>Welcome, {{ current_user.company_name }}!</h1>
+        <p class="cw-welcome-role">Your Role: <strong>{{ current_user.role_label }}</strong>.</p>
+        <p class="cw-welcome-note"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> You have successfully logged into CoatWise.</p>
+    </div>
+</section>
+
+<section class="row g-3 cw-facts">
+    <div class="col-md-4">
+        <div class="cw-fact">
+            <span class="cw-fact-label"><i class="bi bi-person" aria-hidden="true"></i> Logged-in User</span>
+            <span class="cw-fact-value">{{ current_user.full_name }}</span>
+            <span class="cw-fact-sub">{{ current_user.email }}</span>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="cw-fact">
+            <span class="cw-fact-label"><i class="bi bi-building" aria-hidden="true"></i> Company</span>
+            <span class="cw-fact-value">{{ current_user.company_name }}</span>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="cw-fact">
+            <span class="cw-fact-label"><i class="bi bi-person-badge" aria-hidden="true"></i> Assigned Role</span>
+            <span class="cw-fact-value">{{ current_user.role_label }}</span>
+        </div>
+    </div>
+</section>

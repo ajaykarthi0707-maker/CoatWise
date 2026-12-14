@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block body_class %}cw-app{% endblock %}
+{% block body %}
+<nav class="navbar cw-navbar">
+    <div class="container-xl">
+        <a class="cw-nav-brand" href="{{ url_for('dashboards.my_dashboard') }}">COAT<span>WISE</span></a>
+        <div class="d-flex align-items-center gap-3">
+            {% if current_user.role == 'ADMIN' %}
+            <a class="cw-nav-link" href="{{ url_for('dashboards.admin_dashboard') }}">Dashboard</a>
+            <a class="cw-nav-link" href="{{ url_for('user_management.users') }}">User Management</a>
+            {% endif %}
+            <span class="cw-nav-user d-none d-md-inline">
+                <i class="bi bi-person-circle" aria-hidden="true"></i> {{ current_user.full_name }}
+                <span class="cw-role-chip">{{ current_user.role_label }}</span>
+            </span>
+            <form method="post" action="{{ url_for('auth.logout') }}" class="m-0">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn cw-btn-logout">
+                    <i class="bi bi-box-arrow-right me-1" aria-hidden="true"></i>Logout
+                </button>
+            </form>
+        </div>
+    </div>
+</nav>
+
+<main class="container-xl cw-main">
+    {% include "_flashes.html" %}
+    {% block content %}{% endblock %}
+</main>
+
+<footer class="cw-app-footer">COATWISE &middot; Smart Manufacturing. Smarter Decisions.</footer>
+{% endblock %}

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1200" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="base" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0a1f3d"/>
+      <stop offset="0.55" stop-color="#0d2a52"/>
+      <stop offset="1" stop-color="#071730"/>
+    </linearGradient>
+    <linearGradient id="teal" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#14b8a6" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#14b8a6" stop-opacity="0.05"/>
+    </linearGradient>
+    <linearGradient id="blue" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#3b82c4" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#3b82c4" stop-opacity="0.45"/>
+    </linearGradient>
+    <linearGradient id="light" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#e6edf5" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#e6edf5" stop-opacity="0.02"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="900" height="1200" fill="url(#base)"/>
+
+  <!-- paint dripping from the top edge -->
+  <path fill="#14b8a6" fill-opacity="0.22" d="M0 0h900v70c-18 0-26 14-26 34v96c0 20-14 32-30 32s-30-12-30-32v-54c0-22-12-36-30-36s-30 14-30 36v150c0 22-15 36-32 36s-32-14-32-36V130c0-24-14-40-34-40s-34 16-34 40v40c0 20-13 32-28 32s-28-12-28-32v-64c0-22-14-36-32-36s-32 14-32 36v210c0 24-16 38-34 38s-34-14-34-38V118c0-22-13-36-30-36s-30 14-30 36v70c0 20-13 32-28 32s-28-12-28-32v-48c0-22-14-36-32-36s-32 14-32 36v124c0 22-15 36-32 36s-32-14-32-36V110c0-24-12-40-28-40H0z"/>
+  <circle cx="254" cy="470" r="13" fill="#14b8a6" fill-opacity="0.22"/>
+  <circle cx="596" cy="400" r="10" fill="#14b8a6" fill-opacity="0.22"/>
+
+  <!-- broad roller strokes -->
+  <path fill="url(#teal)" d="M-40 760c160-70 300 40 470-10s270-120 520-60v120c-240-60-350 20-520 60s-310-50-470 10z"/>
+  <path fill="url(#blue)" d="M-40 900c200-60 320 50 500 10s260-90 480-40v110c-220-50-300 10-480 40s-300-60-500-10z"/>
+  <path fill="url(#light)" d="M-40 1030c180-50 330 40 510 0s250-70 470-30v90c-220-40-290 0-470 30s-330-40-510 10z"/>
+
+  <!-- fine guide lines, like a colour chart grid -->
+  <g stroke="#ffffff" stroke-opacity="0.05" stroke-width="1">
+    <path d="M150 0v1200M300 0v1200M450 0v1200M600 0v1200M750 0v1200"/>
+  </g>
+</svg>

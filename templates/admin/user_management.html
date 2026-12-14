@@ -1,0 +1,72 @@
+{% extends "dashboards/_layout.html" %}
+{% block title %}User Management{% endblock %}
+{% block content %}
+<div class="cw-page-head">
+    <div>
+        <p class="cw-eyebrow">Administration</p>
+        <h1>User Management</h1>
+    </div>
+</div>
+
+<ul class="nav cw-filter">
+    <li><a class="{{ 'active' if not status_filter }}" href="{{ url_for('user_management.users') }}">All <span>{{ counts.TOTAL }}</span></a></li>
+    {% for st in ('PENDING', 'APPROVED', 'REJECTED', 'INACTIVE') %}
+    <li><a class="{{ 'active' if status_filter == st }}" href="{{ url_for('user_management.users', status=st) }}">{{ st.title() }} <span>{{ counts[st] }}</span></a></li>
+    {% endfor %}
+</ul>
+
+<section class="cw-panel cw-panel-flush">
+    {% if users %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>User ID</th>
+                    <th>Full Name</th>
+                    <th>Company Name</th>
+                    <th>Email Address</th>
+                    <th>Phone Number</th>
+                    <th>Requested Role</th>
+                    <th>Registration Date</th>
+                    <th>Account Status</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for user in users %}
+                <tr>
+                    <td class="cw-mono">#{{ user.id }}</td>
+                    <td><a class="cw-link" href="{{ url_for('user_management.user_detail', user_id=user.id) }}">{{ user.full_name }}</a></td>
+                    <td>{{ user.company_name }}</td>
+                    <td>{{ user.email }}</td>
+                    <td class="text-nowrap">{{ user.phone }}</td>
+                    <td>
+                        <form method="post" action="{{ url_for('user_management.assign_role', user_id=user.id) }}" class="cw-role-form">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="hidden" name="return_status" value="{{ status_filter }}">
+                            <select name="role" class="form-select form-select-sm" aria-label="Role for {{ user.full_name }}" data-autosubmit>
+                                {% for role in business_roles %}
+                                <option value="{{ role }}" {{ 'selected' if user.role == role }}>{{ role_labels[role] }}</option>
+                                {% endfor %}
+                            </select>
+                            <noscript><button type="submit" class="btn btn-sm cw-btn-action cw-btn-neutral">Save</button></noscript>
+                        </form>
+                    </td>
+                    <td class="text-nowrap">{{ user.created_at.strftime('%d %b %Y') }}</td>
+                    <td><span class="cw-status cw-status-{{ user.account_status|lower }}">{{ user.account_status }}</span></td>
+                    <td class="text-nowrap">
+                        {% with return_status = status_filter %}{% include "admin/_actions.html" %}{% endwith %}
+                        <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('user_management.user_detail', user_id=user.id) }}">
+                            <i class="bi bi-eye" aria-hidden="true"></i> View
+                        </a>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="cw-empty"><i class="bi bi-inbox" aria-hidden="true"></i> No users {{ 'with status ' ~ status_filter.title() if status_filter else 'have registered yet' }}.</p>
+    {% endif %}
+</section>
+{% endblock %}

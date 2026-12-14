@@ -1,0 +1,181 @@
+"""CoatWise - Smart Paint Manufacturing & Supply Chain Management.
+
+Phase 1: authentication, registration and role-based access control.
+
+Run:            flask --app app run --debug
+Create tables:  flask --app app init-db
+Create admin:   flask --app app create-admin
+"""
+import click
+from flask import Flask, flash, redirect, render_template, request, url_for
+from flask_wtf.csrf import CSRFError, CSRFProtect
+from werkzeug.security import generate_password_hash
+
+from config import Config
+from database import db
+from modules.authentication import auth_bp, login_manager
+from modules.registration import clean_email, clean_phone, password_problem, registration_bp
+from modules.role_management import (
+    ROLE_ADMIN,
+    ROLE_LABELS,
+    STATUS_APPROVED,
+    dashboards_bp,
+    role_label,
+)
+from modules.user_management import user_management_bp
+
+csrf = CSRFProtect()
+
+
+def create_app(test_config=None):
+    app = Flask(__name__)
+    app.config.from_object(Config)
+    if test_config:
+        app.config.update(test_config)
+
+    if not app.config.get("SECRET_KEY"):
+        raise RuntimeError(
+            "SECRET_KEY is not set. Copy .env.example to .env and set SECRET_KEY "
+            'to a long random value (python -c "import secrets; '
+            'print(secrets.token_hex(32))").'
+        )
+
+    db.init_app(app)
+    csrf.init_app(app)
+    login_manager.init_app(app)
+
+    app.register_blueprint(auth_bp)
+    app.register_blueprint(registration_bp)
+    app.register_blueprint(dashboards_bp)
+    app.register_blueprint(user_management_bp)
+
+    app.jinja_env.filters["role_label"] = role_label
+
+    @app.context_processor
+    def inject_globals():
+        return {"ROLE_LABELS": ROLE_LABELS}
+
+    _register_security_headers(app)
+    _register_error_handlers(app)
+    _register_commands(app)
+    return app
+
+
+def _register_security_headers(app):
+    csp = (
+        "default-src 'self'; "
+        "script-src 'self' https://cdn.jsdelivr.net; "
+        "style-src 'self' https://cdn.jsdelivr.net https://fonts.googleapis.com; "
+        "font-src 'self' https://cdn.jsdelivr.net https://fonts.gstatic.com; "
+        "img-src 'self' data:; "
+        "form-action 'self'; frame-ancestors 'none'; base-uri 'self'"
+    )
+
+    @app.after_request
+    def set_headers(response):
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "same-origin")
+        response.headers.setdefault("Content-Security-Policy", csp)
+        # Pages are never cached, so the Back button cannot reveal a dashboard
+        # after logout.
+        if request.endpoint != "static":
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+
+def _register_error_handlers(app):
+    @app.errorhandler(CSRFError)
+    def handle_csrf_error(_error):
+        flash("Your session has expired. Please submit the form again.", "warning")
+        target = request.referrer if _is_same_site(request.referrer) else None
+        return redirect(target or url_for("auth.login"))
+
+    @app.errorhandler(403)
+    def forbidden(_error):
+        return (
+            render_template(
+                "error.html",
+                code=403,
+                title="Access denied",
+                message="You do not have permission to view this page.",
+            ),
+            403,
+        )
+
+    @app.errorhandler(404)
+    def not_found(_error):
+        return (
+            render_template(
+                "error.html",
+                code=404,
+                title="Page not found",
+                message="The page you are looking for does not exist.",
+            ),
+            404,
+        )
+
+    def _is_same_site(url):
+        return bool(url) and url.startswith(request.host_url)
+
+
+def _register_commands(app):
+    @app.cli.command("init-db")
+    def init_db_command():
+        """Create the database and its tables."""
+        db.init_db()
+        click.echo(f"Database '{app.config['DB_NAME']}' is ready.")
+
+    @app.cli.command("create-admin")
+    @click.option("--full-name", prompt="Full name")
+    @click.option("--email", prompt="Email address")
+    @click.option("--phone", prompt="Phone number")
+    @click.option("--company-name", prompt="Company name", default="CoatWise")
+    @click.option(
+        "--company-address", prompt="Company address", default="Head Office"
+    )
+    @click.option(
+        "--password", prompt=True, hide_input=True, confirmation_prompt=True
+    )
+    def create_admin_command(
+        full_name, email, phone, company_name, company_address, password
+    ):
+        """Create an approved Admin account (the only way to create one)."""
+        clean = clean_email(email)
+        if clean is None:
+            raise click.ClickException("That is not a valid email address.")
+        phone_clean = clean_phone(phone)
+        if phone_clean is None:
+            raise click.ClickException(
+                "That is not a valid phone number (10 to 15 digits)."
+            )
+        if not full_name.strip():
+            raise click.ClickException("Full name is required.")
+        problem = password_problem(password)
+        if problem:
+            raise click.ClickException(problem)
+        if db.query_one("SELECT id FROM users WHERE email = %s", (clean,)):
+            raise click.ClickException("An account with this email already exists.")
+
+        db.execute(
+            "INSERT INTO users (full_name, company_name, email, phone, "
+            "company_address, password_hash, role, account_status) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                full_name.strip()[:120],
+                company_name.strip()[:150],
+                clean,
+                phone_clean,
+                company_address.strip()[:500],
+                generate_password_hash(password),
+                ROLE_ADMIN,
+                STATUS_APPROVED,
+            ),
+        )
+        click.echo(f"Admin account created for {clean}.")
+
+
+# `flask --app app ...` and `python app.py` both use this instance. Tests call
+# create_app() themselves with their own configuration.
+if __name__ == "__main__":
+    create_app().run(debug=True)

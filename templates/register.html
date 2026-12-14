@@ -1,0 +1,98 @@
+{% extends "auth_layout.html" %}
+{% block title %}Create Your Account{% endblock %}
+{% block card_class %}cw-card-wide{% endblock %}
+{% macro invalid(field) %}{{ 'is-invalid' if errors.get(field) }}{% endmacro %}
+{% macro feedback(field, fallback) %}<div class="invalid-feedback">{{ errors.get(field) or fallback }}</div>{% endmacro %}
+{% block card %}
+<div class="cw-card-head">
+    <h2 class="cw-register-title"><span class="cw-card-brand">COAT<span>WISE</span></span> &ndash; CREATE YOUR ACCOUNT</h2>
+    <p>Register your business. An administrator reviews every request.</p>
+</div>
+
+{% include "_flashes.html" %}
+
+<form method="post" action="{{ url_for('registration.register') }}" class="needs-validation" novalidate>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+    <div class="row g-3">
+        <div class="col-md-6">
+            <label for="full_name" class="form-label">Full Name</label>
+            <input type="text" class="form-control {{ invalid('full_name') }}" id="full_name" name="full_name"
+                   value="{{ form.get('full_name', '') }}" placeholder="Enter your full name"
+                   autocomplete="name" maxlength="120" required>
+            {{ feedback('full_name', 'Full name is required.') }}
+        </div>
+        <div class="col-md-6">
+            <label for="company_name" class="form-label">Company Name</label>
+            <input type="text" class="form-control {{ invalid('company_name') }}" id="company_name" name="company_name"
+                   value="{{ form.get('company_name', '') }}" placeholder="Enter your company name"
+                   autocomplete="organization" maxlength="150" required>
+            {{ feedback('company_name', 'Company name is required.') }}
+        </div>
+        <div class="col-md-6">
+            <label for="email" class="form-label">Email Address</label>
+            <input type="email" class="form-control {{ invalid('email') }}" id="email" name="email"
+                   value="{{ form.get('email', '') }}" placeholder="name@company.com"
+                   autocomplete="email" maxlength="255" required>
+            {{ feedback('email', 'Please enter a valid email address.') }}
+        </div>
+        <div class="col-md-6">
+            <label for="phone" class="form-label">Phone Number</label>
+            <input type="tel" class="form-control {{ invalid('phone') }}" id="phone" name="phone"
+                   value="{{ form.get('phone', '') }}" placeholder="+91 98765 43210"
+                   autocomplete="tel" maxlength="20" pattern="^\+?[0-9\s\-().]{10,20}$" required>
+            {{ feedback('phone', 'Please enter a valid phone number (10 to 15 digits).') }}
+        </div>
+        <div class="col-12">
+            <label for="company_address" class="form-label">Company Address</label>
+            <textarea class="form-control {{ invalid('company_address') }}" id="company_address" name="company_address"
+                      rows="2" placeholder="Enter your company address"
+                      autocomplete="street-address" maxlength="500" required>{{ form.get('company_address', '') }}</textarea>
+            {{ feedback('company_address', 'Company address is required.') }}
+        </div>
+        <div class="col-md-6">
+            <label for="password" class="form-label">Password</label>
+            <div class="input-group cw-input">
+                <input type="password" class="form-control {{ invalid('password') }}" id="password" name="password"
+                       placeholder="Create a password" autocomplete="new-password"
+                       minlength="8" maxlength="128" required>
+                <button type="button" class="btn cw-toggle-password" data-toggle-password="password"
+                        aria-label="Show password" aria-pressed="false">
+                    <i class="bi bi-eye" aria-hidden="true"></i>
+                </button>
+                {{ feedback('password', 'Password must be at least 8 characters.') }}
+            </div>
+            <div class="form-text">At least 8 characters, with a letter and a number.</div>
+        </div>
+        <div class="col-md-6">
+            <label for="confirm_password" class="form-label">Confirm Password</label>
+            <div class="input-group cw-input">
+                <input type="password" class="form-control {{ invalid('confirm_password') }}" id="confirm_password"
+                       name="confirm_password" placeholder="Re-enter your password" autocomplete="new-password"
+                       maxlength="128" data-match="password" required>
+                <button type="button" class="btn cw-toggle-password" data-toggle-password="confirm_password"
+                        aria-label="Show password" aria-pressed="false">
+                    <i class="bi bi-eye" aria-hidden="true"></i>
+                </button>
+                {{ feedback('confirm_password', 'Password and confirm password do not match.') }}
+            </div>
+        </div>
+        <div class="col-12">
+            <label for="role" class="form-label">Select Business Role</label>
+            <select class="form-select {{ invalid('role') }}" id="role" name="role" required>
+                <option value="" disabled {{ 'selected' if not form.get('role') }}>Select your business role</option>
+                {% for value, label in ROLE_LABELS.items() if value != 'ADMIN' %}
+                <option value="{{ value }}" {{ 'selected' if form.get('role') == value }}>{{ label }}</option>
+                {% endfor %}
+            </select>
+            {{ feedback('role', 'Please select your business role.') }}
+        </div>
+    </div>
+
+    <button type="submit" class="btn cw-btn-primary w-100 mt-4">
+        <i class="bi bi-person-plus me-2" aria-hidden="true"></i>Create Account
+    </button>
+</form>
+
+<p class="cw-card-foot">Already have an account? <a class="cw-link" href="{{ url_for('auth.login') }}">Login</a></p>
+{% endblock %}
