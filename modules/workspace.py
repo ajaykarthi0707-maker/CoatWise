@@ -5,7 +5,8 @@ Phase 3 adds the manufacturer's Product, Formulation and Raw Material modules
 and Phase 4 its Production, Inventory and Cost modules; their dashboard
 figures and charts are read from MySQL. Phase 5 adds Quality Control and
 Digital Product Passports (looked up and scanned by distributors and dealers).
-Everything else is navigation.
+Phase 6 adds orders, dispatch and the distributor's stock; their counters are
+read from MySQL too. Everything else is navigation.
 """
 from collections import namedtuple
 
@@ -72,7 +73,11 @@ WORKSPACES = {
             Section("distributors", "Distributor Management", "diagram-3",
                     "Connect with distributors and manage those relationships."),
             Section("orders", "Order Management", "receipt",
-                    "Receive and process orders from distributors."),
+                    "Accept orders from distributors, reserve stock and track them.",
+                    "orders.manufacturer_orders"),
+            Section("dispatches", "Dispatch Management", "truck",
+                    "Transporter, tracking and delivery status of each shipment.",
+                    "orders.manufacturer_dispatches"),
         ),
     },
     ROLE_DISTRIBUTOR: {
@@ -80,8 +85,6 @@ WORKSPACES = {
         "icon": "truck",
         "stats": (
             ("Dealers", "shop"),
-            ("Total orders", "receipt"),
-            ("Pending orders", "hourglass-split"),
         ),
         "connection": ("Connected manufacturer", "buildings"),
         "sections": (
@@ -90,11 +93,14 @@ WORKSPACES = {
             Section("dealers", "Dealer Management", "shop",
                     "Manage the dealers you supply."),
             Section("inventory", "Inventory", "box-seam",
-                    "Track the stock held in your warehouses."),
+                    "Free and committed stock, prices for dealers and stock movements.",
+                    "orders.distributor_inventory"),
             Section("orders", "Orders", "receipt",
-                    "Place orders with manufacturers and receive orders from dealers."),
+                    "Place orders with manufacturers and receive orders from dealers.",
+                    "orders.distributor_orders"),
             Section("deliveries", "Deliveries", "truck",
-                    "Schedule and track deliveries."),
+                    "Dispatch dealer orders and follow shipments coming to you.",
+                    "orders.distributor_deliveries"),
             Section("payments", "Payments", "credit-card",
                     "Record and follow up payments."),
             Section("paint-passport", "Digital Paint Passport", "qr-code",
@@ -105,18 +111,17 @@ WORKSPACES = {
     ROLE_DEALER: {
         "prefix": "dealer",
         "icon": "shop",
-        "stats": (
-            ("Total orders", "receipt"),
-            ("Pending orders", "hourglass-split"),
-        ),
+        "stats": (),
         "connection": ("Connected distributor", "truck"),
         "sections": (
             Section("products", "Browse Paint Products", "palette",
-                    "Browse the paint products available to you."),
+                    "Browse the paint products distributors have in stock.",
+                    "orders.dealer_products"),
             Section("place-order", "Place Orders", "cart-plus",
-                    "Order paint from your distributor."),
+                    "Order paint from a distributor.", "orders.dealer_new_order"),
             Section("order-history", "Order History", "clock-history",
-                    "Review your past orders."),
+                    "Your orders, their status and delivery tracking.",
+                    "orders.dealer_orders"),
             Section("inventory", "Inventory", "box-seam",
                     "Track the stock in your shop."),
             Section("paint-passport", "Digital Paint Passport", "qr-code",
@@ -193,10 +198,59 @@ def manufacturer_stats(manufacturer_id):
     return phase3 + phase4
 
 
+def order_stats(role, user_id):
+    """Phase 6 order counters for a business dashboard, counted from MySQL."""
+    from modules import distributor_stock, orders
+
+    tiles = []
+    if role in (ROLE_MANUFACTURER, ROLE_DISTRIBUTOR):
+        received = orders.stats_as_supplier(user_id)
+    if role in (ROLE_DISTRIBUTOR, ROLE_DEALER):
+        placed = orders.stats_as_buyer(user_id)
+    if role == ROLE_MANUFACTURER:
+        url = url_for("orders.manufacturer_orders")
+        tiles += [
+            {"label": "Distributor Orders", "icon": "receipt", "value": received["total"],
+             "href": url, "note": f"{received['active']} in progress, "
+                                  f"{received['delivered']} delivered"},
+            {"label": "Orders Awaiting Decision", "icon": "hourglass-split",
+             "value": received["pending"], "href": url_for("orders.manufacturer_orders",
+                                                           status="PENDING"),
+             "tone": "pending" if received["pending"] else "", "note": "Accept or reject"},
+        ]
+    elif role == ROLE_DISTRIBUTOR:
+        stock = distributor_stock.stats(user_id)
+        tiles += [
+            {"label": "Total orders", "icon": "receipt",
+             "value": received["total"] + placed["total"],
+             "href": url_for("orders.distributor_orders"),
+             "note": f"{received['total']} from dealers, {placed['total']} to manufacturers"},
+            {"label": "Pending orders", "icon": "hourglass-split",
+             "value": received["pending"] + placed["pending"],
+             "href": url_for("orders.distributor_orders", status="PENDING"),
+             "tone": "pending" if received["pending"] else "",
+             "note": f"{received['pending']} awaiting your decision"},
+            {"label": "Free stock", "icon": "box-seam", "value": stock["free"],
+             "href": url_for("orders.distributor_inventory"),
+             "note": f"packs ({stock['committed']} committed)"},
+        ]
+    else:
+        tiles += [
+            {"label": "Total orders", "icon": "receipt", "value": placed["total"],
+             "href": url_for("orders.dealer_orders"),
+             "note": f"{placed['delivered']} delivered"},
+            {"label": "Pending orders", "icon": "hourglass-split", "value": placed["pending"],
+             "href": url_for("orders.dealer_orders", status="PENDING"),
+             "note": f"{placed['active']} accepted and on the way"},
+        ]
+    return tiles
+
+
 def dashboard_context(role):
     """Template values for a business dashboard."""
     workspace = WORKSPACES[role]
     live = manufacturer_stats(current_user.id) if role == ROLE_MANUFACTURER else []
+    live = live + order_stats(role, current_user.id)
     context = {
         "workspace_icon": workspace["icon"],
         "stats": live + [
@@ -250,6 +304,8 @@ def sidebar_nav(pending_approvals=0):
         on_pending = request.full_path.rstrip("?") == pending_url
         overview_url = url_for("manufacturing_overview.index")
         quality_url = url_for("quality_overview.index")
+        orders_url = url_for("orders.admin_orders")
+        reset_url = url_for("data_reset.index")
         groups.append(("Administration", [
             _item("User Management", "people", users_url,
                   active=request.path.startswith(users_url) and not on_pending),
@@ -260,6 +316,11 @@ def sidebar_nav(pending_approvals=0):
             _item("Quality & Passports", "clipboard2-check", quality_url,
                   active=request.path.startswith(quality_url)
                   or request.path.startswith("/passports/")),
+            _item("Orders & Dispatch", "receipt", orders_url,
+                  active=request.path.startswith(orders_url)
+                  or request.path.startswith("/orders/")),
+            _item("Reset Business Data", "arrow-counterclockwise", reset_url,
+                  active=request.path.startswith(reset_url)),
         ]))
     else:
         items = []

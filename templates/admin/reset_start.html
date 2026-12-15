@@ -1,0 +1,38 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% block title %}Reset Business Data{% endblock %}
+{% block content %}
+{{ page_head('Reset Business Data', url_for('dashboards.admin_dashboard'), 'Admin dashboard',
+             'Delete all business records and start CoatWise with fresh data. The application itself is not changed.') }}
+
+<section class="cw-panel cw-reset-question" aria-labelledby="backup-question">
+    <div class="cw-panel-head"><h2 id="backup-question">Would you like to take a backup of your existing business data before resetting?</h2></div>
+    {% if backup_failed %}
+    <p class="cw-panel-note cw-reset-danger" role="alert"><i class="bi bi-exclamation-octagon" aria-hidden="true"></i>
+        The backup failed, so the reset was stopped. No data was deleted. Fix the problem and try again, or cancel.</p>
+    {% endif %}
+    <div class="cw-reset-options">
+        <form method="post" action="{{ url_for('data_reset.backup') }}" class="cw-reset-option">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <h3><i class="bi bi-cloud-download" aria-hidden="true"></i> YES – Take Backup</h3>
+            <p>A complete backup of the database is written and verified first, and you can download it and save it wherever you choose. The reset continues only if the backup succeeds.</p>
+            <button type="submit" class="btn cw-btn-primary btn-sm" data-loading>YES – Take Backup</button>
+        </form>
+        <form method="post" action="{{ url_for('data_reset.skip_backup') }}" class="cw-reset-option">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <h3><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> NO – Continue Without Backup</h3>
+            <p class="cw-reset-danger">Without a backup, the deleted business data cannot be recovered.</p>
+            <button type="submit" class="btn btn-sm cw-btn-action cw-btn-reject"
+                    data-confirm="Without a backup, the deleted business data cannot be recovered. Continue without a backup?">NO – Continue Without Backup</button>
+        </form>
+        <form method="post" action="{{ url_for('data_reset.cancel') }}" class="cw-reset-option">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <h3><i class="bi bi-x-circle" aria-hidden="true"></i> CANCEL</h3>
+            <p>Leave everything as it is. Nothing is deleted or changed.</p>
+            <button type="submit" class="btn btn-sm cw-btn-action cw-btn-neutral">CANCEL</button>
+        </form>
+    </div>
+</section>
+
+{% include "admin/_reset_tables.html" %}
+{% endblock %}

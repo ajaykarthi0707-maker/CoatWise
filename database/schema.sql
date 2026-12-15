@@ -1,5 +1,5 @@
 -- ============================================================
---  CoatWise database schema (Phases 1-5)
+--  CoatWise database schema (Phases 1-6)
 --  Run with:  mysql -u root -p < database/schema.sql
 --  or:        flask --app app init-db
 -- ============================================================
@@ -620,4 +620,260 @@ CREATE TABLE IF NOT EXISTS digital_product_passports (
         REFERENCES users (id) ON DELETE SET NULL,
     CONSTRAINT chk_passports_expiry CHECK (expiry_date IS NULL OR expiry_date > manufacturing_date),
     CONSTRAINT chk_passports_revoked CHECK (status = 'ACTIVE' OR revoked_at IS NOT NULL)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ============================================================
+--  Phase 6 - Order Management and Dispatch Management
+--
+--  Distributors order paint from manufacturers; dealers order it
+--  from distributors. The supplier accepts an order, which
+--  reserves the packs (free -> committed stock), and dispatches
+--  it, which deducts them exactly once (committed -> dispatched).
+--  Goods delivered to a distributor become its own stock, which
+--  it sells on to dealers. Each manufacturer lot and each
+--  distributor stock row keeps
+--      received/produced = available + reserved + dispatched,
+--  so free stock (available) never goes below zero.
+-- ============================================================
+
+-- ------------------------------------------------------------
+--  distributor_stock  (a distributor's packs, one row per
+--  manufacturer lot it received, so the batch stays traceable)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS distributor_stock (
+    id                  INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    distributor_id      INT UNSIGNED NOT NULL,
+    finished_good_id    INT UNSIGNED NOT NULL,
+    manufacturer_id     INT UNSIGNED NOT NULL,
+    product_id          INT UNSIGNED NOT NULL,
+    batch_id            INT UNSIGNED NOT NULL,
+    pack_size           VARCHAR(30) NOT NULL,
+    pack_quantity       DECIMAL(14, 3) NOT NULL,
+    pack_unit           ENUM('kg', 'g', 'L', 'ml', 'pcs') NOT NULL,
+    quantity_received   INT UNSIGNED NOT NULL,
+    quantity_available  INT UNSIGNED NOT NULL,
+    quantity_reserved   INT UNSIGNED NOT NULL DEFAULT 0,
+    quantity_dispatched INT UNSIGNED NOT NULL DEFAULT 0,
+    purchase_price      DECIMAL(12, 2) NOT NULL,
+    selling_price       DECIMAL(12, 2) NOT NULL,
+    first_received_at   DATETIME NOT NULL,
+    created_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_dstock_lot (distributor_id, finished_good_id),
+    KEY idx_dstock_item (distributor_id, product_id, pack_size),
+    CONSTRAINT fk_dstock_distributor FOREIGN KEY (distributor_id)
+        REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_dstock_lot FOREIGN KEY (finished_good_id, manufacturer_id)
+        REFERENCES finished_goods_inventory (id, manufacturer_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_dstock_product FOREIGN KEY (product_id, manufacturer_id)
+        REFERENCES products (id, manufacturer_id) ON DELETE RESTRICT,
+    CONSTRAINT chk_dstock_received CHECK (quantity_received > 0),
+    CONSTRAINT chk_dstock_prices CHECK (purchase_price >= 0 AND selling_price >= 0),
+    CONSTRAINT chk_dstock_balance CHECK (
+        quantity_available + quantity_reserved + quantity_dispatched = quantity_received)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  orders  (one purchase order between a buyer and a supplier;
+--  order_number e.g. ORD-007-00012 = supplier 7, its 12th order)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS orders (
+    id                      INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    order_number            VARCHAR(30) NOT NULL,
+    order_seq               INT UNSIGNED NOT NULL,
+    order_type              ENUM('DISTRIBUTOR_PURCHASE', 'DEALER_PURCHASE') NOT NULL,
+    buyer_id                INT UNSIGNED NOT NULL,
+    supplier_id             INT UNSIGNED NOT NULL,
+    status                  ENUM('PENDING', 'ACCEPTED', 'STOCK_RESERVED', 'PROCESSING',
+                                 'READY_FOR_DISPATCH', 'DISPATCHED', 'IN_TRANSIT', 'DELIVERED',
+                                 'REJECTED', 'CANCELLED') NOT NULL DEFAULT 'PENDING',
+    delivery_address        VARCHAR(500) NOT NULL,
+    requested_delivery_date DATE NULL,
+    buyer_notes             VARCHAR(500) NULL,
+    total_amount            DECIMAL(14, 2) NOT NULL,
+    closed_reason           VARCHAR(255) NULL,
+    accepted_at             DATETIME NULL,
+    closed_at               DATETIME NULL,
+    delivered_at            DATETIME NULL,
+    created_by              INT UNSIGNED NULL,
+    created_at              TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at              TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_orders_number (order_number),
+    UNIQUE KEY uq_orders_seq (supplier_id, order_seq),
+    KEY idx_orders_buyer (buyer_id, status, created_at),
+    KEY idx_orders_supplier (supplier_id, status, created_at),
+    KEY idx_orders_created (created_at),
+    CONSTRAINT fk_orders_buyer FOREIGN KEY (buyer_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_orders_supplier FOREIGN KEY (supplier_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_orders_creator FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT chk_orders_parties CHECK (buyer_id <> supplier_id),
+    CONSTRAINT chk_orders_total CHECK (total_amount >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  order_items  (product, pack size and number of packs, with
+--  the price agreed when the order was placed)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS order_items (
+    id               INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    order_id         INT UNSIGNED NOT NULL,
+    line_number      SMALLINT UNSIGNED NOT NULL,
+    manufacturer_id  INT UNSIGNED NOT NULL,
+    product_id       INT UNSIGNED NOT NULL,
+    product_code     VARCHAR(40)  NOT NULL,
+    product_name     VARCHAR(150) NOT NULL,
+    pack_size        VARCHAR(30) NOT NULL,
+    pack_quantity    DECIMAL(14, 3) NOT NULL,
+    pack_unit        ENUM('kg', 'g', 'L', 'ml', 'pcs') NOT NULL,
+    quantity         INT UNSIGNED NOT NULL,
+    unit_price       DECIMAL(12, 2) NOT NULL,
+    line_total       DECIMAL(14, 2) NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_order_items_line (order_id, line_number),
+    UNIQUE KEY uq_order_items_item (order_id, product_id, pack_size),
+    CONSTRAINT fk_order_items_order FOREIGN KEY (order_id)
+        REFERENCES orders (id) ON DELETE CASCADE,
+    CONSTRAINT fk_order_items_product FOREIGN KEY (product_id, manufacturer_id)
+        REFERENCES products (id, manufacturer_id) ON DELETE RESTRICT,
+    CONSTRAINT chk_order_items_quantity CHECK (quantity > 0),
+    CONSTRAINT chk_order_items_price CHECK (unit_price >= 0 AND line_total >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  order_allocations  (the stock reserved for an order line:
+--  from a manufacturer lot or a distributor stock row)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS order_allocations (
+    id                   INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    order_id             INT UNSIGNED NOT NULL,
+    order_item_id        INT UNSIGNED NOT NULL,
+    finished_good_id     INT UNSIGNED NULL,
+    distributor_stock_id INT UNSIGNED NULL,
+    quantity             INT UNSIGNED NOT NULL,
+    status               ENUM('RESERVED', 'RELEASED', 'DISPATCHED') NOT NULL DEFAULT 'RESERVED',
+    created_at           DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    released_at          DATETIME NULL,
+    dispatched_at        DATETIME NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_alloc_lot (order_item_id, finished_good_id),
+    UNIQUE KEY uq_alloc_dstock (order_item_id, distributor_stock_id),
+    KEY idx_alloc_order (order_id, status),
+    CONSTRAINT fk_alloc_order FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE CASCADE,
+    CONSTRAINT fk_alloc_item FOREIGN KEY (order_item_id) REFERENCES order_items (id) ON DELETE CASCADE,
+    CONSTRAINT fk_alloc_lot FOREIGN KEY (finished_good_id)
+        REFERENCES finished_goods_inventory (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_alloc_dstock FOREIGN KEY (distributor_stock_id)
+        REFERENCES distributor_stock (id) ON DELETE RESTRICT,
+    CONSTRAINT chk_alloc_quantity CHECK (quantity > 0),
+    CONSTRAINT chk_alloc_source CHECK (
+        (finished_good_id IS NULL) <> (distributor_stock_id IS NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  order_status_history  (every status an order passed through)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS order_status_history (
+    id            INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    order_id      INT UNSIGNED NOT NULL,
+    status        ENUM('PENDING', 'ACCEPTED', 'STOCK_RESERVED', 'PROCESSING',
+                       'READY_FOR_DISPATCH', 'DISPATCHED', 'IN_TRANSIT', 'DELIVERED',
+                       'REJECTED', 'CANCELLED') NOT NULL,
+    note          VARCHAR(500) NULL,
+    performed_by  INT UNSIGNED NULL,
+    created_at    DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    KEY idx_order_history (order_id, created_at),
+    KEY idx_order_history_time (created_at),
+    CONSTRAINT fk_order_history_order FOREIGN KEY (order_id)
+        REFERENCES orders (id) ON DELETE CASCADE,
+    CONSTRAINT fk_order_history_user FOREIGN KEY (performed_by)
+        REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  dispatches  (one shipment per order; dispatch_number e.g.
+--  DSP-007-00003 = supplier 7, its 3rd dispatch)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS dispatches (
+    id                     INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    dispatch_number        VARCHAR(30) NOT NULL,
+    dispatch_seq           INT UNSIGNED NOT NULL,
+    order_id               INT UNSIGNED NOT NULL,
+    supplier_id            INT UNSIGNED NOT NULL,
+    status                 ENUM('PENDING', 'READY_FOR_DISPATCH', 'DISPATCHED', 'IN_TRANSIT',
+                                'DELIVERED', 'CANCELLED') NOT NULL DEFAULT 'PENDING',
+    transporter_name       VARCHAR(150) NULL,
+    transporter_contact    VARCHAR(30) NULL,
+    vehicle_number         VARCHAR(30) NULL,
+    tracking_number        VARCHAR(60) NULL,
+    dispatch_date          DATE NULL,
+    expected_delivery_date DATE NULL,
+    dispatched_at          DATETIME NULL,
+    delivered_at           DATETIME NULL,
+    notes                  VARCHAR(500) NULL,
+    created_by             INT UNSIGNED NULL,
+    created_at             TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at             TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_dispatch_number (dispatch_number),
+    UNIQUE KEY uq_dispatch_seq (supplier_id, dispatch_seq),
+    UNIQUE KEY uq_dispatch_order (order_id),
+    KEY idx_dispatch_status (supplier_id, status),
+    CONSTRAINT fk_dispatch_order FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE CASCADE,
+    CONSTRAINT fk_dispatch_supplier FOREIGN KEY (supplier_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_dispatch_creator FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT chk_dispatch_dates CHECK (
+        expected_delivery_date IS NULL OR dispatch_date IS NULL
+        OR expected_delivery_date >= dispatch_date),
+    CONSTRAINT chk_dispatch_sent CHECK (
+        status NOT IN ('DISPATCHED', 'IN_TRANSIT', 'DELIVERED')
+        OR (dispatch_date IS NOT NULL AND transporter_name IS NOT NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  dispatch_items  (products and number of packs shipped)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS dispatch_items (
+    id             INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    dispatch_id    INT UNSIGNED NOT NULL,
+    order_item_id  INT UNSIGNED NOT NULL,
+    quantity       INT UNSIGNED NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_dispatch_items (dispatch_id, order_item_id),
+    CONSTRAINT fk_dispatch_items_dispatch FOREIGN KEY (dispatch_id)
+        REFERENCES dispatches (id) ON DELETE CASCADE,
+    CONSTRAINT fk_dispatch_items_item FOREIGN KEY (order_item_id)
+        REFERENCES order_items (id) ON DELETE CASCADE,
+    CONSTRAINT chk_dispatch_items_quantity CHECK (quantity > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  distributor_stock_movements  (history of a distributor's
+--  stock; an order can move a stock row only once per type)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS distributor_stock_movements (
+    id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    distributor_id   INT UNSIGNED NOT NULL,
+    stock_id         INT UNSIGNED NOT NULL,
+    movement_type    ENUM('RECEIPT', 'RESERVATION', 'RESERVATION_RELEASE', 'DISPATCH') NOT NULL,
+    quantity_change  INT NOT NULL,
+    balance_after    INT UNSIGNED NOT NULL,
+    order_id         INT UNSIGNED NULL,
+    reason           VARCHAR(255) NULL,
+    performed_by     INT UNSIGNED NULL,
+    created_at       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_dmoves_once (order_id, stock_id, movement_type),
+    KEY idx_dmoves_owner_time (distributor_id, created_at),
+    KEY idx_dmoves_stock (stock_id, created_at),
+    CONSTRAINT fk_dmoves_distributor FOREIGN KEY (distributor_id)
+        REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_dmoves_stock FOREIGN KEY (stock_id)
+        REFERENCES distributor_stock (id) ON DELETE CASCADE,
+    CONSTRAINT fk_dmoves_order FOREIGN KEY (order_id)
+        REFERENCES orders (id) ON DELETE SET NULL,
+    CONSTRAINT fk_dmoves_user FOREIGN KEY (performed_by)
+        REFERENCES users (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

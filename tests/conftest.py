@@ -37,12 +37,17 @@ def app():
     with app.app_context():
         db.init_db()
         db.execute("DELETE FROM login_attempts")
-        # Dependent tables first: Phase 5 tests and passports RESTRICT the
+        # Dependent tables first: Phase 6 order allocations and distributor
+        # stock RESTRICT the deletion of the finished goods lots they use,
+        # Phase 5 tests and passports RESTRICT the
         # deletion of the batches and products they describe, Phase 4 records
         # RESTRICT the deletion of the batches, products and materials they
         # reference, and formulations and their ingredients RESTRICT the
         # deletion of products and materials.
         for table in (
+            "distributor_stock_movements", "dispatch_items", "dispatches",
+            "order_status_history", "order_allocations", "order_items", "orders",
+            "distributor_stock",
             "digital_product_passports", "quality_test_results", "quality_tests",
             "quality_parameters",
             "inventory_transactions", "finished_goods_inventory", "production_costs",

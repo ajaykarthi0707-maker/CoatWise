@@ -1727,3 +1727,119 @@ body {
     .cw-content, .cw-layout { display: block !important; margin: 0 !important; padding: 0 !important; }
     .cw-panel { box-shadow: none !important; border: 1px solid #ccc; break-inside: avoid; }
 }
+
+/* ============================================================
+   Phase 6 - Orders, stock reservation and dispatch
+   ============================================================ */
+.cw-status-order-pending,
+.cw-status-dispatch-pending { background: var(--cw-grey-100); color: var(--cw-grey-600); }
+.cw-status-order-accepted,
+.cw-status-order-stock_reserved { background: #e6eefb; color: #1d4380; }
+.cw-status-order-processing,
+.cw-status-order-ready_for_dispatch,
+.cw-status-dispatch-ready_for_dispatch { background: #fff4d9; color: #7a5200; }
+.cw-status-order-dispatched,
+.cw-status-order-in_transit,
+.cw-status-dispatch-dispatched,
+.cw-status-dispatch-in_transit { background: var(--cw-teal-soft); color: #0a6b62; }
+.cw-status-order-delivered,
+.cw-status-dispatch-delivered { background: #e3f6ee; color: #0b5d3f; }
+.cw-status-order-rejected,
+.cw-status-order-cancelled,
+.cw-status-dispatch-cancelled { background: #fde8e8; color: #8f1d1d; }
+
+/* Order tracking: Order created -> ... -> Delivered */
+.cw-track {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 0.25rem;
+    counter-reset: none;
+}
+.cw-track-step {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 0.35rem;
+    padding-top: 0.1rem;
+}
+.cw-track-step::before {
+    content: "";
+    position: absolute;
+    top: 1rem;
+    left: calc(-50% + 1.1rem);
+    right: calc(50% + 1.1rem);
+    height: 2px;
+    background: var(--cw-grey-200);
+}
+.cw-track-step:first-child::before { display: none; }
+.cw-track-done::before,
+.cw-track-current::before { background: var(--cw-teal); }
+.cw-track-dot {
+    width: 2rem;
+    height: 2rem;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.8rem;
+    font-weight: 600;
+    background: var(--cw-grey-100);
+    color: var(--cw-grey-600);
+    border: 2px solid var(--cw-grey-200);
+    z-index: 1;
+}
+.cw-track-done .cw-track-dot { background: var(--cw-teal); border-color: var(--cw-teal); color: var(--cw-white); }
+.cw-track-current .cw-track-dot { background: var(--cw-white); border-color: var(--cw-teal-dark); color: var(--cw-teal-dark); box-shadow: 0 0 0 4px var(--cw-teal-soft); }
+.cw-track-label { font-size: 0.8rem; font-weight: 600; color: var(--cw-ink); line-height: 1.2; }
+.cw-track-todo .cw-track-label { color: var(--cw-grey-600); font-weight: 500; }
+.cw-track-time { font-size: 0.72rem; color: var(--cw-grey-600); min-height: 1em; }
+.cw-track-closed {
+    margin: 0 0 1rem;
+    padding: 0.6rem 0.9rem;
+    border-radius: var(--cw-radius-sm);
+    background: #fde8e8;
+    color: #8f1d1d;
+    font-weight: 500;
+}
+.cw-price-input { max-width: 8.5rem; }
+.cw-section-title { font-size: 1.05rem; font-weight: 600; margin: 1.5rem 0 0.75rem; }
+
+@media (max-width: 767.98px) {
+    .cw-track { grid-template-columns: 1fr; gap: 0.6rem; }
+    .cw-track-step { flex-direction: row; text-align: left; gap: 0.75rem; }
+    .cw-track-step::before { display: none; }
+    .cw-track-time { margin-left: auto; }
+}
+
+/* --- Business data reset (Admin) ---------------------------------------------- */
+.cw-reset-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 1rem;
+}
+.cw-reset-option {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+    padding: 1rem;
+    border: 1px solid var(--cw-grey-200);
+    border-radius: var(--cw-radius-sm);
+}
+.cw-reset-option h3 { font-size: 1rem; margin: 0; }
+.cw-reset-option p { flex: 1; margin: 0; font-size: 0.9rem; }
+.cw-reset-danger { color: #8f1d1d; }
+.cw-reset-warning { border-left: 4px solid #c0392b; }
+.cw-reset-warning h2 { color: #8f1d1d; }
+.cw-reset-warning-text { font-weight: 600; color: #8f1d1d; }
+.cw-reset-list { list-style: none; padding: 0; margin: 0 0 1rem; }
+.cw-reset-list li { padding: 0.25rem 0; }
+.cw-reset-list i { color: var(--cw-teal-dark); margin-right: 0.4rem; }
+.cw-reset-facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; }
+.cw-reset-facts dd { margin: 0; }
+.cw-reset-hash { word-break: break-all; font-size: 0.8rem; }

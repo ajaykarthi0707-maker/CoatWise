@@ -1,0 +1,115 @@
+{# Dispatch section of the order page.
+   Expects: order, dispatch, is_supplier, dispatch_labels, dispatch_flow, rejectable #}
+{% from "orders/_macros.html" import dispatch_status %}
+{% set can_dispatch = is_supplier and order.status in ('STOCK_RESERVED', 'PROCESSING') and not dispatch %}
+{% set open_dispatch = dispatch and dispatch.status not in ('DELIVERED', 'CANCELLED') %}
+
+{% macro transport_fields(d, prefix) %}
+<div class="row g-3">
+    <div class="col-md-6">
+        <label for="{{ prefix }}_transporter_name" class="form-label">Transporter <span class="cw-optional">(needed to dispatch)</span></label>
+        <input type="text" class="form-control" id="{{ prefix }}_transporter_name" name="transporter_name" maxlength="150" value="{{ d.transporter_name or '' if d else '' }}" placeholder="e.g. VRL Logistics">
+    </div>
+    <div class="col-md-6">
+        <label for="{{ prefix }}_transporter_contact" class="form-label">Transporter contact <span class="cw-optional">(optional)</span></label>
+        <input type="tel" class="form-control" id="{{ prefix }}_transporter_contact" name="transporter_contact" maxlength="30" value="{{ d.transporter_contact or '' if d else '' }}">
+    </div>
+    <div class="col-md-4">
+        <label for="{{ prefix }}_vehicle_number" class="form-label">Vehicle number <span class="cw-optional">(optional)</span></label>
+        <input type="text" class="form-control" id="{{ prefix }}_vehicle_number" name="vehicle_number" maxlength="30" value="{{ d.vehicle_number or '' if d else '' }}">
+    </div>
+    <div class="col-md-8">
+        <label for="{{ prefix }}_tracking_number" class="form-label">Tracking number / LR number <span class="cw-optional">(optional)</span></label>
+        <input type="text" class="form-control" id="{{ prefix }}_tracking_number" name="tracking_number" maxlength="60" value="{{ d.tracking_number or '' if d else '' }}">
+    </div>
+    <div class="col-md-6">
+        <label for="{{ prefix }}_dispatch_date" class="form-label">Dispatch date <span class="cw-optional">(today if empty)</span></label>
+        <input type="date" class="form-control" id="{{ prefix }}_dispatch_date" name="dispatch_date" value="{{ d.dispatch_date.isoformat() if d and d.dispatch_date else '' }}">
+    </div>
+    <div class="col-md-6">
+        <label for="{{ prefix }}_expected_delivery_date" class="form-label">Expected delivery date <span class="cw-optional">(optional)</span></label>
+        <input type="date" class="form-control" id="{{ prefix }}_expected_delivery_date" name="expected_delivery_date" value="{{ d.expected_delivery_date.isoformat() if d and d.expected_delivery_date else '' }}">
+    </div>
+    <div class="col-12">
+        <label for="{{ prefix }}_notes" class="form-label">Dispatch notes <span class="cw-optional">(optional)</span></label>
+        <input type="text" class="form-control" id="{{ prefix }}_notes" name="notes" maxlength="500" value="{{ d.notes or '' if d else '' }}">
+    </div>
+</div>
+{% endmacro %}
+
+<section class="cw-panel" id="dispatch">
+    <div class="cw-panel-head"><h2>Dispatch</h2>{% if dispatch %}{{ dispatch_status(dispatch.status) }}{% endif %}</div>
+
+    {% if dispatch %}
+    <dl class="row cw-details mb-3">
+        <dt class="col-sm-4">Dispatch reference</dt><dd class="col-sm-8 cw-mono">{{ dispatch.dispatch_number }}</dd>
+        <dt class="col-sm-4">Transporter</dt><dd class="col-sm-8">{{ dispatch.transporter_name or '—' }}{% if dispatch.transporter_contact %} &middot; {{ dispatch.transporter_contact }}{% endif %}{% if dispatch.vehicle_number %} &middot; {{ dispatch.vehicle_number }}{% endif %}</dd>
+        <dt class="col-sm-4">Tracking</dt><dd class="col-sm-8">{{ dispatch.tracking_number or '—' }}</dd>
+        <dt class="col-sm-4">Dispatch date</dt><dd class="col-sm-8">{{ dispatch.dispatch_date.strftime('%d %b %Y') if dispatch.dispatch_date else 'Not dispatched yet' }}</dd>
+        <dt class="col-sm-4">Expected delivery</dt><dd class="col-sm-8">{{ dispatch.expected_delivery_date.strftime('%d %b %Y') if dispatch.expected_delivery_date else '—' }}</dd>
+        <dt class="col-sm-4">Delivery status</dt><dd class="col-sm-8">{% if dispatch.delivered_at %}Delivered {{ dispatch.delivered_at.strftime('%d %b %Y, %H:%M') }}{% else %}{{ dispatch_labels[dispatch.status] }}{% endif %}</dd>
+        {% if dispatch.notes %}<dt class="col-sm-4">Notes</dt><dd class="col-sm-8">{{ dispatch.notes }}</dd>{% endif %}
+    </dl>
+    {% elif order.status in ('PENDING', 'REJECTED', 'CANCELLED') %}
+    <p class="cw-empty cw-empty-sm"><i class="bi bi-truck" aria-hidden="true"></i> A dispatch is created after the order is accepted.</p>
+    {% elif not can_dispatch %}
+    <p class="cw-empty cw-empty-sm"><i class="bi bi-truck" aria-hidden="true"></i> The {{ 'supplier has' if not is_supplier else 'order has' }} not created a dispatch yet.</p>
+    {% endif %}
+
+    {% if can_dispatch %}
+    {% if order.status == 'STOCK_RESERVED' %}
+    <form method="post" action="{{ url_for('orders.process', number=order.order_number) }}" class="mb-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-sm cw-btn-action cw-btn-neutral" data-loading><i class="bi bi-gear" aria-hidden="true"></i> Mark as processing</button>
+    </form>
+    {% endif %}
+    <h3 class="cw-subhead">Create dispatch</h3>
+    <form method="post" action="{{ url_for('orders.create_dispatch', number=order.order_number) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {{ transport_fields(None, 'new') }}
+        <div class="row g-3 mt-1">
+            <div class="col-md-6">
+                <label for="new_status" class="form-label">Dispatch status</label>
+                <select class="form-select" id="new_status" name="status">
+                    <option value="PENDING">Pending (preparing)</option>
+                    <option value="READY_FOR_DISPATCH">Ready for dispatch</option>
+                    <option value="DISPATCHED">Dispatched now (deducts stock)</option>
+                </select>
+            </div>
+        </div>
+        <div class="cw-form-actions">
+            <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-truck me-1" aria-hidden="true"></i>Create dispatch</button>
+        </div>
+    </form>
+    {% endif %}
+
+    {% if is_supplier and open_dispatch %}
+    <h3 class="cw-subhead">Update dispatch</h3>
+    {% set position = dispatch_flow.index(dispatch.status) %}
+    <form method="post" action="{{ url_for('orders.update_dispatch', number=order.order_number) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {{ transport_fields(dispatch, 'upd') }}
+        <div class="row g-3 mt-1">
+            <div class="col-md-6">
+                <label for="upd_status" class="form-label">Dispatch status</label>
+                <select class="form-select" id="upd_status" name="status">
+                    {% for s in dispatch_flow[position:] %}
+                    <option value="{{ s }}" {{ 'selected' if s == dispatch.status }}>{{ dispatch_labels[s] }}{{ ' (no change)' if s == dispatch.status }}{{ ' (deducts stock)' if s == 'DISPATCHED' }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+        </div>
+        <p class="form-text">Status only moves forward. Packs are deducted from {{ 'finished goods' if order.supplier_role == 'MANUFACTURER' else 'your' }} stock once, when the dispatch becomes Dispatched.</p>
+        <div class="cw-form-actions">
+            <button type="submit" class="btn cw-btn-primary btn-sm" data-loading
+                    data-confirm="Save dispatch {{ dispatch.dispatch_number }}?"><i class="bi bi-save me-1" aria-hidden="true"></i>Save dispatch</button>
+        </div>
+    </form>
+    {% endif %}
+
+    {% if is_supplier and order.status in rejectable and order.status != 'PENDING' %}
+    <h3 class="cw-subhead">Reject order</h3>
+    <p class="cw-panel-note">Rejecting before dispatch releases the reserved stock.</p>
+    {% include "orders/_reject_form.html" %}
+    {% endif %}
+</section>

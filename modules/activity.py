@@ -26,6 +26,7 @@ ACTIVITY_LABELS = {
     ACTION_ROLE_CHANGED: ("Role changed by the administrator", "arrow-left-right"),
     ACTION_PROFILE_UPDATED: ("Profile updated", "pencil-square"),
     ACTION_PASSWORD_CHANGED: ("Password changed", "key"),
+    "DATA_RESET": ("Business data reset by the administrator", "arrow-counterclockwise"),
 }
 
 

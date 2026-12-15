@@ -1,0 +1,148 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "orders/_macros.html" import order_status, dispatch_status, tracking %}
+{% block title %}Order {{ order.order_number }}{% endblock %}
+{% block content %}
+{% set supplier_word = 'manufacturer' if order.supplier_role == 'MANUFACTURER' else 'distributor' %}
+{% call page_head('Order ' ~ order.order_number, back_url, back_label,
+                  order.buyer_name ~ ' → ' ~ order.supplier_name ~ ' · placed ' ~ order.created_at.strftime('%d %b %Y, %H:%M')) %}
+    {{ order_status(order.status) }}
+{% endcall %}
+
+<section class="cw-panel">
+    <div class="cw-panel-head"><h2>Order tracking</h2>
+        {% if order.status == 'PENDING' %}<span class="cw-panel-hint">Waiting for the {{ supplier_word }} to accept or reject the order.</span>{% endif %}</div>
+    {{ tracking(steps, order) }}
+</section>
+
+{% if is_supplier and order.status == 'PENDING' %}
+<section class="cw-panel" aria-labelledby="decide-title">
+    <div class="cw-panel-head"><h2 id="decide-title">Accept or reject</h2></div>
+    <p class="cw-panel-note"><i class="bi bi-info-circle" aria-hidden="true"></i> Accepting checks your free stock now and reserves every line (oldest stock first). If any line is short, nothing is reserved and the order stays pending.</p>
+    <div class="cw-decide d-flex flex-wrap gap-3 align-items-start">
+        <form method="post" action="{{ url_for('orders.accept', number=order.order_number) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn btn-sm cw-btn-action cw-btn-approve" data-loading
+                    data-confirm="Accept order {{ order.order_number }} and reserve {{ order.pack_count }} pack(s) from free stock?"><i class="bi bi-check2-circle" aria-hidden="true"></i> Accept and reserve stock</button>
+        </form>
+        {% include "orders/_reject_form.html" %}
+    </div>
+</section>
+{% endif %}
+
+<div class="row g-3">
+    <div class="col-xl-8">
+        <section class="cw-panel cw-panel-flush">
+            <div class="cw-panel-head cw-panel-head-pad"><h2>Products ordered</h2><span class="cw-panel-hint">{{ order.pack_count }} pack(s)</span></div>
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead><tr><th>Product</th><th>Pack size</th><th class="text-end">Packs</th><th class="text-end">Price per pack</th><th class="text-end">Line total</th></tr></thead>
+                    <tbody>
+                        {% for item in items %}
+                        <tr>
+                            <td>{{ item.product_name }} <span class="cw-cell-sub">{{ item.product_code }}</span></td>
+                            <td>{{ item.pack_size }}</td>
+                            <td class="text-end">{{ item.quantity }}</td>
+                            <td class="text-end text-nowrap">{{ item.unit_price|money }}</td>
+                            <td class="text-end text-nowrap">{{ item.line_total|money }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                    <tfoot><tr><th colspan="4" class="text-end">Order total</th><th class="text-end text-nowrap">{{ order.total_amount|money }}</th></tr></tfoot>
+                </table>
+            </div>
+        </section>
+
+        {% if allocations %}
+        <section class="cw-panel cw-panel-flush">
+            <div class="cw-panel-head cw-panel-head-pad"><h2>Stock reservation</h2><span class="cw-panel-hint">Reserved from the {{ supplier_word }}'s stock, by production batch</span></div>
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead><tr><th>Product</th><th>Batch</th><th class="text-end">Packs</th><th>Reservation</th><th>Passport</th></tr></thead>
+                    <tbody>
+                        {% for a in allocations %}
+                        <tr>
+                            <td>{{ a.product_name }} <span class="cw-cell-sub">{{ a.pack_size }}</span></td>
+                            <td class="cw-mono">{{ a.batch_code }}</td>
+                            <td class="text-end">{{ a.quantity }}</td>
+                            <td>{% if a.status == 'RESERVED' %}<span class="cw-status cw-status-order-stock_reserved">Reserved</span>
+                                {% elif a.status == 'DISPATCHED' %}<span class="cw-status cw-status-order-dispatched">Deducted on dispatch</span>{% if a.dispatched_at %}<span class="cw-cell-sub">{{ a.dispatched_at.strftime('%d %b %Y, %H:%M') }}</span>{% endif %}
+                                {% else %}<span class="cw-status cw-status-order-cancelled">Released</span>{% if a.released_at %}<span class="cw-cell-sub">{{ a.released_at.strftime('%d %b %Y, %H:%M') }}</span>{% endif %}{% endif %}</td>
+                            <td>{% if a.passport_code %}<a class="cw-link cw-mono" href="{{ url_for('passports.view', code=a.passport_code) }}"><i class="bi bi-qr-code" aria-hidden="true"></i> {{ a.passport_code }}</a>{% else %}<span class="cw-cell-sub">None issued</span>{% endif %}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+        {% endif %}
+
+        {% include "orders/_dispatch_panel.html" %}
+    </div>
+
+    <div class="col-xl-4">
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Supplier</h2></div>
+            <dl class="row cw-details mb-0">
+                <dt class="col-4">Company</dt><dd class="col-8">{{ order.supplier_name }} <span class="cw-cell-sub">{{ order.supplier_role|title }}</span></dd>
+                <dt class="col-4">Contact</dt><dd class="col-8">{{ order.supplier_contact }}</dd>
+                <dt class="col-4">Phone</dt><dd class="col-8">{{ order.supplier_phone }}</dd>
+                <dt class="col-4">Email</dt><dd class="col-8">{{ order.supplier_email }}</dd>
+            </dl>
+        </section>
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Buyer and delivery</h2></div>
+            <dl class="row cw-details mb-0">
+                <dt class="col-4">Company</dt><dd class="col-8">{{ order.buyer_name }} <span class="cw-cell-sub">{{ order.buyer_role|title }}</span></dd>
+                <dt class="col-4">Contact</dt><dd class="col-8">{{ order.buyer_contact }} &middot; {{ order.buyer_phone }}</dd>
+                <dt class="col-4">Deliver to</dt><dd class="col-8">{{ order.delivery_address }}</dd>
+                <dt class="col-4">Requested by</dt><dd class="col-8">{{ order.requested_delivery_date.strftime('%d %b %Y') if order.requested_delivery_date else 'No date requested' }}</dd>
+                {% if order.buyer_notes %}<dt class="col-4">Notes</dt><dd class="col-8">{{ order.buyer_notes }}</dd>{% endif %}
+            </dl>
+        </section>
+
+        {% if is_buyer and order.status in cancellable %}
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Cancel order</h2></div>
+            <form method="post" action="{{ url_for('orders.cancel', number=order.order_number) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <label for="cancel_reason" class="form-label">Reason <span class="cw-optional">(optional)</span></label>
+                <input type="text" class="form-control" id="cancel_reason" name="reason" maxlength="255">
+                <div class="cw-form-actions">
+                    <button type="submit" class="btn btn-sm cw-btn-action cw-btn-reject" data-loading
+                            data-confirm="Cancel order {{ order.order_number }}?{{ ' Its reserved stock is released.' if order.status != 'PENDING' }}"><i class="bi bi-x-circle" aria-hidden="true"></i> Cancel order</button>
+                </div>
+            </form>
+        </section>
+        {% endif %}
+
+        {% if is_buyer and order.status in ('DISPATCHED', 'IN_TRANSIT') %}
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Received the goods?</h2></div>
+            <p class="cw-panel-note">Confirm once the packs have arrived.{{ ' They are then added to your stock.' if order.order_type == 'DISTRIBUTOR_PURCHASE' }}</p>
+            <form method="post" action="{{ url_for('orders.confirm_delivery', number=order.order_number) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-sm cw-btn-action cw-btn-approve" data-loading
+                        data-confirm="Confirm that order {{ order.order_number }} was delivered?"><i class="bi bi-box-arrow-in-down" aria-hidden="true"></i> Confirm delivery</button>
+            </form>
+        </section>
+        {% endif %}
+
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Status history</h2></div>
+            <ul class="cw-activity">
+                {% for e in events %}
+                <li>
+                    <span class="cw-activity-icon"><i class="bi bi-{{ status_icons.get(e.status, 'dot') }}" aria-hidden="true"></i></span>
+                    <span class="cw-activity-body">
+                        <span class="cw-activity-label">{{ status_labels[e.status] }}{% if e.note %} <span class="cw-activity-detail">({{ e.note }})</span>{% endif %}</span>
+                        <time datetime="{{ e.created_at.isoformat() }}">{{ e.created_at.strftime('%d %b %Y, %H:%M') }}{% if e.performed_by_name %} &middot; {{ e.performed_by_name }}, {{ e.performed_by_company }}{% endif %}</time>
+                    </span>
+                </li>
+                {% endfor %}
+            </ul>
+        </section>
+    </div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

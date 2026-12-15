@@ -1,0 +1,65 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% block title %}Browse Paint Products{% endblock %}
+{% block content %}
+{% set filtered = q or distributor_id or category %}
+{% call page_head('Browse Paint Products', url_for('dashboards.my_dashboard'), 'Dashboard', 'Paint that distributors have in stock now, with their price per pack.') %}
+    <a class="btn cw-btn-primary btn-sm" href="{{ url_for('orders.dealer_new_order') }}"><i class="bi bi-cart-plus me-1" aria-hidden="true"></i>Place an order</a>
+{% endcall %}
+
+<form method="get" action="{{ url_for('orders.dealer_products') }}" class="cw-panel cw-search" role="search">
+    <div class="cw-search-field">
+        <label for="q" class="form-label">Search</label>
+        <div class="input-group cw-input">
+            <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+            <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="100" placeholder="Product, code, category or manufacturer">
+        </div>
+    </div>
+    <div class="cw-search-role">
+        <label for="distributor_id" class="form-label">Distributor</label>
+        <select class="form-select" id="distributor_id" name="distributor_id" data-filter-submit>
+            <option value="">All distributors</option>
+            {% for d in distributors %}<option value="{{ d.id }}" {{ 'selected' if d.id == distributor_id }}>{{ d.company_name }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="cw-search-role">
+        <label for="category" class="form-label">Category</label>
+        <select class="form-select" id="category" name="category" data-filter-submit>
+            <option value="">All categories</option>
+            {% for c in categories %}<option value="{{ c }}" {{ 'selected' if c == category }}>{{ c }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="cw-search-buttons">
+        <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-search me-1" aria-hidden="true"></i>Search</button>
+        {% if filtered %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('orders.dealer_products') }}">Clear</a>{% endif %}
+    </div>
+</form>
+
+<section class="cw-panel cw-panel-flush">
+    {% if items %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Product</th><th>Pack size</th><th>Manufacturer</th><th>Distributor</th><th class="text-end">Available</th><th class="text-end">Price per pack</th><th></th></tr></thead>
+            <tbody>
+                {% for i in items %}
+                <tr>
+                    <td>{{ i.product_name }} <span class="cw-cell-sub">{{ i.product_code }} &middot; {{ i.category }} &middot; {{ i.paint_type }}</span></td>
+                    <td class="text-nowrap">{{ i.pack_size }}</td>
+                    <td class="cw-cell-small">{{ i.manufacturer_name }}</td>
+                    <td>{{ i.supplier_name }}</td>
+                    <td class="text-end">{{ i.free }} <span class="cw-cell-sub">packs</span></td>
+                    <td class="text-end text-nowrap">{{ i.price|money }}</td>
+                    <td class="text-end"><a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('orders.dealer_new_order', supplier_id=i.supplier_id) }}"><i class="bi bi-cart-plus" aria-hidden="true"></i> Order</a></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% elif filtered %}
+    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No products match these filters.</p>
+    {% else %}
+    <p class="cw-empty"><i class="bi bi-palette" aria-hidden="true"></i> No distributor has paint in stock right now.</p>
+    {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

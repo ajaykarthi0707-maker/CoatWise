@@ -17,30 +17,23 @@ DASHBOARDS = {
     "ADMIN": "/dashboard/admin",
 }
 # Placeholder pages per business role. Product and Raw Material Management
-# became real modules in Phase 3, Production Management in Phase 4 and Quality
-# Control in Phase 5 (see MANUFACTURER_MODULES); the dealer's Digital Paint
-# Passport placeholder became a real page in Phase 5 (see ROLE_MODULES).
+# became real modules in Phase 3, Production Management in Phase 4, Quality
+# Control in Phase 5 and the order, dispatch and stock pages in Phase 6 (see
+# ROLE_MODULES).
 SECTIONS = {
     "MANUFACTURER": {
         "/manufacturer/distributors": "Distributor Management",
-        "/manufacturer/orders": "Order Management",
     },
     "DISTRIBUTOR": {
         "/distributor/manufacturers": "Manufacturer Connections",
         "/distributor/dealers": "Dealer Management",
-        "/distributor/inventory": "Inventory",
-        "/distributor/orders": "Orders",
-        "/distributor/deliveries": "Deliveries",
         "/distributor/payments": "Payments",
     },
     "DEALER": {
-        "/dealer/products": "Browse Paint Products",
-        "/dealer/place-order": "Place Orders",
-        "/dealer/order-history": "Order History",
         "/dealer/inventory": "Inventory",
     },
 }
-# Phase 3-5 manufacturer modules that replaced their Phase 2 placeholders.
+# Phase 3-6 manufacturer modules that replaced their Phase 2 placeholders.
 MANUFACTURER_MODULES = {
     "/manufacturer/products": "Product Management",
     "/manufacturer/formulations": "Formulation Management",
@@ -50,12 +43,24 @@ MANUFACTURER_MODULES = {
     "/manufacturer/costs": "Cost Management",
     "/manufacturer/quality-control": "Quality Control",
     "/manufacturer/passports": "Digital Product Passports",
+    "/manufacturer/orders": "Order Management",
+    "/manufacturer/dispatches": "Dispatch Management",
 }
-# Phase 5 pages of the distributor and dealer (passport look-up and scanning).
+# Phase 5 passport pages and Phase 6 order pages of the distributor and dealer.
 ROLE_MODULES = {
     "MANUFACTURER": MANUFACTURER_MODULES,
-    "DISTRIBUTOR": {"/distributor/paint-passport": "Digital Paint Passport"},
-    "DEALER": {"/dealer/paint-passport": "Digital Paint Passport"},
+    "DISTRIBUTOR": {
+        "/distributor/inventory": "Inventory",
+        "/distributor/orders": "Orders",
+        "/distributor/deliveries": "Deliveries",
+        "/distributor/paint-passport": "Digital Paint Passport",
+    },
+    "DEALER": {
+        "/dealer/products": "Browse Paint Products",
+        "/dealer/place-order": "Place Orders",
+        "/dealer/order-history": "Order History",
+        "/dealer/paint-passport": "Digital Paint Passport",
+    },
 }
 STATS = {
     "MANUFACTURER": [
@@ -63,9 +68,10 @@ STATS = {
         "Total Raw Materials", "Low Stock Materials",
         "Total Production Batches", "Completed Batches", "Ongoing Batches",
         "Total Raw Material Stock", "Finished Goods Stock",
+        "Distributor Orders", "Orders Awaiting Decision",
         "Distributors connected",
     ],
-    "DISTRIBUTOR": ["Dealers", "Total orders", "Pending orders"],
+    "DISTRIBUTOR": ["Total orders", "Pending orders", "Free stock", "Dealers"],
     "DEALER": ["Total orders", "Pending orders"],
 }
 PROFILE_PAGES = ["/profile", "/profile/edit", "/profile/password"]

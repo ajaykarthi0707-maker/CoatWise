@@ -68,15 +68,31 @@ def transaction():
 
     The connection normally autocommits; START TRANSACTION suspends that until
     COMMIT or ROLLBACK. Any exception rolls everything back and is re-raised.
+
+    Nested use joins the transaction already open (a second START TRANSACTION
+    would silently commit the first), so a service that runs in its own
+    transaction can also be one step of a larger one, such as reserving the
+    stock of every line of an order.
     """
     conn = get_db()
+    if g.get("tx_depth"):
+        g.tx_depth += 1
+        try:
+            yield conn
+        finally:
+            g.tx_depth -= 1
+        return
     conn.begin()
+    g.tx_depth = 1
     try:
         yield conn
     except BaseException:
         conn.rollback()
         raise
-    conn.commit()
+    else:
+        conn.commit()
+    finally:
+        g.tx_depth = 0
 
 
 def init_db():

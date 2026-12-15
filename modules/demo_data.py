@@ -15,6 +15,7 @@ All companies, people, suppliers, recipes and figures are fictional.
 from datetime import date, timedelta
 from decimal import Decimal
 
+from flask import g
 from werkzeug.security import generate_password_hash
 
 from database.db import execute, query_all, query_one, transaction
@@ -329,7 +330,171 @@ def seed(client_factory, log=print):
                                    json={"reason": spec["revoke"]}), "revocation")
     log(f"  {counts['batches']} production batches, {counts['tests']} quality tests, "
         f"{counts['passports']} product passports")
+    counts["orders"] = seed_orders(client_factory, log)
     return counts
+
+
+# --- Phase 6: orders between the demo accounts ---------------------------------------------
+# (buyer, product key, pack size -> packs, final status, days ago, extra)
+DISTRIBUTOR_ORDERS = [
+    ("DISTRIBUTOR", {("PIE", "20 L"): 8, ("EXT", "20 L"): 6}, "DELIVERED", 70, {}),
+    ("DISTRIBUTOR", {("PIE", "10 L"): 12, ("EXT", "10 L"): 6}, "DELIVERED", 40, {}),
+    ("DISTRIBUTOR", {("EXT", "4 L"): 10}, "REJECTED", 20,
+     {"reason": "Credit limit reached for this month"}),
+    ("DISTRIBUTOR", {("WPR", "20 L"): 4, ("PIE", "4 L"): 6}, "IN_TRANSIT", 5, {}),
+    ("DISTRIBUTOR", {("PRI", "20 L"): 5}, "STOCK_RESERVED", 3, {}),
+    ("DISTRIBUTOR", {("WPR", "10 L"): 4}, "PENDING", 1, {}),
+]
+DEALER_ORDERS = [
+    ("DEALER", {("PIE", "20 L"): 3}, "DELIVERED", 50, {}),
+    ("DEALER", {("PIE", "10 L"): 4, ("EXT", "20 L"): 2}, "DELIVERED", 25, {}),
+    ("DEALER", {("EXT", "20 L"): 1}, "CANCELLED", 10, {"reason": "Customer changed the colour"}),
+    ("DEALER", {("EXT", "10 L"): 3}, "IN_TRANSIT", 4, {}),
+    ("DEALER", {("PIE", "20 L"): 2}, "PROCESSING", 2, {}),
+    ("DEALER", {("PIE", "10 L"): 2}, "PENDING", 1, {}),
+]
+TRANSPORTERS = ["VRL Logistics", "Gati Express", "Sahyadri Roadlines"]
+DISTRIBUTOR_MARKUP = Decimal("1.12")
+# Days after the order date at which each step happened.
+STEP_OFFSET = {"PENDING": 0, "ACCEPTED": 1, "STOCK_RESERVED": 1, "PROCESSING": 1,
+               "READY_FOR_DISPATCH": 2, "DISPATCHED": 2, "IN_TRANSIT": 2, "DELIVERED": 5,
+               "REJECTED": 1, "CANCELLED": 1}
+
+
+class _AsUser:
+    """A test client whose requests are always made as its own signed-in user.
+
+    The seed command runs inside one application context, which every request
+    of every test client then shares; Flask-Login caches the signed-in user on
+    it (``g._login_user``), so the cache is cleared before each request.
+    """
+
+    def __init__(self, client):
+        self.client = client
+
+    def __getattr__(self, method):
+        call = getattr(self.client, method)
+
+        def request(*args, **kwargs):
+            g.pop("_login_user", None)
+            return call(*args, **kwargs)
+        return request
+
+
+def _signed_in(client_factory, role):
+    client = _AsUser(client_factory())
+    response = client.post("/login", data={"email": DEMO_USERS[role]["email"],
+                                           "password": DEMO_PASSWORD, "role": role})
+    if response.status_code != 302:
+        raise DemoError(f"Could not sign in as the demo {role.lower()}.")
+    return client
+
+
+def _date_order(order_id, number, days):
+    """Spread an order's steps over the days after ``days`` ago."""
+    def at(status):
+        return f"NOW() - INTERVAL {max(days - STEP_OFFSET[status], 0)} DAY"
+    cases = " ".join(f"WHEN '{s}' THEN {at(s)}" for s in STEP_OFFSET)
+    execute(f"UPDATE order_status_history SET created_at = CASE status {cases} END "
+            "WHERE order_id = %s", (order_id,))
+    execute(f"UPDATE orders SET created_at = {at('PENDING')}, "
+            f"accepted_at = IF(accepted_at IS NULL, NULL, {at('ACCEPTED')}), "
+            f"closed_at = IF(closed_at IS NULL, NULL, {at('REJECTED')}), "
+            f"delivered_at = IF(delivered_at IS NULL, NULL, {at('DELIVERED')}), "
+            f"requested_delivery_date = DATE({at('PENDING')}) + INTERVAL 7 DAY WHERE id = %s",
+            (order_id,))
+    execute(f"UPDATE dispatches SET created_at = {at('PROCESSING')}, "
+            f"dispatch_date = IF(dispatch_date IS NULL, NULL, DATE({at('DISPATCHED')})), "
+            f"dispatched_at = IF(dispatched_at IS NULL, NULL, {at('DISPATCHED')}), "
+            f"expected_delivery_date = DATE({at('DISPATCHED')}) + INTERVAL 4 DAY, "
+            f"delivered_at = IF(delivered_at IS NULL, NULL, {at('DELIVERED')}) "
+            "WHERE order_id = %s", (order_id,))
+    moves = {"RESERVATION": "ACCEPTED", "RESERVATION_RELEASE": "REJECTED",
+             "DISPATCH": "DISPATCHED", "RECEIPT": "DELIVERED"}
+    for movement, status in moves.items():
+        execute(f"UPDATE inventory_transactions SET created_at = {at(status)} "
+                "WHERE movement_type = %s AND reason LIKE %s",
+                (movement, f"Order {number}%"))
+        execute(f"UPDATE distributor_stock_movements SET created_at = {at(status)} "
+                "WHERE movement_type = %s AND order_id = %s", (movement, order_id))
+    execute(f"UPDATE order_allocations SET created_at = {at('ACCEPTED')}, "
+            f"dispatched_at = IF(dispatched_at IS NULL, NULL, {at('DISPATCHED')}), "
+            f"released_at = IF(released_at IS NULL, NULL, {at('REJECTED')}) "
+            "WHERE order_id = %s", (order_id,))
+    execute(f"UPDATE distributor_stock s JOIN distributor_stock_movements m "
+            f"ON m.stock_id = s.id AND m.movement_type = 'RECEIPT' AND m.order_id = %s "
+            f"SET s.first_received_at = LEAST(s.first_received_at, {at('DELIVERED')})",
+            (order_id,))
+
+
+def _run_order(clients, ids, products, spec, number_in_run):
+    buyer_role, lines, final, days, extra = spec
+    supplier_role = "MANUFACTURER" if buyer_role == "DISTRIBUTOR" else "DISTRIBUTOR"
+    buyer, supplier = clients[buyer_role], clients[supplier_role]
+    order = _check(buyer.post("/api/orders", json={
+        "supplier_id": ids[supplier_role],
+        "items": [{"product_id": products[key]["id"], "pack_size": size, "quantity": n}
+                  for (key, size), n in lines.items()],
+        "notes": "Demo order"}), f"{buyer_role.lower()} order")
+    path = f"/api/orders/{order['order_number']}"
+    if final == "PENDING":
+        pass
+    elif final == "REJECTED":
+        _check(supplier.post(f"{path}/reject", json={"reason": extra["reason"]}), "rejection")
+    else:
+        _check(supplier.post(f"{path}/accept"), "acceptance")
+        if final == "CANCELLED":
+            _check(buyer.post(f"{path}/cancel", json={"reason": extra["reason"]}),
+                   "cancellation")
+        elif final == "PROCESSING":
+            _check(supplier.post(f"{path}/process"), "processing")
+        elif final != "STOCK_RESERVED":
+            transporter = TRANSPORTERS[number_in_run % len(TRANSPORTERS)]
+            _check(supplier.post(f"{path}/dispatch", json={
+                "transporter_name": transporter, "transporter_contact": "+91 20 4000 1200",
+                "vehicle_number": f"MH12AB{4100 + number_in_run}",
+                "tracking_number": f"LR-{80310 + number_in_run}",
+                "status": "DISPATCHED"}), "dispatch")
+            _check(supplier.put(f"{path}/dispatch", json={"status": "IN_TRANSIT"}), "transit")
+            if final == "DELIVERED":
+                _check(buyer.post(f"{path}/confirm-delivery"), "delivery")
+    _date_order(order["id"], order["order_number"], days)
+
+
+def seed_orders(client_factory, log=print):
+    """Orders between the demo accounts in every state (Phase 6)."""
+    ids = demo_user_ids()
+    maker = ids["MANUFACTURER"]
+    clients = {role: _signed_in(client_factory, role) for role in DEMO_USERS}
+    products = {key: query_one("SELECT id FROM products WHERE manufacturer_id = %s "
+                               "AND product_code = %s", (maker, spec["product_code"]))
+                for key, spec in PRODUCTS.items()}
+    if any(p is None for p in products.values()):
+        raise DemoError("The demo paints are missing; run remove-demo and seed-demo again.")
+    for n, spec in enumerate(DISTRIBUTOR_ORDERS):
+        _run_order(clients, ids, products, spec, n)
+    # The distributor sells on at its purchase price plus a margin.
+    for row in query_all("SELECT DISTINCT product_id, pack_size, purchase_price "
+                         "FROM distributor_stock WHERE distributor_id = %s",
+                         (ids["DISTRIBUTOR"],)):
+        _check(clients["DISTRIBUTOR"].put("/api/distributor/stock/price", json={
+            "product_id": row["product_id"], "pack_size": row["pack_size"],
+            "selling_price": str((row["purchase_price"] * DISTRIBUTOR_MARKUP)
+                                 .quantize(Decimal("1")))}), "distributor price")
+    for n, spec in enumerate(DEALER_ORDERS):
+        _run_order(clients, ids, products, spec, n + len(DISTRIBUTOR_ORDERS))
+    total = len(DISTRIBUTOR_ORDERS) + len(DEALER_ORDERS)
+    log(f"  {total} orders ({len(DISTRIBUTOR_ORDERS)} distributor, "
+        f"{len(DEALER_ORDERS)} dealer) with dispatches and distributor stock")
+    return total
+
+
+def has_orders():
+    ids = demo_user_ids()
+    if not ids:
+        return False
+    return bool(query_one("SELECT COUNT(*) AS n FROM orders WHERE buyer_id IN (%s, %s)",
+                          (ids.get("DISTRIBUTOR", 0), ids.get("DEALER", 0)))["n"])
 
 
 def remove(log=print):
@@ -338,7 +503,15 @@ def remove(log=print):
     if not ids:
         return False
     maker = ids.get("MANUFACTURER")
+    user_ids = tuple(ids.values())
+    marks = ", ".join(["%s"] * len(user_ids))
     with transaction():
+        # Phase 6: orders the demo accounts placed or received, and stock
+        # held from the demo manufacturer's lots (they RESTRICT its lots).
+        execute(f"DELETE FROM orders WHERE buyer_id IN ({marks}) OR supplier_id IN ({marks})",
+                user_ids + user_ids)
+        execute(f"DELETE FROM distributor_stock WHERE distributor_id IN ({marks}) "
+                f"OR manufacturer_id IN ({marks})", user_ids + user_ids)
         if maker:
             for table in ("digital_product_passports", "quality_test_results", "quality_tests",
                           "quality_parameters", "inventory_transactions",
@@ -350,8 +523,6 @@ def remove(log=print):
                             "ON f.id = i.formulation_id WHERE f.manufacturer_id = %s", (maker,))
                 else:
                     execute(f"DELETE FROM {table} WHERE manufacturer_id = %s", (maker,))
-        user_ids = tuple(ids.values())
-        marks = ", ".join(["%s"] * len(user_ids))
         execute(f"DELETE FROM activity_log WHERE user_id IN ({marks}) OR actor_id IN ({marks})",
                 user_ids + user_ids)
         execute("DELETE FROM login_attempts WHERE email IN (%s, %s, %s)",

@@ -37,7 +37,9 @@ from modules import demo_data  # noqa: E402
 from tests.conftest import TEST_DB_NAME  # noqa: E402
 
 CHANNELS = ["chrome", "msedge"]
-TABLES = ("login_attempts", "digital_product_passports", "quality_test_results", "quality_tests",
+TABLES = ("login_attempts", "distributor_stock_movements", "dispatch_items", "dispatches",
+          "order_status_history", "order_allocations", "order_items", "orders",
+          "distributor_stock", "digital_product_passports", "quality_test_results", "quality_tests",
           "quality_parameters", "inventory_transactions", "finished_goods_inventory",
           "production_costs", "production_expenses", "production_events",
           "production_consumption", "production_batches", "formulation_items", "formulations",
@@ -125,7 +127,12 @@ def channel(request):
 
 
 class Session:
-    """A signed-in browser page that records console errors and CSP violations."""
+    """A signed-in browser page that records console errors and CSP violations.
+
+    Pages count as loaded at DOMContentLoaded: the page's own HTML and scripts
+    are in, but the web fonts from Google Fonts may still be arriving (waiting
+    for those made the tests fail whenever that network was slow).
+    """
 
     def __init__(self, browser, live, role, camera=True):
         self.live = live
@@ -144,15 +151,15 @@ class Session:
 
     def sign_in(self, role):
         user = demo_data.DEMO_USERS[role]
-        self.page.goto(self.live["base"] + "/login")
+        self.page.goto(self.live["base"] + "/login", wait_until="domcontentloaded")
         self.page.fill("#email", user["email"])
         self.page.fill("#password", demo_data.DEMO_PASSWORD)
         self.page.select_option("#role", role)
         self.page.click("button[type=submit]")
-        self.page.wait_for_url("**/dashboard/**")
+        self.page.wait_for_url("**/dashboard/**", wait_until="domcontentloaded")
 
     def goto(self, path):
-        return self.page.goto(self.live["base"] + path)
+        return self.page.goto(self.live["base"] + path, wait_until="domcontentloaded")
 
     def close(self):
         self.context.close()

@@ -40,6 +40,17 @@ def test_seed_and_remove_leave_other_records_untouched(app, client, maker):
         assert sorted(passports) == ["ACTIVE", "ACTIVE", "ACTIVE", "REVOKED"]
         assert db.query_one("SELECT COUNT(*) AS n FROM products WHERE manufacturer_id = %s",
                             (maker_id,))["n"] == 6
+        # Phase 6: orders between the demo accounts, in every state.
+        order_status = {r["status"]: r["n"] for r in db.query_all(
+            "SELECT status, COUNT(*) AS n FROM orders GROUP BY status")}
+        assert order_status == {"DELIVERED": 4, "IN_TRANSIT": 2, "STOCK_RESERVED": 1,
+                                "PROCESSING": 1, "PENDING": 2, "REJECTED": 1, "CANCELLED": 1}
+        stock = db.query_one("SELECT SUM(quantity_received) AS received, "
+                             "SUM(quantity_available) AS free, SUM(quantity_reserved) AS committed "
+                             "FROM distributor_stock WHERE distributor_id = %s",
+                             (ids["DISTRIBUTOR"],))
+        assert (stock["received"], stock["committed"]) == (32, 2)
+        assert stock["free"] == 32 - 2 - (3 + 4 + 2 + 3)  # delivered or in transit to the dealer
         # Production is spread over several months, so the charts have a history.
         months = db.query_one("SELECT COUNT(DISTINCT DATE_FORMAT(completed_at, '%%Y-%%m')) AS n "
                               "FROM production_batches WHERE manufacturer_id = %s", (maker_id,))["n"]

@@ -1,0 +1,46 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% block title %}Confirm Business Data Reset{% endblock %}
+{% block content %}
+{{ page_head('Confirm Business Data Reset', url_for('data_reset.index'), 'Reset Business Data') }}
+
+{% if state.backup %}
+<section class="cw-panel" aria-labelledby="backup-title">
+    <div class="cw-panel-head"><h2 id="backup-title"><i class="bi bi-check-circle text-success" aria-hidden="true"></i> Backup created and verified</h2></div>
+    <dl class="cw-reset-facts">
+        <dt>File</dt><dd class="cw-mono">{{ state.backup.filename }}</dd>
+        <dt>Contents</dt><dd>{{ state.backup.rows }} records from {{ state.backup.tables }} tables</dd>
+        <dt>Size</dt><dd>{{ '{:,}'.format(state.backup.size) }} bytes</dd>
+        <dt>SHA-256</dt><dd class="cw-mono cw-reset-hash">{{ state.backup.sha256 }}</dd>
+    </dl>
+    <a class="btn cw-btn-primary btn-sm" href="{{ url_for('data_reset.download', filename=state.backup.filename) }}"><i class="bi bi-download" aria-hidden="true"></i> Download backup</a>
+    <p class="cw-panel-note mb-0 mt-2"><i class="bi bi-info-circle" aria-hidden="true"></i> Your browser asks where to save it (or saves it to your Downloads folder). A copy also stays in the server's backups folder. Restore with <span class="cw-mono">flask --app app restore-backup &lt;file&gt;</span>.</p>
+</section>
+{% else %}
+<p class="alert alert-warning cw-alert" role="alert"><i class="bi bi-exclamation-triangle-fill me-2" aria-hidden="true"></i><span>No backup was taken. The deleted business data cannot be recovered.</span></p>
+{% endif %}
+
+<section class="cw-panel cw-reset-warning" aria-labelledby="warning-title">
+    <div class="cw-panel-head"><h2 id="warning-title"><i class="bi bi-exclamation-octagon" aria-hidden="true"></i> WARNING</h2></div>
+    <p class="cw-reset-warning-text">WARNING: You are about to permanently delete all existing business data from CoatWise. This action cannot be undone. Are you sure you want to continue?</p>
+    <form method="post" action="{{ url_for('data_reset.run') }}" id="reset-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="token" value="{{ state.token }}">
+        <div class="form-check mb-3">
+            <input class="form-check-input" type="checkbox" name="delete_accounts" value="yes" id="delete_accounts">
+            <label class="form-check-label" for="delete_accounts">Also delete the manufacturer, distributor and dealer accounts
+                ({{ accounts.get('MANUFACTURER', 0) + accounts.get('DISTRIBUTOR', 0) + accounts.get('DEALER', 0) }}). Administrator accounts are always kept.</label>
+        </div>
+    </form>
+    <div class="d-flex flex-wrap gap-2">
+        <button type="submit" form="reset-form" class="btn btn-danger btn-sm" data-loading
+                data-confirm="Permanently delete all business data from CoatWise now?"><i class="bi bi-trash3" aria-hidden="true"></i> CONFIRM RESET</button>
+        <form method="post" action="{{ url_for('data_reset.cancel') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn btn-sm cw-btn-action cw-btn-neutral">CANCEL</button>
+        </form>
+    </div>
+</section>
+
+{% include "admin/_reset_tables.html" %}
+{% endblock %}

@@ -39,13 +39,32 @@ passport is valid, expired or revoked, with the product, batch, manufacturer
 and quality results. Distributors and dealers look passports up by ID or scan
 them in the app; Admin monitors testing and passports read-only.
 
+Phase 6: Order Management and Dispatch Management. Distributors order paint
+from manufacturers and dealers order it from distributors, choosing from the
+supplier's free stock. The supplier accepts an order, which reserves every line
+from free stock in one transaction (oldest stock first; a batch that failed
+quality control is never sold), or rejects it. Free stock = stock on hand −
+committed (reserved) stock. Rejecting, or the buyer cancelling before
+processing starts, releases the reservation. The supplier creates the dispatch
+(unique reference, transporter, vehicle, tracking number, dispatch and expected
+delivery dates) and moves it forward: Pending → Ready for dispatch →
+Dispatched → In transit → Delivered. Dispatching deducts the reserved packs
+exactly once. Packs delivered to a distributor become its own stock, traceable
+to the production batch and its passport, which it sells on to dealers at a
+price it sets. Every order keeps its status history and shows a tracking
+timeline (Order created → Accepted → Stock reserved → Processing → Ready for
+dispatch → Dispatched → In transit → Delivered). Admin monitors all orders and
+dispatches read-only.
+
 > **Upgrading from an earlier phase:** run `flask --app app init-db` once. It
 > adds the new tables (Phase 2: `activity_log`; Phase 3: `products`,
 > `raw_materials`, `formulations`, `formulation_items`; Phase 4:
 > `production_batches`, `production_consumption`, `production_events`,
 > `inventory_transactions`, `finished_goods_inventory`, `production_expenses`,
 > `production_costs`; Phase 5: `quality_parameters`, `quality_tests`,
-> `quality_test_results`, `digital_product_passports`), gives existing raw material stock an opening entry in
+> `quality_test_results`, `digital_product_passports`; Phase 6: `orders`,
+> `order_items`, `order_allocations`, `order_status_history`, `dispatches`,
+> `dispatch_items`, `distributor_stock`, `distributor_stock_movements`), gives existing raw material stock an opening entry in
 > the movement history, and leaves existing data untouched.
 
 ## Requirements
@@ -115,6 +134,11 @@ flask --app app run --debug
 
 Open <http://127.0.0.1:5000>.
 
+The site works only while this server is running: if its window is closed,
+every page shows *"This site can't be reached"*. You can also start it by
+double-clicking `start_coatwise.bat`, which restarts the server if it stops
+(output in `logs\server.log`); keep its window open while you use the site.
+
 ### 6. Demo data (optional)
 
 To explore the application with sample paints, run:
@@ -137,7 +161,11 @@ The demo manufacturer has 6 paints, 13 raw materials (two of them low on
 stock), formulations, 11 production batches spread over several months
 (completed, in progress, planned, draft and cancelled), production costs,
 quality tests (passed, failed, in progress and pending) and 4 Digital Product
-Passports, one of them revoked. Remove everything again with:
+Passports, one of them revoked. The demo distributor has ordered from it and
+holds stock, and the demo dealer has ordered from the distributor: 12 orders
+in every state (pending, stock reserved, processing, in transit, delivered,
+rejected, cancelled) with dispatches. Running `seed-demo` again on demo data
+created before Phase 6 adds just the orders. Remove everything again with:
 
 ```powershell
 flask --app app remove-demo
@@ -161,6 +189,12 @@ flask --app app remove-demo
 | Passport look-up and QR scanning | `/distributor/paint-passport`, `/dealer/paint-passport` |
 | Public passport verification (QR code target) | `/verify/<token>` |
 | Admin quality and passport monitoring | `/admin/quality` |
+| Orders received from distributors / dispatches (manufacturer) | `/manufacturer/orders`, `/manufacturer/dispatches` |
+| Orders, new order, stock, deliveries (distributor) | `/distributor/orders`, `/distributor/orders/new`, `/distributor/inventory`, `/distributor/deliveries` |
+| Available products, place order, order history (dealer) | `/dealer/products`, `/dealer/place-order`, `/dealer/order-history` |
+| Order page: tracking, reservation, dispatch (buyer, supplier, Admin) | `/orders/<order number>` |
+| Admin order and dispatch monitoring | `/admin/orders` |
+| Admin business data reset | `/admin/reset-data` |
 | Manufacturer placeholder modules | `/manufacturer/<module>` |
 | Distributor placeholder modules | `/distributor/<module>` |
 | Dealer placeholder modules | `/dealer/<module>` |
@@ -178,6 +212,35 @@ Account statuses:
 | `APPROVED` | Approved and active | Yes |
 | `REJECTED` | Registration refused (can be approved later) | No |
 | `INACTIVE` | Deactivated by the Admin (can be activated again) | No |
+
+### Resetting the business data (Admin)
+
+**Administration → Reset Business Data** (`/admin/reset-data`) deletes every
+business record (products, raw materials, formulations, production, inventory,
+costs, quality tests, passports, orders, dispatches, distributor stock) so
+CoatWise can start with fresh data. It deletes data only: no table, column,
+key or relationship is changed, and the application, settings and `.env` are
+not touched. Admin accounts, roles, sign-in records and the account activity
+history are always kept; manufacturer, distributor and dealer accounts are
+kept unless the Admin ticks the box to delete them too.
+
+1. The Admin answers *"Would you like to take a backup of your existing
+   business data before resetting?"*: **YES** writes a complete backup of every
+   table to the `backups` folder (or `BACKUP_DIR`), reads it back to verify
+   it and offers it for download; if it fails, the reset stops. **NO**
+   continues with a warning that the data cannot be recovered. **CANCEL**
+   changes nothing.
+2. A final warning asks for **CONFIRM RESET** or **CANCEL**.
+3. Everything is deleted in one transaction (all or nothing), children first,
+   and the numbering of the emptied tables starts again at 1.
+
+Restore a backup (it replaces the current data of every table):
+
+```powershell
+flask --app app restore-backup backups\coatwise-backup-YYYYMMDD-HHMMSS.sql
+```
+
+The `backups` folder is excluded from Git.
 
 ### Password reset e-mail
 
@@ -258,6 +321,11 @@ CoatWise/
 │   ├── passports.py        Digital Product Passports, QR codes, verification (Phase 5)
 │   ├── quality_overview.py Admin quality monitoring (Phase 5)
 │   ├── quality_api.py      Phase 5 REST API
+│   ├── orders.py           Phase 6 orders, reservation and dispatch (services)
+│   ├── distributor_stock.py Phase 6 distributor stock and its movements
+│   ├── order_views.py      Phase 6 pages for every role
+│   ├── orders_api.py       Phase 6 REST API
+│   ├── data_reset.py       Admin business data reset, backup and restore
 │   ├── workspace.py        dashboard content, sidebar, placeholder modules
 │   ├── profile.py          view/edit profile, change password
 │   └── activity.py         activity log ("recent activity")
@@ -337,3 +405,27 @@ signed-in role reads; only the issuing manufacturer creates or revokes.
 | GET | `/api/passports/<code>` | One passport with its quality results |
 | GET | `/api/passports/lookup?code=` | Find by passport ID or scanned verification link |
 | POST | `/api/passports/<code>/revoke` | `{"reason": "..."}` |
+
+## Phase 6 REST API
+
+Same session, CSRF header and response shape as Phase 3. Buyers (distributors,
+dealers) place, cancel and confirm delivery of their own orders; suppliers
+(manufacturers for distributor orders, distributors for dealer orders) accept,
+reject and dispatch the orders they received; Admin reads everything. An order
+of which the user is not the buyer or supplier answers 404.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/orders/suppliers` | Approved suppliers for the signed-in buyer, with items in stock |
+| GET | `/api/orders/catalogue?supplier_id=` | Items a supplier offers now: free packs and price per pack (dealers may omit `supplier_id`) |
+| GET, POST | `/api/orders` | List (`direction=incoming\|outgoing`, `status=PENDING\|ACTIVE\|DELIVERED\|REJECTED\|CANCELLED`, `q`) / place `{"supplier_id", "items": [{"product_id", "pack_size", "quantity"}], "requested_delivery_date", "delivery_address", "notes"}` |
+| GET | `/api/orders/<number>`, `/api/orders/<number>/history` | Order with items, reservations, dispatch, history and tracking |
+| POST | `/api/orders/<number>/accept` | Accept and reserve stock (all lines or none) |
+| POST | `/api/orders/<number>/reject` | `{"reason"}`; releases any reservation |
+| POST | `/api/orders/<number>/cancel` | Buyer, while pending or stock reserved; releases the reservation |
+| POST | `/api/orders/<number>/process` | Mark as processing |
+| POST, PUT | `/api/orders/<number>/dispatch` | Create the dispatch / update transport details and move its `status` forward (deducts stock at `DISPATCHED`) |
+| POST | `/api/orders/<number>/confirm-delivery` | Buyer confirms the goods arrived |
+| GET | `/api/orders/stats`, `/api/dispatches` | Order counts; dispatch list |
+| GET | `/api/distributor/stock`, `/api/distributor/stock/movements` | Distributor's stock (on hand, committed, free) and its history |
+| PUT | `/api/distributor/stock/price` | `{"product_id", "pack_size", "selling_price"}` price dealers pay |

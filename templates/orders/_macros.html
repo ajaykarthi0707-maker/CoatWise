@@ -1,0 +1,66 @@
+{# Shared pieces of the Phase 6 order and dispatch pages. #}
+
+{% macro order_status(status) %}
+{% set labels = {'PENDING': 'Pending', 'ACCEPTED': 'Accepted', 'STOCK_RESERVED': 'Stock reserved', 'PROCESSING': 'Processing', 'READY_FOR_DISPATCH': 'Ready for dispatch', 'DISPATCHED': 'Dispatched', 'IN_TRANSIT': 'In transit', 'DELIVERED': 'Delivered', 'REJECTED': 'Rejected', 'CANCELLED': 'Cancelled'} %}
+<span class="cw-status cw-status-order-{{ status|lower }}">{{ labels.get(status, status) }}</span>
+{% endmacro %}
+
+{% macro dispatch_status(status) %}
+{% set labels = {'PENDING': 'Pending', 'READY_FOR_DISPATCH': 'Ready for dispatch', 'DISPATCHED': 'Dispatched', 'IN_TRANSIT': 'In transit', 'DELIVERED': 'Delivered', 'CANCELLED': 'Cancelled'} %}
+<span class="cw-status cw-status-dispatch-{{ status|lower }}">{{ labels.get(status, status) }}</span>
+{% endmacro %}
+
+{# Order Created -> ... -> Delivered, with when each step was reached. #}
+{% macro tracking(steps, order) %}
+{% if order.status in ('REJECTED', 'CANCELLED') %}
+<p class="cw-track-closed"><i class="bi bi-x-octagon" aria-hidden="true"></i>
+    {{ 'Rejected by the supplier' if order.status == 'REJECTED' else 'Cancelled' }}{% if order.closed_at %} on {{ order.closed_at.strftime('%d %b %Y, %H:%M') }}{% endif %}{% if order.closed_reason %}: {{ order.closed_reason }}{% endif %}</p>
+{% endif %}
+<ol class="cw-track" aria-label="Order tracking">
+    {% for step in steps %}
+    <li class="cw-track-step cw-track-{{ step.state }}" {% if step.state == 'current' %}aria-current="step"{% endif %}>
+        <span class="cw-track-dot" aria-hidden="true">{% if step.state == 'done' %}<i class="bi bi-check-lg"></i>{% else %}{{ loop.index }}{% endif %}</span>
+        <span class="cw-track-label">{{ step.label }}</span>
+        <span class="cw-track-time">{{ step.at.strftime('%d %b, %H:%M') if step.at else '' }}</span>
+    </li>
+    {% endfor %}
+</ol>
+{% endmacro %}
+
+{# Order table. perspective: 'supplier' (show buyer), 'buyer' (show supplier) or 'admin' (both). #}
+{% macro order_table(rows, perspective) %}
+<div class="table-responsive">
+    <table class="table cw-table align-middle mb-0">
+        <thead>
+            <tr>
+                <th>Order ID</th>
+                {% if perspective != 'buyer' %}<th>Buyer</th>{% endif %}
+                {% if perspective != 'supplier' %}<th>Supplier</th>{% endif %}
+                <th>Products</th>
+                <th class="text-end">Packs</th>
+                <th class="text-end">Value</th>
+                <th>Order date</th>
+                <th>Status</th>
+                <th>Dispatch</th>
+                <th>Expected delivery</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for o in rows %}
+            <tr>
+                <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('orders.detail', number=o.order_number) }}">{{ o.order_number }}</a></td>
+                {% if perspective != 'buyer' %}<td>{{ o.buyer_name }} <span class="cw-cell-sub">{{ o.buyer_role|title }}</span></td>{% endif %}
+                {% if perspective != 'supplier' %}<td>{{ o.supplier_name }} <span class="cw-cell-sub">{{ o.supplier_role|title }}</span></td>{% endif %}
+                <td class="cw-cell-small">{{ o.item_summary }}</td>
+                <td class="text-end">{{ o.pack_count }}</td>
+                <td class="text-end text-nowrap">{{ o.total_amount|money }}</td>
+                <td class="cw-cell-small text-nowrap">{{ o.created_at.strftime('%d %b %Y') }}</td>
+                <td>{{ order_status(o.status) }}</td>
+                <td class="cw-cell-small text-nowrap">{% if o.dispatch_number %}<span class="cw-mono">{{ o.dispatch_number }}</span><span class="cw-cell-sub">{{ dispatch_status(o.dispatch_status) }}</span>{% else %}&mdash;{% endif %}</td>
+                <td class="cw-cell-small text-nowrap">{% if o.status == 'DELIVERED' and o.delivered_at %}Delivered {{ o.delivered_at.strftime('%d %b %Y') }}{% elif o.expected_delivery_date %}{{ o.expected_delivery_date.strftime('%d %b %Y') }}{% elif o.requested_delivery_date %}<span class="cw-cell-sub">Requested {{ o.requested_delivery_date.strftime('%d %b %Y') }}</span>{% else %}&mdash;{% endif %}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endmacro %}

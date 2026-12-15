@@ -5,6 +5,7 @@ Phase 2: role-based dashboards, admin user management and user profiles.
 Phase 3: product, formulation and raw material management (+ REST API).
 Phase 4: production, inventory and cost management (+ REST API).
 Phase 5: quality control and Digital Product Passports (+ REST API).
+Phase 6: order management, stock reservation and dispatch (+ REST API).
 
 Run:            flask --app app run --debug
 Create tables:  flask --app app init-db
@@ -31,10 +32,13 @@ from modules.role_management import (
     role_label,
 )
 from modules.costs import costs_bp
+from modules.data_reset import data_reset_bp
 from modules.formulations import formulations_bp
 from modules.inventory import inventory_bp
 from modules.manufacturer_api import api_bp
 from modules.manufacturing_overview import manufacturing_overview_bp
+from modules.order_views import orders_bp
+from modules.orders_api import orders_api_bp
 from modules.passports import passports_bp
 from modules.production import production_bp
 from modules.production_api import production_api_bp
@@ -86,6 +90,9 @@ def create_app(test_config=None):
     app.register_blueprint(passports_bp)
     app.register_blueprint(quality_overview_bp)
     app.register_blueprint(quality_api_bp)
+    app.register_blueprint(orders_bp)
+    app.register_blueprint(orders_api_bp)
+    app.register_blueprint(data_reset_bp)
 
     app.jinja_env.filters["role_label"] = role_label
     app.jinja_env.filters["qty"] = fmt_quantity
@@ -204,7 +211,11 @@ def _register_commands(app):
 
         click.echo(f"Adding demo data to '{app.config['DB_NAME']}'...")
         try:
-            demo_data.seed(demo_data.demo_client_factory(app), log=click.echo)
+            if demo_data.demo_user_ids() and not demo_data.has_orders():
+                # Demo data from before Phase 6: add only its orders.
+                demo_data.seed_orders(demo_data.demo_client_factory(app), log=click.echo)
+            else:
+                demo_data.seed(demo_data.demo_client_factory(app), log=click.echo)
         except demo_data.DemoError as exc:
             raise click.ClickException(str(exc)) from exc
         click.echo("Demo data is ready. Sign in with:")
@@ -218,6 +229,21 @@ def _register_commands(app):
 
         if not demo_data.remove(log=click.echo):
             click.echo("There are no demo accounts.")
+
+    @app.cli.command("restore-backup")
+    @click.argument("backup_file", type=click.Path(exists=True, dir_okay=False))
+    @click.confirmation_option(
+        prompt="This replaces the current data of every table with the backup. Continue?"
+    )
+    def restore_backup_command(backup_file):
+        """Restore the data from a backup taken by Reset Business Data."""
+        from modules import data_reset
+
+        try:
+            manifest = data_reset.restore_backup(backup_file)
+        except data_reset.BackupError as exc:
+            raise click.ClickException(str(exc)) from exc
+        click.echo(f"Restored {manifest['rows']} records in {len(manifest['tables'])} tables.")
 
     @app.cli.command("create-admin")
     @click.option("--full-name", prompt="Full name")

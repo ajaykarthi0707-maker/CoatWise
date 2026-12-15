@@ -1,0 +1,74 @@
+{% extends "dashboards/_layout.html" %}
+{% from "orders/_macros.html" import order_table %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+{% set filtered = q or group %}
+<div class="cw-page-head">
+    <div>
+        <p class="cw-eyebrow"><a class="cw-link" href="{{ url_for('dashboards.my_dashboard') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Dashboard</a></p>
+        <h1>{{ title }}</h1>
+        <p class="cw-page-sub">{{ subtitle }}</p>
+    </div>
+    {% if new_order_url %}
+    <div class="cw-page-actions">
+        <a class="btn cw-btn-primary btn-sm" href="{{ new_order_url }}"><i class="bi bi-cart-plus me-1" aria-hidden="true"></i>{{ 'Order from a manufacturer' if current_user.role == 'DISTRIBUTOR' else 'Place an order' }}</a>
+    </div>
+    {% endif %}
+</div>
+
+{% if tabs %}
+<nav aria-label="Order lists">
+    <ul class="nav cw-filter cw-tabs">
+        {% for key, label in tabs %}
+        <li><a class="{{ 'active' if view == key }}" href="{{ url_for(list_endpoint, view=key) }}">{{ label }}</a></li>
+        {% endfor %}
+    </ul>
+</nav>
+{% endif %}
+
+<section class="cw-tiles cw-tiles-compact" aria-label="Orders by status">
+    <a class="cw-tile cw-tile-link {{ 'cw-tile-current' if not group }}" href="{{ url_for(list_endpoint, view=view) }}">
+        <span class="cw-tile-body"><span class="cw-tile-label">All orders</span><span class="cw-tile-value">{{ stats.total }}</span></span>
+    </a>
+    {% for key, label in groups.items() %}
+    <a class="cw-tile cw-tile-link {{ 'cw-tile-current' if group == key }}" href="{{ url_for(list_endpoint, view=view, status=key) }}">
+        <span class="cw-tile-body"><span class="cw-tile-label">{{ label }}</span><span class="cw-tile-value">{{ stats[key|lower] }}</span></span>
+    </a>
+    {% endfor %}
+</section>
+
+<form method="get" action="{{ url_for(list_endpoint) }}" class="cw-panel cw-search" role="search">
+    {% if view %}<input type="hidden" name="view" value="{{ view }}">{% endif %}
+    {% if group %}<input type="hidden" name="status" value="{{ group }}">{% endif %}
+    <div class="cw-search-field">
+        <label for="q" class="form-label">Search</label>
+        <div class="input-group cw-input">
+            <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+            <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="100" placeholder="Order ID, dispatch ID, company or product">
+        </div>
+    </div>
+    <div class="cw-search-buttons">
+        <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-search me-1" aria-hidden="true"></i>Search</button>
+        {% if filtered %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for(list_endpoint, view=view) }}">Clear</a>{% endif %}
+    </div>
+</form>
+
+{% if filtered %}
+<p class="cw-result-count" aria-live="polite">{{ orders_list|length }} order{{ 's' if orders_list|length != 1 }} found{% if group %} &middot; {{ groups[group] }}{% endif %}.</p>
+{% endif %}
+
+<section class="cw-panel cw-panel-flush">
+    {% if orders_list %}
+    {{ order_table(orders_list, perspective) }}
+    {% elif filtered %}
+    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No orders match these filters.</p>
+    {% else %}
+    <div class="cw-empty">
+        <i class="bi bi-receipt" aria-hidden="true"></i>
+        {% if perspective == 'supplier' %}No orders have been received yet.{% else %}You have not placed any orders yet.{% endif %}
+        {% if new_order_url and perspective == 'buyer' %}<div class="mt-3"><a class="btn cw-btn-primary btn-sm" href="{{ new_order_url }}">Place your first order</a></div>{% endif %}
+    </div>
+    {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}
