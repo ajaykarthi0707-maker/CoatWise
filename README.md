@@ -27,12 +27,25 @@ purchase price) with labour, electricity, machinery, packaging and other
 expenses, and give a cost per unit and per pack. The manufacturer dashboard
 shows production, stock and cost figures and charts, all from MySQL.
 
+Phase 5: Quality Control and Digital Product Passports. Manufacturers define
+their own quality parameters (numeric with minimum/maximum limits, or pass /
+fail; for all products or one product) and test each completed production
+batch once. Each value is checked against its limits as it is saved;
+submitting marks the batch PASSED (every mandatory parameter within limits)
+or FAILED, and the result is then final. Only a PASSED batch can receive a
+Digital Product Passport, one per batch, with a unique QR code. Scanning it
+opens the public page `/verify/<token>` (no sign-in) that shows whether the
+passport is valid, expired or revoked, with the product, batch, manufacturer
+and quality results. Distributors and dealers look passports up by ID or scan
+them in the app; Admin monitors testing and passports read-only.
+
 > **Upgrading from an earlier phase:** run `flask --app app init-db` once. It
 > adds the new tables (Phase 2: `activity_log`; Phase 3: `products`,
 > `raw_materials`, `formulations`, `formulation_items`; Phase 4:
 > `production_batches`, `production_consumption`, `production_events`,
 > `inventory_transactions`, `finished_goods_inventory`, `production_expenses`,
-> `production_costs`), gives existing raw material stock an opening entry in
+> `production_costs`; Phase 5: `quality_parameters`, `quality_tests`,
+> `quality_test_results`, `digital_product_passports`), gives existing raw material stock an opening entry in
 > the movement history, and leaves existing data untouched.
 
 ## Requirements
@@ -102,6 +115,34 @@ flask --app app run --debug
 
 Open <http://127.0.0.1:5000>.
 
+### 6. Demo data (optional)
+
+To explore the application with sample paints, run:
+
+```powershell
+flask --app app seed-demo
+```
+
+This adds three separate, already-approved demo accounts (password
+`Demo@2026`) and a complete sample business for them. Your own accounts and
+records are not changed.
+
+| Role | Email |
+| --- | --- |
+| Manufacturer | `demo.manufacturer@example.com` |
+| Distributor | `demo.distributor@example.com` |
+| Dealer | `demo.dealer@example.com` |
+
+The demo manufacturer has 6 paints, 13 raw materials (two of them low on
+stock), formulations, 11 production batches spread over several months
+(completed, in progress, planned, draft and cancelled), production costs,
+quality tests (passed, failed, in progress and pending) and 4 Digital Product
+Passports, one of them revoked. Remove everything again with:
+
+```powershell
+flask --app app remove-demo
+```
+
 ## Using the application
 
 | Page | Address |
@@ -115,6 +156,11 @@ Open <http://127.0.0.1:5000>.
 | Admin dashboard | `/dashboard/admin` |
 | Admin user management (search: `?q=`, `?role=`, `?status=`) | `/admin/users` |
 | My profile / edit / change password | `/profile`, `/profile/edit`, `/profile/password` |
+| Quality control (dashboard, batches, history, parameters) | `/manufacturer/quality-control` |
+| Digital Product Passports (manufacturer) | `/manufacturer/passports` |
+| Passport look-up and QR scanning | `/distributor/paint-passport`, `/dealer/paint-passport` |
+| Public passport verification (QR code target) | `/verify/<token>` |
+| Admin quality and passport monitoring | `/admin/quality` |
 | Manufacturer placeholder modules | `/manufacturer/<module>` |
 | Distributor placeholder modules | `/distributor/<module>` |
 | Dealer placeholder modules | `/dealer/<module>` |
@@ -151,6 +197,24 @@ emptied before each test. Your `coatwise_db` data is not touched.
 ```powershell
 python -m pytest -v
 ```
+
+### Browser tests (Playwright)
+
+`tests/e2e/` drives real Chrome and Edge through the passport scanning
+(camera and QR image upload, valid, revoked and invalid codes, Distributor and
+Dealer) and a tour of the demo data. They run against `coatwise_test_db`,
+which they fill with the demo data, and are skipped unless switched on:
+
+```powershell
+pip install -r requirements-e2e.txt
+$env:COATWISE_E2E = "1"
+python -m pytest tests/e2e -v
+Remove-Item Env:COATWISE_E2E
+```
+
+They use the Chrome and Edge already installed on the computer; a browser
+that is not installed is skipped. The camera is simulated with a video of a
+QR code, so no webcam is needed.
 
 ## Security summary
 
@@ -190,6 +254,10 @@ CoatWise/
 │   ├── inventory.py        raw material / finished goods stock, movements (Phase 4)
 │   ├── costs.py            production expenses, batch costs, reports (Phase 4)
 │   ├── production_api.py   Phase 4 REST API
+│   ├── quality.py          quality parameters and tests (Phase 5)
+│   ├── passports.py        Digital Product Passports, QR codes, verification (Phase 5)
+│   ├── quality_overview.py Admin quality monitoring (Phase 5)
+│   ├── quality_api.py      Phase 5 REST API
 │   ├── workspace.py        dashboard content, sidebar, placeholder modules
 │   ├── profile.py          view/edit profile, change password
 │   └── activity.py         activity log ("recent activity")
@@ -247,3 +315,25 @@ Same session, CSRF header, response shape and access rules as Phase 3.
 | DELETE | `/api/costs/expenses/<id>` | Remove an expense (the batch cost is recalculated) |
 | GET | `/api/costs/reports?from=&to=` | Totals, cost components, per month and per product |
 | GET | `/api/dashboard/charts` | Chart data for the manufacturer dashboard |
+
+## Phase 5 REST API
+
+Same session, CSRF header and response shape as Phase 3. Quality parameters
+and tests: manufacturers (own records) and Admin (read-only). Passports: every
+signed-in role reads; only the issuing manufacturer creates or revokes.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET, POST | `/api/quality/parameters` | List (`q`, `status`, `product_id`, `product_id=all` for general ones) / create |
+| GET, PUT, DELETE | `/api/quality/parameters/<id>` | Details / change (omitted fields are kept) / delete an unused parameter |
+| GET | `/api/quality/batches` | Completed batches with their quality status (`status=PENDING\|IN_PROGRESS\|PASSED\|FAILED`) |
+| POST | `/api/quality/batches/<batch_id>/tests` | Start the batch's test: `{"tested_by_name": "...", "test_date": "2026-12-15"}` (both optional) |
+| GET | `/api/quality/tests`, `/api/quality/tests/<id>` | Test history (`q`, `status`, `from`, `to`, `product_id`) / one test with results |
+| PUT | `/api/quality/tests/<id>/results` | `{"results": [{"parameter_id": 1, "value": 102, "observation": ""}], "remarks": "..."}` |
+| POST | `/api/quality/tests/<id>/submit` | Same body (optional); fixes PASSED or FAILED |
+| POST | `/api/quality/tests/<id>/refresh` | Reload the current parameters into a test in progress |
+| GET | `/api/quality/stats` | Tested, passed, failed, pending, pass rate, passports |
+| GET, POST | `/api/passports` | List (distributors and dealers: active only) / issue `{"batch_id": 1, "expiry_date": null}` |
+| GET | `/api/passports/<code>` | One passport with its quality results |
+| GET | `/api/passports/lookup?code=` | Find by passport ID or scanned verification link |
+| POST | `/api/passports/<code>/revoke` | `{"reason": "..."}` |

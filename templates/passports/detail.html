@@ -1,0 +1,61 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% block title %}Passport {{ passport.passport_code }}{% endblock %}
+{% block content %}
+{% if owner %}
+{% call page_head('Passport ' ~ passport.passport_code, url_for('passports.index'), 'Product passports',
+                  passport.product_name ~ ' · batch ' ~ passport.batch_code) %}
+    <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('quality.test', test_id=passport.quality_test_id) }}"><i class="bi bi-clipboard2-check" aria-hidden="true"></i> Quality test</a>
+    <button type="button" class="btn btn-sm cw-btn-action cw-btn-neutral" data-print><i class="bi bi-printer" aria-hidden="true"></i> Print</button>
+{% endcall %}
+{% else %}
+{% set back = url_for('quality_overview.index') if current_user.role == 'ADMIN'
+              else (url_for('passports.dealer_lookup') if current_user.role == 'DEALER'
+              else (url_for('passports.distributor_lookup') if current_user.role == 'DISTRIBUTOR'
+              else url_for('dashboards.my_dashboard'))) %}
+{{ page_head('Passport ' ~ passport.passport_code, back, 'Back', passport.product_name ~ ' · ' ~ passport.manufacturer_name) }}
+<p class="cw-panel-note"><i class="bi bi-eye" aria-hidden="true"></i> Read-only. Only {{ passport.manufacturer_name }} can change this passport.</p>
+{% endif %}
+
+<div class="row g-3">
+    <div class="{{ 'col-xl-8' if link else 'col-12' }}">
+        {% include "passports/_body.html" %}
+    </div>
+    {% if link %}
+    <div class="col-xl-4">
+        <section class="cw-panel cw-qr-panel">
+            <div class="cw-panel-head"><h2>QR code</h2></div>
+            <img class="cw-qr" src="{{ url_for('passports.qr', code=passport.passport_code) }}" width="240" height="240"
+                 alt="QR code that opens the verification page of passport {{ passport.passport_code }}">
+            <p class="cw-mono cw-qr-code">{{ passport.passport_code }}</p>
+            <p class="cw-panel-note">Print it on the label of every pack of batch {{ passport.batch_code }}. Scanning it opens the public verification page:</p>
+            <p class="cw-qr-link"><a class="cw-link" href="{{ link }}" target="_blank" rel="noopener">{{ link }}</a></p>
+            <div class="d-flex flex-wrap gap-2">
+                <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('passports.qr', code=passport.passport_code, download=1) }}"><i class="bi bi-download" aria-hidden="true"></i> Download QR (SVG)</a>
+            </div>
+            <dl class="row cw-details mt-3 mb-0">
+                <dt class="col-6">Issued</dt><dd class="col-6">{{ passport.issued_at.strftime('%d %b %Y') }}</dd>
+                {% if passport.issued_by_name %}<dt class="col-6">Issued by</dt><dd class="col-6">{{ passport.issued_by_name }}</dd>{% endif %}
+                <dt class="col-6">Times verified</dt><dd class="col-6">{{ passport.verification_count }}</dd>
+                {% if passport.last_verified_at %}<dt class="col-6">Last verified</dt><dd class="col-6">{{ passport.last_verified_at.strftime('%d %b %Y, %H:%M') }}</dd>{% endif %}
+            </dl>
+        </section>
+
+        {% if owner and passport.status == 'ACTIVE' %}
+        <section class="cw-panel mt-3">
+            <div class="cw-panel-head"><h2>Revoke passport</h2></div>
+            <p class="cw-panel-note">Use this for a recall or a labelling error. Scanning the QR code then shows that the passport is no longer valid. This cannot be undone.</p>
+            <form method="post" action="{{ url_for('passports.revoke', code=passport.passport_code) }}" class="needs-validation" novalidate>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <label for="reason" class="form-label">Reason</label>
+                <input type="text" class="form-control" id="reason" name="reason" maxlength="255" required placeholder="Recalled: viscosity drift found in retained sample">
+                <div class="invalid-feedback">Give a reason for revoking the passport.</div>
+                <button type="submit" class="btn btn-sm cw-btn-action cw-btn-reject mt-2" data-confirm="Revoke passport {{ passport.passport_code }}? This cannot be undone."><i class="bi bi-slash-circle" aria-hidden="true"></i> Revoke passport</button>
+            </form>
+        </section>
+        {% endif %}
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/quality.js') }}"></script>{% endblock %}

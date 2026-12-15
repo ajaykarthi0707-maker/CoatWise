@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Passport ' ~ passport.passport_code if passport else 'Passport not found' }}{% endblock %}
+{% block body_class %}cw-public{% endblock %}
+{% block body %}
+<header class="cw-public-head">
+    <span class="cw-nav-brand">COAT<span>WISE</span></span>
+    <span class="cw-public-tag"><i class="bi bi-qr-code" aria-hidden="true"></i> Digital Product Passport</span>
+</header>
+<main class="cw-public-main" id="cw-main">
+    {% if passport %}
+    <h1 class="cw-public-title">{{ passport.product_name }}</h1>
+    <p class="cw-page-sub">Batch {{ passport.batch_code }} &middot; {{ passport.manufacturer_name }}</p>
+    {% include "passports/_body.html" %}
+    <p class="cw-public-foot">Verified by CoatWise on {{ now_text }}. This page is opened by the QR code printed on the paint label.</p>
+    {% else %}
+    <div class="cw-verify cw-verify-revoked" role="alert">
+        <i class="bi bi-exclamation-octagon-fill" aria-hidden="true"></i>
+        <div><strong>No passport found.</strong> This code does not match any CoatWise product passport. The product may not be genuine: check with the seller or the manufacturer before using it.</div>
+    </div>
+    {% endif %}
+</main>
+{% endblock %}

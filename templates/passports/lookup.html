@@ -1,0 +1,86 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "quality/_macros.html" import validity %}
+{% block title %}Digital Paint Passport{% endblock %}
+{% block content %}
+{{ page_head('Digital Paint Passport', url_for('dashboards.my_dashboard'), 'Dashboard', 'Verify a paint batch: scan the QR code on its label, or type its passport ID. You see the batch, its manufacturer and its quality test results.') }}
+
+<div class="row g-3">
+    <div class="col-lg-6">
+        <section class="cw-panel h-100">
+            <div class="cw-panel-head"><h2>Look up a passport</h2></div>
+            <form method="get" class="needs-validation" novalidate data-lookup-form>
+                <label for="code" class="form-label">Passport ID or verification link</label>
+                <div class="input-group">
+                    <input type="text" class="form-control {{ 'is-invalid' if not_found }}" id="code" name="code" value="{{ lookup }}" maxlength="300" required
+                           placeholder="DPP-001-00001" autocapitalize="characters" aria-describedby="code_help">
+                    <button type="submit" class="btn cw-btn-primary" data-loading><i class="bi bi-shield-check me-1" aria-hidden="true"></i>Verify</button>
+                    <div class="invalid-feedback">{{ 'No product passport matches this code. The product may not be genuine: check with the manufacturer before selling it.' if not_found else 'Enter a passport ID.' }}</div>
+                </div>
+                <div class="form-text" id="code_help">The passport ID is printed under the QR code on the label.</div>
+            </form>
+        </section>
+    </div>
+    <div class="col-lg-6">
+        <section class="cw-panel h-100">
+            <div class="cw-panel-head"><h2>Scan the QR code</h2></div>
+            <div data-scanner>
+                <p class="cw-panel-note" data-scan-status role="status" aria-live="polite">Point your camera at the QR code on the paint label, or choose a picture of it (PNG, JPG or SVG).</p>
+                <video class="cw-scan-video" data-scan-video playsinline muted hidden></video>
+                <div class="d-flex flex-wrap gap-2">
+                    <button type="button" class="btn btn-sm cw-btn-primary" data-scan-start><i class="bi bi-camera" aria-hidden="true"></i> Scan with camera</button>
+                    <button type="button" class="btn btn-sm cw-btn-action cw-btn-neutral" data-scan-stop hidden>Stop</button>
+                    <label class="btn btn-sm cw-btn-action cw-btn-neutral mb-0"><i class="bi bi-image" aria-hidden="true"></i> Scan a photo
+                        <input type="file" accept="image/*,.svg" class="visually-hidden" data-scan-file></label>
+                </div>
+            </div>
+            <p class="cw-panel-note mt-2">Any phone camera app can also scan the code: it opens the public verification page directly.</p>
+        </section>
+    </div>
+</div>
+
+<section class="cw-panel cw-panel-flush mt-3">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Active product passports</h2></div>
+    <form method="get" class="cw-search cw-note-pad" role="search">
+        <div class="cw-search-field">
+            <label for="q" class="form-label">Search</label>
+            <div class="input-group cw-input">
+                <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+                <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="100" placeholder="Product, batch, passport ID or manufacturer">
+            </div>
+        </div>
+        <div class="cw-search-buttons">
+            <button type="submit" class="btn cw-btn-primary btn-sm">Search</button>
+            {% if q %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ request.path }}">Clear</a>{% endif %}
+        </div>
+    </form>
+    {% if passports %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Passport ID</th><th>Product</th><th>Batch</th><th>Manufacturer</th><th>Manufactured</th><th>Status</th></tr></thead>
+            <tbody>
+                {% for d in passports %}
+                <tr>
+                    <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('passports.view', code=d.passport_code) }}">{{ d.passport_code }}</a></td>
+                    <td>{{ d.product_name }} <span class="cw-cell-sub">{{ d.category }}</span></td>
+                    <td class="cw-mono">{{ d.batch_code }}</td>
+                    <td>{{ d.manufacturer_name }}</td>
+                    <td class="cw-cell-small text-nowrap">{{ d.manufacturing_date.strftime('%d %b %Y') }}</td>
+                    <td>{{ validity(d.validity) }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="cw-empty cw-empty-sm"><i class="bi bi-qr-code" aria-hidden="true"></i> {{ 'No active passports match this search.' if q else 'No product passports have been issued yet.' }}</p>
+    {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>
+{# QR decoding (jsQR 1.4.0, Apache-2.0); works in every browser, unlike BarcodeDetector. #}
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"
+        integrity="sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx" crossorigin="anonymous"></script>
+<script src="{{ url_for('static', filename='js/quality.js') }}"></script>
+{% endblock %}

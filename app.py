@@ -4,10 +4,12 @@ Phase 1: authentication, registration and role-based access control.
 Phase 2: role-based dashboards, admin user management and user profiles.
 Phase 3: product, formulation and raw material management (+ REST API).
 Phase 4: production, inventory and cost management (+ REST API).
+Phase 5: quality control and Digital Product Passports (+ REST API).
 
 Run:            flask --app app run --debug
 Create tables:  flask --app app init-db
 Create admin:   flask --app app create-admin
+Demo data:      flask --app app seed-demo   (remove with: flask --app app remove-demo)
 """
 import click
 import pymysql
@@ -17,6 +19,7 @@ from werkzeug.security import generate_password_hash
 
 from config import Config
 from modules.catalog_common import fmt_money, fmt_quantity
+from modules.quality import fmt_measure
 from database import db
 from modules.authentication import auth_bp, login_manager
 from modules.registration import clean_email, clean_phone, password_problem, registration_bp
@@ -32,10 +35,14 @@ from modules.formulations import formulations_bp
 from modules.inventory import inventory_bp
 from modules.manufacturer_api import api_bp
 from modules.manufacturing_overview import manufacturing_overview_bp
+from modules.passports import passports_bp
 from modules.production import production_bp
 from modules.production_api import production_api_bp
 from modules.products import products_bp
 from modules.profile import profile_bp
+from modules.quality import quality_bp
+from modules.quality_api import quality_api_bp
+from modules.quality_overview import quality_overview_bp
 from modules.raw_materials import raw_materials_bp
 from modules.user_management import pending_count, user_management_bp
 from modules.workspace import sidebar_nav, workspace_bp
@@ -75,10 +82,15 @@ def create_app(test_config=None):
     app.register_blueprint(inventory_bp)
     app.register_blueprint(costs_bp)
     app.register_blueprint(production_api_bp)
+    app.register_blueprint(quality_bp)
+    app.register_blueprint(passports_bp)
+    app.register_blueprint(quality_overview_bp)
+    app.register_blueprint(quality_api_bp)
 
     app.jinja_env.filters["role_label"] = role_label
     app.jinja_env.filters["qty"] = fmt_quantity
     app.jinja_env.filters["money"] = fmt_money
+    app.jinja_env.filters["measure"] = fmt_measure
     app.jinja_env.globals["sidebar_nav"] = sidebar_nav
     app.jinja_env.globals["pending_approvals"] = pending_count
 
@@ -184,6 +196,28 @@ def _register_commands(app):
         """Create the database and its tables."""
         db.init_db()
         click.echo(f"Database '{app.config['DB_NAME']}' is ready.")
+
+    @app.cli.command("seed-demo")
+    def seed_demo_command():
+        """Add demo accounts with sample paints, production, quality tests and passports."""
+        from modules import demo_data
+
+        click.echo(f"Adding demo data to '{app.config['DB_NAME']}'...")
+        try:
+            demo_data.seed(demo_data.demo_client_factory(app), log=click.echo)
+        except demo_data.DemoError as exc:
+            raise click.ClickException(str(exc)) from exc
+        click.echo("Demo data is ready. Sign in with:")
+        for role, email, password in demo_data.sign_in_details():
+            click.echo(f"  {role:<13} {email:<32} password {password}")
+
+    @app.cli.command("remove-demo")
+    def remove_demo_command():
+        """Delete the demo accounts and everything recorded for them."""
+        from modules import demo_data
+
+        if not demo_data.remove(log=click.echo):
+            click.echo("There are no demo accounts.")
 
     @app.cli.command("create-admin")
     @click.option("--full-name", prompt="Full name")
