@@ -1,0 +1,6 @@
+# Browser (end-to-end) tests only - not needed to run CoatWise.
+# They drive the installed Google Chrome and Microsoft Edge; no browser download needed.
+#   pip install -r requirements-e2e.txt
+#   $env:COATWISE_E2E = "1"; python -m pytest tests/e2e -v
+-r requirements.txt
+playwright>=1.50,<2

@@ -9,6 +9,7 @@ Phase 5: quality control and Digital Product Passports (+ REST API).
 Run:            flask --app app run --debug
 Create tables:  flask --app app init-db
 Create admin:   flask --app app create-admin
+Demo data:      flask --app app seed-demo   (remove with: flask --app app remove-demo)
 """
 import click
 import pymysql
@@ -195,6 +196,28 @@ def _register_commands(app):
         """Create the database and its tables."""
         db.init_db()
         click.echo(f"Database '{app.config['DB_NAME']}' is ready.")
+
+    @app.cli.command("seed-demo")
+    def seed_demo_command():
+        """Add demo accounts with sample paints, production, quality tests and passports."""
+        from modules import demo_data
+
+        click.echo(f"Adding demo data to '{app.config['DB_NAME']}'...")
+        try:
+            demo_data.seed(demo_data.demo_client_factory(app), log=click.echo)
+        except demo_data.DemoError as exc:
+            raise click.ClickException(str(exc)) from exc
+        click.echo("Demo data is ready. Sign in with:")
+        for role, email, password in demo_data.sign_in_details():
+            click.echo(f"  {role:<13} {email:<32} password {password}")
+
+    @app.cli.command("remove-demo")
+    def remove_demo_command():
+        """Delete the demo accounts and everything recorded for them."""
+        from modules import demo_data
+
+        if not demo_data.remove(log=click.echo):
+            click.echo("There are no demo accounts.")
 
     @app.cli.command("create-admin")
     @click.option("--full-name", prompt="Full name")

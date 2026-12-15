@@ -115,6 +115,34 @@ flask --app app run --debug
 
 Open <http://127.0.0.1:5000>.
 
+### 6. Demo data (optional)
+
+To explore the application with sample paints, run:
+
+```powershell
+flask --app app seed-demo
+```
+
+This adds three separate, already-approved demo accounts (password
+`Demo@2026`) and a complete sample business for them. Your own accounts and
+records are not changed.
+
+| Role | Email |
+| --- | --- |
+| Manufacturer | `demo.manufacturer@example.com` |
+| Distributor | `demo.distributor@example.com` |
+| Dealer | `demo.dealer@example.com` |
+
+The demo manufacturer has 6 paints, 13 raw materials (two of them low on
+stock), formulations, 11 production batches spread over several months
+(completed, in progress, planned, draft and cancelled), production costs,
+quality tests (passed, failed, in progress and pending) and 4 Digital Product
+Passports, one of them revoked. Remove everything again with:
+
+```powershell
+flask --app app remove-demo
+```
+
 ## Using the application
 
 | Page | Address |
@@ -169,6 +197,24 @@ emptied before each test. Your `coatwise_db` data is not touched.
 ```powershell
 python -m pytest -v
 ```
+
+### Browser tests (Playwright)
+
+`tests/e2e/` drives real Chrome and Edge through the passport scanning
+(camera and QR image upload, valid, revoked and invalid codes, Distributor and
+Dealer) and a tour of the demo data. They run against `coatwise_test_db`,
+which they fill with the demo data, and are skipped unless switched on:
+
+```powershell
+pip install -r requirements-e2e.txt
+$env:COATWISE_E2E = "1"
+python -m pytest tests/e2e -v
+Remove-Item Env:COATWISE_E2E
+```
+
+They use the Chrome and Edge already installed on the computer; a browser
+that is not installed is skipped. The camera is simulated with a video of a
+QR code, so no webcam is needed.
 
 ## Security summary
 
