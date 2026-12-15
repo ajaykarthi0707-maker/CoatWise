@@ -1,5 +1,6 @@
 """Phase 3 REST API for products, raw materials, formulations and the
-manufacturer dashboard statistics.
+manufacturer dashboard statistics (extended with Phase 4 figures; the Phase 4
+production, inventory and cost endpoints live in modules/production_api.py).
 
 Authentication is the normal CoatWise sign-in session. Requests that change
 data (POST, PUT, PATCH, DELETE) must send the CSRF token in an ``X-CSRFToken``
@@ -392,6 +393,36 @@ def dashboard_stats(manufacturer_id):
         "formulations": formulations.stats(manufacturer_id),
         "raw_materials": {k: v for k, v in material_stats.items() if k != "low_stock"},
         "low_stock_materials": material_stats["low_stock"],
+        **production_dashboard_stats(manufacturer_id),
+    }
+
+
+def production_dashboard_stats(manufacturer_id):
+    """Phase 4 figures: batches, stock (per kind of unit) and production cost."""
+    from modules import costs, inventory, production
+
+    batch_stats = production.stats(manufacturer_id)
+    stock = inventory.stats(manufacturer_id)
+
+    def totals(pairs):
+        return [{"unit": unit, "quantity": float(qty)} for unit, qty in pairs]
+
+    return {
+        "production": {
+            "total_batches": batch_stats["total"],
+            "completed_batches": batch_stats["completed"],
+            "ongoing_batches": batch_stats["ongoing"],
+            "by_status": batch_stats["by_status"],
+        },
+        "inventory": {
+            "raw_material_stock": totals(stock["raw_material_stock"]),
+            "finished_goods_packs": stock["finished_goods_packs"],
+            "finished_goods_reserved": stock["finished_goods_reserved"],
+            "finished_goods_stock": totals(stock["finished_goods_stock"]),
+        },
+        "costs": {
+            "total_production_cost": float(costs.stats(manufacturer_id)["total_production_cost"]),
+        },
     }
 
 

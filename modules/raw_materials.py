@@ -1,14 +1,16 @@
 """Phase 3 - Raw Material Management.
 
-Stock figures are entered and corrected by hand in this phase. Nothing here
-deducts stock: production (Phase 4) will. A material is "low stock" when it is
-active, has a minimum stock level above zero, and its current stock is at or
-below that level.
+A material's stock is entered when it is added and may be corrected on its
+edit form. Since Phase 4 both are written to the stock movement history
+(``inventory_transactions``: opening stock / stock figure edited); production
+deducts stock and Inventory Management records adjustments with reasons.
+A material is "low stock" when it is active, has a minimum stock level above
+zero, and its current stock is at or below that level.
 """
 import pymysql
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
-from database.db import execute, query_all, query_one
+from database.db import execute, query_all, query_one, transaction
 from modules.catalog_common import (
     RECORD_STATUSES,
     STATUS_ACTIVE,
@@ -151,12 +153,21 @@ def _in_use_count(manufacturer_id, material_id):
 
 
 def create_material(manufacturer_id, data):
+    from modules.inventory import RAW_MATERIAL, record_movement
+
     try:
-        _, new_id = execute(
-            "INSERT INTO raw_materials (manufacturer_id, " + ", ".join(_WRITE_FIELDS) + ") "
-            "VALUES (%s" + ", %s" * len(_WRITE_FIELDS) + ")",
-            (manufacturer_id, *[data[f] for f in _WRITE_FIELDS]),
-        )
+        with transaction():
+            _, new_id = execute(
+                "INSERT INTO raw_materials (manufacturer_id, " + ", ".join(_WRITE_FIELDS) + ") "
+                "VALUES (%s" + ", %s" * len(_WRITE_FIELDS) + ")",
+                (manufacturer_id, *[data[f] for f in _WRITE_FIELDS]),
+            )
+            if data["current_stock"]:
+                record_movement(
+                    manufacturer_id, manufacturer_id, RAW_MATERIAL, "OPENING",
+                    data["current_stock"], data["current_stock"], data["unit"],
+                    raw_material_id=new_id, reason="Stock entered when the material was added",
+                )
     except pymysql.err.IntegrityError as exc:
         if is_duplicate_key(exc):
             raise _duplicate(data["material_code"]) from exc
@@ -175,12 +186,28 @@ def update_material(manufacturer_id, material_id, data, current):
             "formulations already use this material.",
             field="unit",
         )
+    from modules.inventory import RAW_MATERIAL, record_movement
+
     try:
-        execute(
-            "UPDATE raw_materials SET " + ", ".join(f"{f} = %s" for f in _WRITE_FIELDS)
-            + " WHERE id = %s AND manufacturer_id = %s",
-            (*[data[f] for f in _WRITE_FIELDS], material_id, manufacturer_id),
-        )
+        with transaction():
+            # Lock the row so the stock difference is measured against the
+            # latest figure (production may have changed it meanwhile).
+            before = query_one(
+                "SELECT current_stock FROM raw_materials WHERE id = %s AND manufacturer_id = %s "
+                "FOR UPDATE", (material_id, manufacturer_id),
+            )
+            execute(
+                "UPDATE raw_materials SET " + ", ".join(f"{f} = %s" for f in _WRITE_FIELDS)
+                + " WHERE id = %s AND manufacturer_id = %s",
+                (*[data[f] for f in _WRITE_FIELDS], material_id, manufacturer_id),
+            )
+            change = data["current_stock"] - before["current_stock"]
+            if change:
+                record_movement(
+                    manufacturer_id, manufacturer_id, RAW_MATERIAL, "STOCK_EDIT", change,
+                    data["current_stock"], data["unit"], raw_material_id=material_id,
+                    reason="Stock figure edited on the raw material form",
+                )
     except pymysql.err.IntegrityError as exc:
         if is_duplicate_key(exc):
             raise _duplicate(data["material_code"]) from exc

@@ -1,0 +1,64 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head, invalid, feedback %}
+{% block title %}Adjust stock - {{ material.material_name }}{% endblock %}
+{% block content %}
+{{ page_head('Adjust stock: ' ~ material.material_name, url_for('inventory.raw_materials_stock'), 'Raw material inventory',
+             material.material_code ~ ' · current stock ' ~ (material.current_stock|qty) ~ ' ' ~ material.unit) }}
+<div class="row g-3">
+    <div class="col-xl-6">
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Record an adjustment</h2></div>
+            <form method="post" class="needs-validation" novalidate>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <fieldset class="mb-3">
+                    <legend class="form-label">Type</legend>
+                    <div class="form-check form-check-inline">
+                        <input class="form-check-input {{ invalid(errors, 'direction') }}" type="radio" name="direction" id="direction_in" value="IN" {{ 'checked' if form.get('direction', 'IN') == 'IN' }}>
+                        <label class="form-check-label" for="direction_in">Add stock (received, found in count)</label>
+                    </div>
+                    <div class="form-check form-check-inline">
+                        <input class="form-check-input {{ invalid(errors, 'direction') }}" type="radio" name="direction" id="direction_out" value="OUT" {{ 'checked' if form.get('direction') == 'OUT' }}>
+                        <label class="form-check-label" for="direction_out">Remove stock (damaged, expired, count shortfall)</label>
+                    </div>
+                    {% if errors.get('direction') %}<div class="invalid-feedback d-block">{{ errors.direction }}</div>{% endif %}
+                </fieldset>
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label for="quantity" class="form-label">Quantity ({{ material.unit }})</label>
+                        <input type="number" class="form-control {{ invalid(errors, 'quantity') }}" id="quantity" name="quantity" value="{{ form.get('quantity') or '' }}" step="0.001" min="0.001" inputmode="decimal" required>
+                        {{ feedback(errors, 'quantity', 'Enter a quantity greater than zero.') }}
+                    </div>
+                    <div class="col-12">
+                        <label for="reason" class="form-label">Reason</label>
+                        <input type="text" class="form-control {{ invalid(errors, 'reason') }}" id="reason" name="reason" value="{{ form.get('reason') or '' }}" maxlength="255" required placeholder="e.g. Physical stock count on 14 Dec">
+                        {{ feedback(errors, 'reason', 'A reason is required.') }}
+                    </div>
+                </div>
+                <div class="cw-form-actions">
+                    <button type="submit" class="btn cw-btn-primary btn-sm" data-loading data-confirm="Record this stock adjustment?">Record adjustment</button>
+                    <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('inventory.raw_materials_stock') }}">Cancel</a>
+                </div>
+            </form>
+            <p class="cw-panel-note"><i class="bi bi-shield-check" aria-hidden="true"></i> Stock cannot go below zero. Every adjustment is kept in the movement history with your name and the time.</p>
+        </section>
+    </div>
+    <div class="col-xl-6">
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Stock position</h2></div>
+            <dl class="row cw-details mb-0">
+                <dt class="col-6">Available</dt><dd class="col-6">{{ material.current_stock|qty }} {{ material.unit }}</dd>
+                <dt class="col-6">Committed to batches</dt><dd class="col-6">{{ material.committed|qty }} {{ material.unit }}</dd>
+                <dt class="col-6">Free</dt><dd class="col-6">{{ material.free|qty }} {{ material.unit }}</dd>
+                <dt class="col-6">Minimum level</dt><dd class="col-6">{{ material.minimum_stock|qty }} {{ material.unit }}{% if material.low_stock %} <span class="cw-low-stock">Low</span>{% endif %}</dd>
+                <dt class="col-6">Consumed by production</dt><dd class="col-6">{{ material.consumed|qty }} {{ material.unit }}</dd>
+            </dl>
+        </section>
+        <section class="cw-panel cw-panel-flush">
+            <div class="cw-panel-head cw-panel-head-pad"><h2>Recent movements</h2>
+                <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('inventory.movements_page', material_id=material.id) }}">All</a></div>
+            {% with rows = history %}{% include "inventory/_movement_table.html" %}{% endwith %}
+        </section>
+    </div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

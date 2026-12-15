@@ -1,0 +1,39 @@
+{# Shared pieces of the Phase 4 production, inventory and cost pages. #}
+
+{% macro batch_status(status) %}
+{% set labels = {'DRAFT': 'Draft', 'PLANNED': 'Planned', 'IN_PROGRESS': 'In progress', 'COMPLETED': 'Completed', 'CANCELLED': 'Cancelled'} %}
+<span class="cw-status cw-status-batch-{{ status|lower }}">{{ labels.get(status, status) }}</span>
+{% endmacro %}
+
+{# Progress bar without inline styles (the CSP forbids them). #}
+{% macro progress_bar(value, label='Production progress') %}
+<span class="cw-progress">
+    <progress max="100" value="{{ value }}" aria-label="{{ label }}">{{ value }}%</progress>
+    <span class="cw-progress-value">{{ value }}%</span>
+</span>
+{% endmacro %}
+
+{# A signed quantity change, e.g. "+20 kg" / "-41.5 kg". #}
+{% macro change(value, unit) %}
+<span class="{{ 'cw-change-in' if value > 0 else 'cw-change-out' }}">{{ '+' if value > 0 }}{{ value|qty }} {{ unit }}</span>
+{% endmacro %}
+
+{# Number of packs, e.g. "10 × 20 L". #}
+{% macro packs(count, size) %}{{ count }} &times; {{ size }}{% endmacro %}
+
+{# Chart canvas; values are filled from MySQL by the server. #}
+{% macro chart(id, title, data, tone='navy', axis='y', series='Value', money=False, empty='No data yet.') %}
+<section class="cw-panel h-100">
+    <div class="cw-panel-head"><h2 id="{{ id }}-title">{{ title }}</h2></div>
+    {% if data['values'] and (data['values']|sum) %}
+    <div class="cw-chart-box {{ 'cw-chart-tall' if axis == 'x' }}">
+        <canvas data-chart-values='{{ data['values']|tojson }}' data-chart-labels='{{ data['labels']|tojson }}'
+                data-chart-tone="{{ tone }}" data-chart-axis="{{ axis }}" data-chart-series="{{ series }}"
+                {% if money %}data-chart-money{% endif %} role="img" aria-labelledby="{{ id }}-title"
+                aria-label="{{ title }}: {% for l in data['labels'] %}{{ l }} {{ data['values'][loop.index0] }}{{ ', ' if not loop.last }}{% endfor %}"></canvas>
+    </div>
+    {% else %}
+    <p class="cw-empty cw-empty-sm"><i class="bi bi-bar-chart" aria-hidden="true"></i> {{ empty }}</p>
+    {% endif %}
+</section>
+{% endmacro %}

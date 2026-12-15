@@ -17,10 +17,10 @@ DASHBOARDS = {
     "ADMIN": "/dashboard/admin",
 }
 # Placeholder pages per business role. Product and Raw Material Management
-# became real modules in Phase 3 (see MANUFACTURER_MODULES).
+# became real modules in Phase 3, and Production Management in Phase 4 (see
+# MANUFACTURER_MODULES).
 SECTIONS = {
     "MANUFACTURER": {
-        "/manufacturer/production": "Production Management",
         "/manufacturer/quality-control": "Quality Control",
         "/manufacturer/distributors": "Distributor Management",
         "/manufacturer/orders": "Order Management",
@@ -41,17 +41,22 @@ SECTIONS = {
         "/dealer/paint-passport": "Digital Paint Passport",
     },
 }
-# Phase 3 manufacturer modules that replaced their Phase 2 placeholders.
+# Phase 3 and 4 manufacturer modules that replaced their Phase 2 placeholders.
 MANUFACTURER_MODULES = {
     "/manufacturer/products": "Product Management",
     "/manufacturer/formulations": "Formulation Management",
     "/manufacturer/raw-materials": "Raw Material Management",
+    "/manufacturer/production": "Production Management",
+    "/manufacturer/inventory": "Inventory Management",
+    "/manufacturer/costs": "Cost Management",
 }
 STATS = {
     "MANUFACTURER": [
         "Total Products", "Active Products", "Total Formulations",
         "Total Raw Materials", "Low Stock Materials",
-        "Distributors connected", "Production batches",
+        "Total Production Batches", "Completed Batches", "Ongoing Batches",
+        "Total Raw Material Stock", "Finished Goods Stock",
+        "Distributors connected",
     ],
     "DISTRIBUTOR": ["Dealers", "Total orders", "Pending orders"],
     "DEALER": ["Total orders", "Pending orders"],
@@ -104,6 +109,9 @@ def test_business_dashboard_content(actions, client, role):
     for label in STATS[role]:
         assert label in html, label
     assert html.count('<span class="cw-tile-value">0</span>') == len(STATS[role])
+    if role == "MANUFACTURER":  # the one money tile starts at zero rupees
+        assert "Total Production Cost" in html
+        assert '<span class="cw-tile-value">₹0.00</span>' in html
 
     # Quick-access cards and sidebar links for every section.
     modules = MANUFACTURER_MODULES if role == "MANUFACTURER" else {}

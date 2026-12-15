@@ -1,0 +1,59 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% block title %}Stock Movement History{% endblock %}
+{% block content %}
+{% set filtered = q or item_type or movement_type or material_id or batch_id %}
+{{ page_head('Stock Movement History', url_for('dashboards.my_dashboard'), 'Dashboard', 'Every change to raw material and finished goods stock, with the balance after it, who made it and when.') }}
+{% with active = 'movements' %}{% include "inventory/_nav.html" %}{% endwith %}
+
+<form method="get" action="{{ url_for('inventory.movements_page') }}" class="cw-panel cw-search cw-search-wide" role="search">
+    {% if batch_id %}<input type="hidden" name="batch_id" value="{{ batch_id }}">{% endif %}
+    <div class="cw-search-field">
+        <label for="q" class="form-label">Search</label>
+        <div class="input-group cw-input">
+            <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+            <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="100" placeholder="Material, product, batch ID or reason">
+        </div>
+    </div>
+    <div class="cw-search-role">
+        <label for="item_type" class="form-label">Stock</label>
+        <select class="form-select" id="item_type" name="item_type" data-filter-submit>
+            <option value="">All stock</option>
+            <option value="RAW_MATERIAL" {{ 'selected' if item_type == 'RAW_MATERIAL' }}>Raw materials</option>
+            <option value="FINISHED_GOOD" {{ 'selected' if item_type == 'FINISHED_GOOD' }}>Finished goods</option>
+        </select>
+    </div>
+    <div class="cw-search-role">
+        <label for="type" class="form-label">Movement</label>
+        <select class="form-select" id="type" name="type" data-filter-submit>
+            <option value="">All movements</option>
+            {% for code, (label, icon) in movement_types.items() %}<option value="{{ code }}" {{ 'selected' if movement_type == code }}>{{ label }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="cw-search-role">
+        <label for="material_id" class="form-label">Raw material</label>
+        <select class="form-select" id="material_id" name="material_id" data-filter-submit>
+            <option value="">All materials</option>
+            {% for m in materials %}<option value="{{ m.id }}" {{ 'selected' if m.id == material_id }}>{{ m.material_name }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="cw-search-buttons">
+        <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-funnel me-1" aria-hidden="true"></i>Filter</button>
+        {% if filtered %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('inventory.movements_page') }}">Clear</a>{% endif %}
+    </div>
+</form>
+
+<p class="cw-result-count" aria-live="polite">{{ total }} movement{{ 's' if total != 1 }}{% if batch_id %} for this batch{% endif %}.</p>
+<section class="cw-panel cw-panel-flush">
+    {% include "inventory/_movement_table.html" %}
+</section>
+{% if pages > 1 %}
+<nav aria-label="Pages" class="cw-pager">
+    {% set args = {'q': q or None, 'item_type': item_type or None, 'type': movement_type or None, 'material_id': material_id, 'batch_id': batch_id} %}
+    {% if page > 1 %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('inventory.movements_page', page=page - 1, **args) }}">&larr; Newer</a>{% endif %}
+    <span>Page {{ page }} of {{ pages }}</span>
+    {% if page < pages %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('inventory.movements_page', page=page + 1, **args) }}">Older &rarr;</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

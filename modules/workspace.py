@@ -1,8 +1,9 @@
 """Business workspaces: what each dashboard shows, the sidebar navigation, and
 the placeholder pages for modules that arrive in later phases.
 
-Phase 3 adds the manufacturer's Product, Formulation and Raw Material modules;
-their dashboard figures are read from MySQL. Everything else is navigation.
+Phase 3 adds the manufacturer's Product, Formulation and Raw Material modules
+and Phase 4 its Production, Inventory and Cost modules; their dashboard
+figures and charts are read from MySQL. Everything else is navigation.
 """
 from collections import namedtuple
 
@@ -39,7 +40,6 @@ WORKSPACES = {
         # Live figures come first (see manufacturer_stats); these follow.
         "stats": (
             ("Distributors connected", "diagram-3"),
-            ("Production batches", "boxes"),
         ),
         "connection": None,
         "sections": (
@@ -53,7 +53,14 @@ WORKSPACES = {
                     "Track pigments, binders, solvents and other raw materials.",
                     "raw_materials.index"),
             Section("production", "Production Management", "gear-wide-connected",
-                    "Plan and track production batches."),
+                    "Plan, run and complete production batches.",
+                    "production.index"),
+            Section("inventory", "Inventory Management", "box-seam",
+                    "Raw material and finished goods stock, with movement history.",
+                    "inventory.index"),
+            Section("costs", "Cost Management", "currency-rupee",
+                    "Production expenses, batch costs and cost reports.",
+                    "costs.index"),
             Section("quality-control", "Quality Control", "clipboard2-check",
                     "Record quality tests for each production batch."),
             Section("distributors", "Distributor Management", "diagram-3",
@@ -119,13 +126,41 @@ def section_url(role, section):
 
 
 def manufacturer_stats(manufacturer_id):
-    """Phase 3 summary cards, counted from the manufacturer's own records."""
-    from modules import formulations, products, raw_materials
+    """Phase 3 and 4 summary cards, counted from the manufacturer's own records."""
+    from modules import costs, formulations, inventory, production, products, raw_materials
+    from modules.catalog_common import fmt_money
 
     product_stats = products.stats(manufacturer_id)
     material_stats = raw_materials.stats(manufacturer_id)
     formulation_stats = formulations.stats(manufacturer_id)
-    return [
+    batch_stats = production.stats(manufacturer_id)
+    stock = inventory.stats(manufacturer_id)
+    cost_stats = costs.stats(manufacturer_id)
+    phase4 = [
+        {"label": "Total Production Batches", "icon": "boxes", "value": batch_stats["total"],
+         "href": url_for("production.index"),
+         "note": f"{batch_stats['planned']} draft or planned"},
+        {"label": "Completed Batches", "icon": "check2-square",
+         "value": batch_stats["completed"], "tone": "approved",
+         "href": url_for("production.index", status="COMPLETED"), "note": "Finished production"},
+        {"label": "Ongoing Batches", "icon": "gear-wide-connected",
+         "value": batch_stats["ongoing"],
+         "href": url_for("production.index", status="IN_PROGRESS"), "note": "In progress now"},
+        {"label": "Total Raw Material Stock", "icon": "droplet-half",
+         "value": inventory.stock_text(stock["raw_material_stock"]),
+         "href": url_for("inventory.raw_materials_stock"),
+         "note": "Active materials; kg and L shown separately"},
+        {"label": "Finished Goods Stock", "icon": "box-seam",
+         "value": stock["finished_goods_packs"],
+         "href": url_for("inventory.finished_goods"),
+         "note": f"packs available ({inventory.stock_text(stock['finished_goods_stock'])})"},
+        {"label": "Total Production Cost", "icon": "currency-rupee",
+         "value": fmt_money(cost_stats["total_production_cost"]),
+         "href": url_for("costs.reports"),
+         "note": f"{cost_stats['costed_batches']} completed batch"
+                 f"{'es' if cost_stats['costed_batches'] != 1 else ''}"},
+    ]
+    phase3 = [
         {"label": "Total Products", "icon": "palette", "value": product_stats["total"],
          "href": url_for("products.index"),
          "note": f"{product_stats['inactive']} inactive"},
@@ -145,6 +180,7 @@ def manufacturer_stats(manufacturer_id):
          "tone": "pending" if material_stats["low_stock"] else "",
          "note": "At or below minimum level"},
     ]
+    return phase3 + phase4
 
 
 def dashboard_context(role):
@@ -172,9 +208,12 @@ def dashboard_context(role):
         "has_placeholders": any(s.endpoint is None for s in workspace["sections"]),
     }
     if role == ROLE_MANUFACTURER:
+        from modules import production
         from modules.raw_materials import low_stock
 
         context["low_stock"] = low_stock(current_user.id, limit=5)
+        context["charts"] = production.charts(current_user.id)
+        context["recent_batches"] = production.list_batches(current_user.id)[:5]
     return context
 
 

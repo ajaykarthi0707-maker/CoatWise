@@ -1,0 +1,85 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "production/_macros.html" import batch_status %}
+{% block title %}Cost Management{% endblock %}
+{% block content %}
+{% set filtered = q or status or product_id %}
+{{ page_head('Cost Management', url_for('dashboards.my_dashboard'), 'Dashboard', 'Enter labour, electricity, machinery, packaging and other expenses per batch. Raw material cost comes from the actual consumption at purchase price.') }}
+{% with active = 'batches' %}{% include "costs/_nav.html" %}{% endwith %}
+
+<section class="cw-tiles" aria-label="Cost summary">
+    <div class="cw-tile">
+        <span class="cw-tile-icon"><i class="bi bi-currency-rupee" aria-hidden="true"></i></span>
+        <span class="cw-tile-body"><span class="cw-tile-label">Total production cost</span>
+            <span class="cw-tile-value">{{ summary.total_production_cost|money }}</span>
+            <span class="cw-tile-note">{{ summary.costed_batches }} completed batch{{ 'es' if summary.costed_batches != 1 }}</span></span>
+    </div>
+</section>
+
+<form method="get" action="{{ url_for('costs.index') }}" class="cw-panel cw-search" role="search">
+    <div class="cw-search-field">
+        <label for="q" class="form-label">Search</label>
+        <div class="input-group cw-input">
+            <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+            <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="100" placeholder="Batch ID or product">
+        </div>
+    </div>
+    <div class="cw-search-role">
+        <label for="status" class="form-label">Status</label>
+        <select class="form-select" id="status" name="status" data-filter-submit>
+            <option value="">All statuses</option>
+            {% for code, label in [('DRAFT', 'Draft'), ('PLANNED', 'Planned'), ('IN_PROGRESS', 'In progress'), ('COMPLETED', 'Completed'), ('CANCELLED', 'Cancelled')] %}
+            <option value="{{ code }}" {{ 'selected' if status == code }}>{{ label }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="cw-search-role">
+        <label for="product_id" class="form-label">Product</label>
+        <select class="form-select" id="product_id" name="product_id" data-filter-submit>
+            <option value="">All products</option>
+            {% for p in products %}<option value="{{ p.id }}" {{ 'selected' if p.id == product_id }}>{{ p.product_name }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="cw-search-buttons">
+        <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-search me-1" aria-hidden="true"></i>Search</button>
+        {% if filtered %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('costs.index') }}">Clear</a>{% endif %}
+    </div>
+</form>
+
+<section class="cw-panel cw-panel-flush">
+    {% if rows %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Batch ID</th><th>Product</th><th>Status</th><th class="text-end">Produced</th><th class="text-end">Raw materials</th><th class="text-end">Expenses</th><th class="text-end">Total cost</th><th class="text-end">Cost per unit</th><th></th></tr></thead>
+            <tbody>
+                {% for r in rows %}
+                <tr>
+                    <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('production.detail', batch_id=r.id) }}">{{ r.batch_code }}</a></td>
+                    <td>{{ r.product_name }}</td>
+                    <td>{{ batch_status(r.status) }}</td>
+                    <td class="text-end text-nowrap">{{ (r.actual_quantity|qty ~ ' ' ~ r.unit) if r.actual_quantity is not none else '—' }}</td>
+                    {% if r.total_cost is not none %}
+                    <td class="text-end">{{ r.raw_material_cost|money }}</td>
+                    <td class="text-end">{{ (r.total_cost - r.raw_material_cost)|money }}</td>
+                    <td class="text-end"><strong>{{ r.total_cost|money }}</strong></td>
+                    <td class="text-end text-nowrap">{{ (r.cost_per_unit|money ~ ' / ' ~ r.unit) if r.cost_per_unit is not none else '—' }}</td>
+                    {% else %}
+                    <td class="text-end cw-cell-sub">on completion</td>
+                    <td class="text-end">{{ r.expenses_entered|money }}</td>
+                    <td class="text-end cw-cell-sub">not final</td>
+                    <td class="text-end">&mdash;</td>
+                    {% endif %}
+                    <td class="text-nowrap"><a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('costs.batch', batch_id=r.id) }}"><i class="bi bi-receipt" aria-hidden="true"></i> Cost sheet</a></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% elif filtered %}
+    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No batches match these filters.</p>
+    {% else %}
+    <div class="cw-empty"><i class="bi bi-currency-rupee" aria-hidden="true"></i> No production batches yet. Costs are recorded per batch.
+        <div class="mt-3"><a class="btn cw-btn-primary btn-sm" href="{{ url_for('production.create') }}">Plan a batch</a></div></div>
+    {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

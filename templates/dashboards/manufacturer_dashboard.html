@@ -1,8 +1,39 @@
 {% extends "dashboards/_layout.html" %}
+{% from "production/_macros.html" import batch_status, progress_bar, chart %}
 {% block title %}Manufacturer Dashboard{% endblock %}
 {% block content %}
 {% with icon = workspace_icon %}{% include "dashboards/_welcome.html" %}{% endwith %}
 {% include "dashboards/_business_body.html" %}
+
+<div class="row g-3">
+    <div class="col-xl-6">{{ chart('chart-monthly', 'Monthly production (completed batches)', charts.monthly, 'navy', 'x', 'Batches', empty='No batch completed in the last six months.') }}</div>
+    <div class="col-xl-6">{{ chart('chart-products', 'Product-wise production', charts.products, 'teal', 'y', 'Produced', empty='Production figures appear when a batch is completed.') }}</div>
+    <div class="col-xl-6">{{ chart('chart-materials', 'Raw material consumption', charts.materials, 'navy', 'y', 'Consumed', empty='No raw material has been consumed by production yet.') }}</div>
+    <div class="col-xl-6">{{ chart('chart-costs', 'Production cost analysis (completed batches)', charts.costs, 'teal', 'y', 'Cost', money=True, empty='Costs appear when a batch is completed.') }}</div>
+    <div class="col-xl-6">{{ chart('chart-inventory', 'Finished goods inventory (packs available)', charts.inventory, 'navy', 'y', 'Packs', empty='No finished goods in stock.') }}</div>
+    <div class="col-xl-6">
+        <section class="cw-panel h-100">
+            <div class="cw-panel-head">
+                <h2>Recent production batches</h2>
+                <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('production.index') }}">View all</a>
+            </div>
+            {% if recent_batches %}
+            <ul class="cw-list">
+                {% for b in recent_batches %}
+                <li>
+                    <a class="cw-link cw-mono" href="{{ url_for('production.detail', batch_id=b.id) }}">{{ b.batch_code }}</a>
+                    <span class="cw-cell-sub">{{ b.product_name }} &middot; {{ b.planned_quantity|qty }} {{ b.unit }}</span>
+                    {% if b.status == 'IN_PROGRESS' %}{{ progress_bar(b.progress_percent) }}{% endif %}
+                    {{ batch_status(b.status) }}
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="cw-empty cw-empty-sm"><i class="bi bi-gear-wide-connected" aria-hidden="true"></i> No production batches yet. <a class="cw-link" href="{{ url_for('production.create') }}">Plan one</a>.</p>
+            {% endif %}
+        </section>
+    </div>
+</div>
 
 <section class="cw-panel">
     <div class="cw-panel-head">
@@ -23,4 +54,11 @@
     <p class="cw-empty cw-empty-sm"><i class="bi bi-check-circle" aria-hidden="true"></i> No raw material is at or below its minimum stock level.</p>
     {% endif %}
 </section>
+{% endblock %}
+{% block scripts %}
+{% if charts.has_data %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"
+        integrity="sha384-Sse/HDqcypGpyTDpvZOJNnG0TT3feGQUkF9H+mnRvic+LjR+K1NhTt8f51KIQ3v3" crossorigin="anonymous"></script>
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+{% endif %}
 {% endblock %}

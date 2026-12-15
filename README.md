@@ -15,11 +15,25 @@ with database-driven dashboard figures, a JSON REST API under `/api`, and a
 read-only Manufacturing Overview for the Admin. Formulations are versioned
 (editing saves a new version), units are checked for compatibility (mass,
 volume, pieces), and ingredient requirements scale to any production
-quantity. No stock is deducted until production arrives in Phase 4.
+quantity.
 
-> **Upgrading from Phase 1 or 2:** run `flask --app app init-db` once. It adds
-> the new tables (`activity_log`; `products`, `raw_materials`, `formulations`,
-> `formulation_items`) and leaves existing data untouched.
+Phase 4: Production, Inventory and Cost Management. Production batches follow
+a product's active formulation (Draft → Planned → In progress → Completed, or
+Cancelled). Starting a batch checks free raw material stock; completing it
+deducts the confirmed actual consumption once, in one transaction, and adds
+the packs produced to finished goods inventory. Every stock change is kept in
+a movement history. Batch costs combine raw material cost (actual quantity ×
+purchase price) with labour, electricity, machinery, packaging and other
+expenses, and give a cost per unit and per pack. The manufacturer dashboard
+shows production, stock and cost figures and charts, all from MySQL.
+
+> **Upgrading from an earlier phase:** run `flask --app app init-db` once. It
+> adds the new tables (Phase 2: `activity_log`; Phase 3: `products`,
+> `raw_materials`, `formulations`, `formulation_items`; Phase 4:
+> `production_batches`, `production_consumption`, `production_events`,
+> `inventory_transactions`, `finished_goods_inventory`, `production_expenses`,
+> `production_costs`), gives existing raw material stock an opening entry in
+> the movement history, and leaves existing data untouched.
 
 ## Requirements
 
@@ -172,6 +186,10 @@ CoatWise/
 │   ├── registration.py     registration and validation
 │   ├── user_management.py  admin user management, search, statistics
 │   ├── role_management.py  roles, @role_required, dashboards
+│   ├── production.py       production batches (Phase 4)
+│   ├── inventory.py        raw material / finished goods stock, movements (Phase 4)
+│   ├── costs.py            production expenses, batch costs, reports (Phase 4)
+│   ├── production_api.py   Phase 4 REST API
 │   ├── workspace.py        dashboard content, sidebar, placeholder modules
 │   ├── profile.py          view/edit profile, change password
 │   └── activity.py         activity log ("recent activity")
@@ -203,3 +221,29 @@ that change data must send the CSRF token from `GET /api/csrf-token` in an
 Manufacturers see and change only their own records. Admin can read any
 manufacturer's records (list endpoints need `?manufacturer_id=`) but cannot
 change them. Distributors and dealers receive 403.
+
+## Phase 4 REST API
+
+Same session, CSRF header, response shape and access rules as Phase 3.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET, POST | `/api/production/batches` | List (`q`, `status`, `product_id`) / create (`status`: `DRAFT` or `PLANNED`) |
+| GET, PUT | `/api/production/batches/<id>` | Details (requirements, history, finished goods, cost) / edit a draft or planned batch |
+| GET | `/api/production/requirements?formulation_id=&quantity=&unit=` | Required raw materials and stock availability |
+| GET | `/api/production/batches/<id>/requirements` | The same for a batch |
+| POST | `/api/production/batches/<id>/status` | `{"status": "PLANNED" \| "IN_PROGRESS" \| "CANCELLED", "reason": ..., "write_off": false}` |
+| PATCH | `/api/production/batches/<id>/progress` | `{"progress": 60, "note": "..."}` |
+| PUT | `/api/production/batches/<id>/consumption` | Record actual consumption (not deducted yet) |
+| POST | `/api/production/batches/<id>/complete` | `{"packaging": [{"pack_size": "20 L", "packs": 10}], "consumption": [...]}` |
+| GET | `/api/production/history` | Completed and cancelled batches |
+| GET | `/api/inventory/raw-materials`, `/api/inventory/low-stock` | Stock, consumed, committed and free quantities |
+| GET | `/api/inventory/finished-goods` | Per product and pack size (`view=lots` for every batch lot) |
+| GET | `/api/inventory/movements` | Movement history (`item_type`, `type`, `material_id`, `batch_id`, `page`) |
+| POST | `/api/inventory/adjustments` | `{"raw_material_id": 1, "direction": "IN" \| "OUT", "quantity": 5, "reason": "..."}` |
+| GET | `/api/inventory/batches/<id>` | Batch-wise inventory: lots and movements of one batch |
+| GET | `/api/costs/batches`, `/api/costs/batches/<id>` | Batch-wise costs / one batch's cost sheet |
+| POST | `/api/costs/batches/<id>/expenses` | `{"category": "LABOUR", "amount": 1000, "description": "", "expense_date": "2026-12-01"}` |
+| DELETE | `/api/costs/expenses/<id>` | Remove an expense (the batch cost is recalculated) |
+| GET | `/api/costs/reports?from=&to=` | Totals, cost components, per month and per product |
+| GET | `/api/dashboard/charts` | Chart data for the manufacturer dashboard |
