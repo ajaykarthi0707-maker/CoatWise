@@ -1,0 +1,82 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "quality/_macros.html" import qc_status, nav %}
+{% block title %}Batch Selection · Quality Control{% endblock %}
+{% block content %}
+{% set filtered = q or status or product_id %}
+{{ page_head('Batch Selection', url_for('quality.index'), 'Quality Control', 'Every completed production batch, with its quality status. Choose a batch to start or continue its test.') }}
+{{ nav('batches') }}
+
+<section class="cw-tiles cw-tiles-compact" aria-label="Batches by quality status">
+    {% for code, value in [('PENDING', counts.pending), ('IN_PROGRESS', counts.in_progress), ('PASSED', counts.passed), ('FAILED', counts.failed)] %}
+    <a class="cw-tile cw-tile-link {{ 'cw-tile-current' if status == code }}" href="{{ url_for('quality.batches', status=code) }}">
+        <span class="cw-tile-body"><span class="cw-tile-label">{{ labels[code] }}</span><span class="cw-tile-value">{{ value }}</span></span>
+    </a>
+    {% endfor %}
+</section>
+
+<form method="get" action="{{ url_for('quality.batches') }}" class="cw-panel cw-search" role="search">
+    {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+    <div class="cw-search-field">
+        <label for="q" class="form-label">Search</label>
+        <div class="input-group cw-input">
+            <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+            <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="100" placeholder="Batch ID, product name or code">
+        </div>
+    </div>
+    <div class="cw-search-role">
+        <label for="product_id" class="form-label">Product</label>
+        <select class="form-select" id="product_id" name="product_id" data-filter-submit>
+            <option value="">All products</option>
+            {% for p in products %}<option value="{{ p.id }}" {{ 'selected' if p.id == product_id }}>{{ p.product_name }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="cw-search-buttons">
+        <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-search me-1" aria-hidden="true"></i>Search</button>
+        {% if filtered %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('quality.batches') }}">Clear</a>{% endif %}
+    </div>
+</form>
+
+{% if filtered %}<p class="cw-result-count" aria-live="polite">{{ batches|length }} batch{{ 'es' if batches|length != 1 }} found{% if status %} &middot; {{ labels[status] }}{% endif %}.</p>{% endif %}
+
+<section class="cw-panel cw-panel-flush">
+    {% if batches %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead>
+                <tr><th>Batch ID</th><th>Product</th><th class="text-end">Produced</th><th>Completed</th><th>Quality status</th><th>Passport</th><th></th></tr>
+            </thead>
+            <tbody>
+                {% for b in batches %}
+                <tr>
+                    <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('production.detail', batch_id=b.id) }}">{{ b.batch_code }}</a></td>
+                    <td>{{ b.product_name }} <span class="cw-cell-sub">{{ b.product_code }}</span></td>
+                    <td class="text-end text-nowrap">{{ b.actual_quantity|qty }} {{ b.unit }}</td>
+                    <td class="cw-cell-small text-nowrap">{{ b.completed_at.strftime('%d %b %Y') }}</td>
+                    <td>{{ qc_status(b.qc_status) }}{% if b.test_code %}<span class="cw-cell-sub">{{ b.test_code }}</span>{% endif %}</td>
+                    <td>{% if b.passport_code %}<a class="cw-link cw-mono" href="{{ url_for('passports.manage', code=b.passport_code) }}">{{ b.passport_code }}</a>{% elif b.qc_status == 'PASSED' %}<span class="cw-cell-sub">Not issued yet</span>{% else %}&mdash;{% endif %}</td>
+                    <td class="text-end text-nowrap">
+                        {% if b.test_id %}
+                        <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('quality.test', test_id=b.test_id) }}">{{ 'Continue test' if b.qc_status == 'IN_PROGRESS' else 'View results' }}</a>
+                        {% else %}
+                        <form method="post" action="{{ url_for('quality.start', batch_id=b.id) }}" class="d-inline">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="btn btn-sm cw-btn-action cw-btn-approve" data-loading
+                                    data-confirm="Start quality testing of {{ b.batch_code }}? The parameters that apply to {{ b.product_name }} are copied into the test.">Start test</button>
+                        </form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% elif filtered %}
+    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No completed batches match these filters.</p>
+    {% else %}
+    <div class="cw-empty"><i class="bi bi-boxes" aria-hidden="true"></i> No production batch has been completed yet. Batches appear here when production is completed.
+        <div class="mt-3"><a class="btn cw-btn-primary btn-sm" href="{{ url_for('production.index') }}">Go to production</a></div></div>
+    {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

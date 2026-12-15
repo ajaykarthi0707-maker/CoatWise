@@ -3,7 +3,9 @@ the placeholder pages for modules that arrive in later phases.
 
 Phase 3 adds the manufacturer's Product, Formulation and Raw Material modules
 and Phase 4 its Production, Inventory and Cost modules; their dashboard
-figures and charts are read from MySQL. Everything else is navigation.
+figures and charts are read from MySQL. Phase 5 adds Quality Control and
+Digital Product Passports (looked up and scanned by distributors and dealers).
+Everything else is navigation.
 """
 from collections import namedtuple
 
@@ -62,7 +64,11 @@ WORKSPACES = {
                     "Production expenses, batch costs and cost reports.",
                     "costs.index"),
             Section("quality-control", "Quality Control", "clipboard2-check",
-                    "Record quality tests for each production batch."),
+                    "Test completed batches against your quality parameters.",
+                    "quality.index"),
+            Section("passports", "Digital Product Passports", "qr-code",
+                    "Issue QR-coded passports for batches that passed quality testing.",
+                    "passports.index"),
             Section("distributors", "Distributor Management", "diagram-3",
                     "Connect with distributors and manage those relationships."),
             Section("orders", "Order Management", "receipt",
@@ -91,6 +97,9 @@ WORKSPACES = {
                     "Schedule and track deliveries."),
             Section("payments", "Payments", "credit-card",
                     "Record and follow up payments."),
+            Section("paint-passport", "Digital Paint Passport", "qr-code",
+                    "Scan or look up a batch's passport to verify it is genuine and approved.",
+                    "passports.distributor_lookup"),
         ),
     },
     ROLE_DEALER: {
@@ -111,7 +120,8 @@ WORKSPACES = {
             Section("inventory", "Inventory", "box-seam",
                     "Track the stock in your shop."),
             Section("paint-passport", "Digital Paint Passport", "qr-code",
-                    "Look up the origin and quality record of a paint batch."),
+                    "Scan or look up a batch's passport to verify it is genuine and approved.",
+                    "passports.dealer_lookup"),
             Section("profile", "Profile Management", "person-gear",
                     "View and update your profile.", "profile.view", False),
         ),
@@ -239,6 +249,7 @@ def sidebar_nav(pending_approvals=0):
         pending_url = url_for("user_management.users", status="PENDING")
         on_pending = request.full_path.rstrip("?") == pending_url
         overview_url = url_for("manufacturing_overview.index")
+        quality_url = url_for("quality_overview.index")
         groups.append(("Administration", [
             _item("User Management", "people", users_url,
                   active=request.path.startswith(users_url) and not on_pending),
@@ -246,6 +257,9 @@ def sidebar_nav(pending_approvals=0):
                   active=on_pending, badge=pending_approvals or None),
             _item("Manufacturing Overview", "buildings", overview_url,
                   active=request.path.startswith(overview_url)),
+            _item("Quality & Passports", "clipboard2-check", quality_url,
+                  active=request.path.startswith(quality_url)
+                  or request.path.startswith("/passports/")),
         ]))
     else:
         items = []

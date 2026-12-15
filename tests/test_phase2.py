@@ -17,11 +17,11 @@ DASHBOARDS = {
     "ADMIN": "/dashboard/admin",
 }
 # Placeholder pages per business role. Product and Raw Material Management
-# became real modules in Phase 3, and Production Management in Phase 4 (see
-# MANUFACTURER_MODULES).
+# became real modules in Phase 3, Production Management in Phase 4 and Quality
+# Control in Phase 5 (see MANUFACTURER_MODULES); the dealer's Digital Paint
+# Passport placeholder became a real page in Phase 5 (see ROLE_MODULES).
 SECTIONS = {
     "MANUFACTURER": {
-        "/manufacturer/quality-control": "Quality Control",
         "/manufacturer/distributors": "Distributor Management",
         "/manufacturer/orders": "Order Management",
     },
@@ -38,10 +38,9 @@ SECTIONS = {
         "/dealer/place-order": "Place Orders",
         "/dealer/order-history": "Order History",
         "/dealer/inventory": "Inventory",
-        "/dealer/paint-passport": "Digital Paint Passport",
     },
 }
-# Phase 3 and 4 manufacturer modules that replaced their Phase 2 placeholders.
+# Phase 3-5 manufacturer modules that replaced their Phase 2 placeholders.
 MANUFACTURER_MODULES = {
     "/manufacturer/products": "Product Management",
     "/manufacturer/formulations": "Formulation Management",
@@ -49,6 +48,14 @@ MANUFACTURER_MODULES = {
     "/manufacturer/production": "Production Management",
     "/manufacturer/inventory": "Inventory Management",
     "/manufacturer/costs": "Cost Management",
+    "/manufacturer/quality-control": "Quality Control",
+    "/manufacturer/passports": "Digital Product Passports",
+}
+# Phase 5 pages of the distributor and dealer (passport look-up and scanning).
+ROLE_MODULES = {
+    "MANUFACTURER": MANUFACTURER_MODULES,
+    "DISTRIBUTOR": {"/distributor/paint-passport": "Digital Paint Passport"},
+    "DEALER": {"/dealer/paint-passport": "Digital Paint Passport"},
 }
 STATS = {
     "MANUFACTURER": [
@@ -114,8 +121,7 @@ def test_business_dashboard_content(actions, client, role):
         assert '<span class="cw-tile-value">₹0.00</span>' in html
 
     # Quick-access cards and sidebar links for every section.
-    modules = MANUFACTURER_MODULES if role == "MANUFACTURER" else {}
-    for path, title in {**SECTIONS[role], **modules}.items():
+    for path, title in {**SECTIONS[role], **ROLE_MODULES[role]}.items():
         assert title in html, title
         assert f'href="{path}"' in html, path
 
@@ -344,9 +350,9 @@ def test_role_change_is_recorded(actions, app, client):
 
 
 # --- Module 7. Access control ------------------------------------------------------------------
-ALL_SECTION_PATHS = [path for paths in SECTIONS.values() for path in paths] + list(
-    MANUFACTURER_MODULES
-)
+ALL_SECTION_PATHS = [path for paths in SECTIONS.values() for path in paths] + [
+    path for paths in ROLE_MODULES.values() for path in paths
+]
 ADMIN_PAGES = ["/admin/users", "/admin/users?q=a&role=DEALER", "/admin/users/1"]
 
 
@@ -374,8 +380,9 @@ def test_each_role_reaches_only_its_own_pages(actions, client, role):
     for other, paths in SECTIONS.items():
         for path in paths:
             assert client.get(path).status_code == (200 if other == role else 403), path
-    for path in MANUFACTURER_MODULES:
-        assert client.get(path).status_code == (200 if role == "MANUFACTURER" else 403), path
+    for owner, paths in ROLE_MODULES.items():
+        for path in paths:
+            assert client.get(path).status_code == (200 if owner == role else 403), path
 
     admin_status = 200 if role == "ADMIN" else 403
     assert client.get("/admin/users").status_code == admin_status

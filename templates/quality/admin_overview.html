@@ -1,0 +1,103 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "dashboards/_macros.html" import stat_card %}
+{% from "quality/_macros.html" import validity %}
+{% block title %}Quality & Passports{% endblock %}
+{% block content %}
+{{ page_head('Quality & Passports', url_for('dashboards.my_dashboard'), 'Dashboard', 'Quality testing and Digital Product Passports across all manufacturers. Read-only: manufacturers record their own tests.') }}
+
+<section class="cw-tiles" aria-label="Quality summary">
+    {% for t in tiles %}{{ stat_card(t.label, t.value, t.icon, t.tone or '', None, t.note) }}{% endfor %}
+</section>
+
+<div class="row g-3">
+    <div class="col-xl-7">
+        <section class="cw-panel cw-panel-flush h-100">
+            <div class="cw-panel-head cw-panel-head-pad"><h2>By manufacturer</h2></div>
+            {% if manufacturers %}
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead><tr><th>Manufacturer</th><th class="text-end">Completed batches</th><th class="text-end">Passed</th><th class="text-end">Failed</th><th class="text-end">In progress</th><th class="text-end">Passports</th></tr></thead>
+                    <tbody>
+                        {% for m in manufacturers %}
+                        <tr>
+                            <td><a class="cw-link" href="{{ url_for('manufacturing_overview.manufacturer', manufacturer_id=m.id) }}">{{ m.company_name }}</a> <span class="cw-cell-sub">{{ m.full_name }}</span></td>
+                            <td class="text-end">{{ m.completed }}</td>
+                            <td class="text-end">{{ m.passed }}</td>
+                            <td class="text-end">{{ m.failed }}</td>
+                            <td class="text-end">{{ m.in_progress }}</td>
+                            <td class="text-end">{{ m.passports }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="cw-empty cw-empty-sm"><i class="bi bi-buildings" aria-hidden="true"></i> No manufacturers registered yet.</p>
+            {% endif %}
+        </section>
+    </div>
+    <div class="col-xl-5">
+        <section class="cw-panel h-100">
+            <div class="cw-panel-head"><h2>Quality testing activity</h2></div>
+            {% if activity %}
+            <ul class="cw-activity">
+                {% for a in activity %}
+                <li>
+                    <span class="cw-activity-icon"><i class="bi bi-{{ a.icon }}" aria-hidden="true"></i></span>
+                    <span class="cw-activity-body">
+                        <span class="cw-activity-label">{{ a.label }}:
+                            {% if a.kind.startswith('TEST') %}<a class="cw-link" href="{{ url_for('quality_overview.test', test_id=a.test_id) }}">{{ a.reference }}</a>
+                            {% else %}<a class="cw-link" href="{{ url_for('passports.view', code=a.reference) }}">{{ a.reference }}</a>{% endif %}</span>
+                        <span class="cw-activity-company">{{ a.company_name }} &middot; {{ a.batch_code }} &middot; {{ a.product_name }}</span>
+                        <time datetime="{{ a.happened_at.isoformat() }}">{{ a.happened_at.strftime('%d %b %Y, %H:%M') }}</time>
+                    </span>
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="cw-empty cw-empty-sm"><i class="bi bi-clock-history" aria-hidden="true"></i> No quality testing activity yet.</p>
+            {% endif %}
+        </section>
+    </div>
+</div>
+
+<section class="cw-panel cw-panel-flush mt-3">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Product passports</h2></div>
+    <form method="get" action="{{ url_for('quality_overview.index') }}" class="cw-search cw-note-pad" role="search">
+        <div class="cw-search-field">
+            <label for="q" class="form-label">Search</label>
+            <div class="input-group cw-input">
+                <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+                <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="100" placeholder="Passport ID, batch, product or manufacturer">
+            </div>
+        </div>
+        <div class="cw-search-buttons">
+            <button type="submit" class="btn cw-btn-primary btn-sm">Search</button>
+            {% if q %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('quality_overview.index') }}">Clear</a>{% endif %}
+        </div>
+    </form>
+    {% if passports %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Passport ID</th><th>Product</th><th>Batch</th><th>Manufacturer</th><th>Issued</th><th class="text-end">Verifications</th><th>Status</th></tr></thead>
+            <tbody>
+                {% for d in passports %}
+                <tr>
+                    <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('passports.view', code=d.passport_code) }}">{{ d.passport_code }}</a></td>
+                    <td>{{ d.product_name }} <span class="cw-cell-sub">{{ d.product_code }}</span></td>
+                    <td class="cw-mono">{{ d.batch_code }}</td>
+                    <td>{{ d.manufacturer_name }}</td>
+                    <td class="cw-cell-small text-nowrap">{{ d.issued_at.strftime('%d %b %Y') }}</td>
+                    <td class="text-end">{{ d.verification_count }}</td>
+                    <td>{{ validity(d.validity) }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="cw-empty cw-empty-sm"><i class="bi bi-qr-code" aria-hidden="true"></i> {{ 'No passports match this search.' if q else 'No product passports have been issued yet.' }}</p>
+    {% endif %}
+</section>
+{% endblock %}

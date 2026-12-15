@@ -6,3 +6,4 @@ cryptography>=42.0
 python-dotenv>=1.0
 email-validator>=2.1
 pytest>=8.0
+segno>=1.6,<2.0

@@ -1,0 +1,89 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "dashboards/_macros.html" import stat_card %}
+{% from "quality/_macros.html" import qc_status, nav %}
+{% block title %}Quality Control{% endblock %}
+{% block content %}
+{{ page_head('Quality Control', url_for('dashboards.my_dashboard'), 'Dashboard', 'Test completed production batches against your quality parameters. A batch that passes can receive a Digital Product Passport.') }}
+{{ nav('overview') }}
+
+<section class="cw-tiles" aria-label="Quality summary">
+    {% for t in tiles %}{{ stat_card(t.label, t.value, t.icon, t.tone or '', t.href, t.note) }}{% endfor %}
+</section>
+
+{% if not counts.parameters %}
+<div class="alert alert-warning cw-alert" role="alert"><i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
+    You have no active quality parameters yet. <a class="cw-link" href="{{ url_for('quality.new_parameter') }}">Add your first parameter</a> with its acceptable limits before testing a batch.</div>
+{% endif %}
+{% if counts.awaiting_passport %}
+<div class="alert alert-info cw-alert" role="status"><i class="bi bi-qr-code me-1" aria-hidden="true"></i>
+    {{ counts.awaiting_passport }} passed batch{{ 'es' if counts.awaiting_passport != 1 }} can receive a product passport.
+    <a class="cw-link" href="{{ url_for('passports.index') }}">Issue passports</a></div>
+{% endif %}
+
+<div class="row g-3">
+    <div class="col-xl-6">
+        <section class="cw-panel cw-panel-flush h-100">
+            <div class="cw-panel-head cw-panel-head-pad">
+                <h2>Awaiting testing</h2>
+                {% if waiting_total %}<a class="cw-link" href="{{ url_for('quality.batches', status='PENDING') }}">All {{ waiting_total }}</a>{% endif %}
+            </div>
+            {% if waiting %}
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead><tr><th>Batch ID</th><th>Product</th><th>Completed</th><th>Status</th><th></th></tr></thead>
+                    <tbody>
+                        {% for b in waiting %}
+                        <tr>
+                            <td class="cw-mono text-nowrap">{{ b.batch_code }}</td>
+                            <td>{{ b.product_name }}</td>
+                            <td class="cw-cell-small text-nowrap">{{ b.completed_at.strftime('%d %b %Y') }}</td>
+                            <td>{{ qc_status(b.qc_status) }}</td>
+                            <td class="text-end">
+                                {% if b.test_id %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('quality.test', test_id=b.test_id) }}">Continue</a>
+                                {% else %}
+                                <form method="post" action="{{ url_for('quality.start', batch_id=b.id) }}" class="d-inline">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="btn btn-sm cw-btn-action cw-btn-approve" data-loading>Start test</button>
+                                </form>{% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="cw-empty cw-empty-sm"><i class="bi bi-check2-all" aria-hidden="true"></i> No completed batch is waiting for quality testing.</p>
+            {% endif %}
+        </section>
+    </div>
+    <div class="col-xl-6">
+        <section class="cw-panel cw-panel-flush h-100">
+            <div class="cw-panel-head cw-panel-head-pad">
+                <h2>Recent tests</h2>
+                <a class="cw-link" href="{{ url_for('quality.history') }}">Test history</a>
+            </div>
+            {% if recent %}
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead><tr><th>Test</th><th>Batch</th><th>Date</th><th>Result</th></tr></thead>
+                    <tbody>
+                        {% for t in recent %}
+                        <tr>
+                            <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('quality.test', test_id=t.id) }}">{{ t.test_code }}</a></td>
+                            <td>{{ t.batch_code }} <span class="cw-cell-sub">{{ t.product_name }}</span></td>
+                            <td class="cw-cell-small text-nowrap">{{ t.test_date.strftime('%d %b %Y') }}</td>
+                            <td>{{ qc_status(t.status) }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="cw-empty cw-empty-sm"><i class="bi bi-clipboard2" aria-hidden="true"></i> No quality tests recorded yet.</p>
+            {% endif %}
+        </section>
+    </div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

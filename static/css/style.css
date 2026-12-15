@@ -1650,3 +1650,80 @@ body {
     .cw-form-actions .btn { flex: 1 1 100%; }
     .cw-progress { min-width: 6rem; }
 }
+
+/* ===== Phase 5 - Quality Control and Digital Product Passports ===== */
+.cw-status-qc-pending { background: var(--cw-grey-100); color: var(--cw-grey-600); }
+.cw-status-qc-in_progress { background: #fff4d9; color: #7a5200; }
+.cw-status-qc-passed { background: #e3f6ee; color: #0b5d3f; }
+.cw-status-qc-failed { background: #fde8e8; color: #8f1d1d; }
+.cw-status-passport-valid { background: #e3f6ee; color: #0b5d3f; }
+.cw-status-passport-expired { background: #fff4d9; color: #7a5200; }
+.cw-status-passport-revoked { background: #fde8e8; color: #8f1d1d; }
+.cw-col-value { min-width: 13rem; }
+.cw-inline-form { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.cw-inline-form .form-control { width: auto; min-width: 9.5rem; }
+
+/* Verification banner at the top of a passport */
+.cw-verify {
+    display: flex;
+    gap: 0.85rem;
+    align-items: flex-start;
+    padding: 1rem 1.15rem;
+    margin-bottom: 1rem;
+    border-radius: var(--cw-radius-sm);
+    border: 1px solid transparent;
+}
+.cw-verify > i { font-size: 1.6rem; line-height: 1; }
+.cw-verify-valid { background: #e3f6ee; border-color: #a9e2c8; color: #0b5d3f; }
+.cw-verify-expired { background: #fff4d9; border-color: #f2d48c; color: #7a5200; }
+.cw-verify-revoked { background: #fde8e8; border-color: #f3b4b4; color: #8f1d1d; }
+
+/* QR code panel */
+.cw-qr-panel { text-align: center; }
+.cw-qr-panel .cw-details,
+.cw-qr-panel .cw-panel-note { text-align: left; }
+.cw-qr {
+    display: block;
+    margin: 0 auto;
+    width: 240px;
+    max-width: 100%;
+    height: auto;
+    background: var(--cw-white);
+    border: 1px solid var(--cw-grey-200);
+    border-radius: var(--cw-radius-sm);
+}
+.cw-qr-code { margin: 0.5rem 0 0.75rem; font-weight: 600; letter-spacing: 0.04em; }
+.cw-qr-link { word-break: break-all; font-size: 0.85rem; text-align: left; }
+
+/* QR scanner */
+.cw-scan-video {
+    display: block;
+    width: 100%;
+    max-height: 18rem;
+    margin-bottom: 0.75rem;
+    border-radius: var(--cw-radius-sm);
+    background: var(--cw-navy-900);
+    object-fit: cover;
+}
+
+/* Public verification page (opened by scanning the QR code) */
+.cw-public { background: var(--cw-grey-50); }
+.cw-public-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    align-items: center;
+    justify-content: space-between;
+    padding: 1rem clamp(1rem, 4vw, 2.5rem);
+    background: var(--cw-navy-800);
+}
+.cw-public-tag { color: var(--cw-teal-soft); font-weight: 600; }
+.cw-public-main { max-width: 64rem; margin: 0 auto; padding: 1.5rem clamp(1rem, 4vw, 2.5rem) 3rem; }
+.cw-public-title { font-family: var(--cw-font-brand); font-weight: 900; margin-bottom: 0.25rem; }
+.cw-public-foot { margin-top: 1.5rem; color: var(--cw-grey-600); font-size: 0.85rem; }
+
+@media print {
+    .cw-sidebar-col, .cw-topbar, .cw-page-actions, .cw-eyebrow, form, .btn, .cw-skip { display: none !important; }
+    .cw-content, .cw-layout { display: block !important; margin: 0 !important; padding: 0 !important; }
+    .cw-panel { box-shadow: none !important; border: 1px solid #ccc; break-inside: avoid; }
+}

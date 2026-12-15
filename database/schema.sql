@@ -1,5 +1,5 @@
 -- ============================================================
---  CoatWise database schema (Phases 1-4)
+--  CoatWise database schema (Phases 1-5)
 --  Run with:  mysql -u root -p < database/schema.sql
 --  or:        flask --app app init-db
 -- ============================================================
@@ -432,3 +432,192 @@ SELECT m.manufacturer_id, 'RAW_MATERIAL', m.id, 'OPENING', m.current_stock, m.cu
 FROM raw_materials m
 WHERE m.current_stock > 0
   AND NOT EXISTS (SELECT 1 FROM inventory_transactions t WHERE t.raw_material_id = m.id)
+;
+
+-- ============================================================
+--  Phase 5 - Quality Control and Digital Product Passports
+--
+--  A COMPLETED production batch is tested once. Its test takes a
+--  copy of the parameters that apply (name, limits, mandatory
+--  flag), so later changes to a parameter never alter a recorded
+--  result. A submitted test is final: PASSED or FAILED. Only a
+--  PASSED test can receive a passport, and each batch has at most
+--  one passport (unique batch_id and quality_test_id).
+-- ============================================================
+
+-- ------------------------------------------------------------
+--  quality_parameters  (the manufacturer's test parameters and
+--  acceptable limits; product_id NULL = applies to all products,
+--  a product-specific parameter with the same code overrides it)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS quality_parameters (
+    id               INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    manufacturer_id  INT UNSIGNED NOT NULL,
+    product_id       INT UNSIGNED NULL,
+    product_key      INT UNSIGNED AS (IFNULL(product_id, 0)) STORED,
+    parameter_code   VARCHAR(40)  NOT NULL,
+    parameter_name   VARCHAR(100) NOT NULL,
+    unit             VARCHAR(20)  NULL,
+    value_type       ENUM('NUMERIC', 'PASS_FAIL') NOT NULL DEFAULT 'NUMERIC',
+    min_value        DECIMAL(14, 4) NULL,
+    max_value        DECIMAL(14, 4) NULL,
+    is_mandatory     TINYINT(1) NOT NULL DEFAULT 1,
+    test_method      VARCHAR(150) NULL,
+    status           ENUM('ACTIVE', 'INACTIVE') NOT NULL DEFAULT 'ACTIVE',
+    created_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_qparams_code (manufacturer_id, product_key, parameter_code),
+    UNIQUE KEY uq_qparams_owner (id, manufacturer_id),
+    KEY idx_qparams_status (manufacturer_id, status),
+    KEY idx_qparams_product (product_id, manufacturer_id),
+    CONSTRAINT fk_qparams_manufacturer FOREIGN KEY (manufacturer_id)
+        REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_qparams_product FOREIGN KEY (product_id, manufacturer_id)
+        REFERENCES products (id, manufacturer_id) ON DELETE RESTRICT,
+    CONSTRAINT chk_qparams_range CHECK (min_value IS NULL OR max_value IS NULL OR min_value <= max_value),
+    CONSTRAINT chk_qparams_type CHECK (value_type = 'NUMERIC' OR (min_value IS NULL AND max_value IS NULL)),
+    CONSTRAINT chk_qparams_mandatory CHECK (is_mandatory IN (0, 1))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  quality_tests  (one test per completed production batch;
+--  PENDING = a completed batch without a test row yet)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS quality_tests (
+    id               INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    manufacturer_id  INT UNSIGNED NOT NULL,
+    test_number      INT UNSIGNED NOT NULL,
+    test_code        VARCHAR(40)  NOT NULL,
+    batch_id         INT UNSIGNED NOT NULL,
+    product_id       INT UNSIGNED NOT NULL,
+    status           ENUM('IN_PROGRESS', 'PASSED', 'FAILED') NOT NULL DEFAULT 'IN_PROGRESS',
+    test_date        DATE NOT NULL,
+    tested_by_name   VARCHAR(120) NOT NULL,
+    remarks          VARCHAR(2000) NULL,
+    started_by       INT UNSIGNED NULL,
+    submitted_by     INT UNSIGNED NULL,
+    submitted_at     DATETIME NULL,
+    created_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_qtests_batch (batch_id),
+    UNIQUE KEY uq_qtests_code (test_code),
+    UNIQUE KEY uq_qtests_number (manufacturer_id, test_number),
+    UNIQUE KEY uq_qtests_owner (id, manufacturer_id),
+    KEY idx_qtests_status (manufacturer_id, status),
+    KEY idx_qtests_date (manufacturer_id, test_date),
+    CONSTRAINT fk_qtests_manufacturer FOREIGN KEY (manufacturer_id)
+        REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_qtests_batch FOREIGN KEY (batch_id, manufacturer_id)
+        REFERENCES production_batches (id, manufacturer_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_qtests_product FOREIGN KEY (product_id, manufacturer_id)
+        REFERENCES products (id, manufacturer_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_qtests_started_by FOREIGN KEY (started_by)
+        REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_qtests_submitted_by FOREIGN KEY (submitted_by)
+        REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT chk_qtests_final CHECK (status = 'IN_PROGRESS' OR submitted_at IS NOT NULL)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  quality_test_results  (one row per parameter of a test, with
+--  the parameter and its limits as they were when testing began)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS quality_test_results (
+    id               INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    test_id          INT UNSIGNED NOT NULL,
+    manufacturer_id  INT UNSIGNED NOT NULL,
+    parameter_id     INT UNSIGNED NOT NULL,
+    line_no          SMALLINT UNSIGNED NOT NULL,
+    parameter_code   VARCHAR(40)  NOT NULL,
+    parameter_name   VARCHAR(100) NOT NULL,
+    unit             VARCHAR(20)  NULL,
+    value_type       ENUM('NUMERIC', 'PASS_FAIL') NOT NULL,
+    min_value        DECIMAL(14, 4) NULL,
+    max_value        DECIMAL(14, 4) NULL,
+    is_mandatory     TINYINT(1) NOT NULL,
+    test_method      VARCHAR(150) NULL,
+    numeric_value    DECIMAL(14, 4) NULL,
+    pass_fail_value  ENUM('PASS', 'FAIL') NULL,
+    outcome          ENUM('PASS', 'FAIL') NULL,
+    observation      VARCHAR(255) NULL,
+    created_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_qresults_parameter (test_id, parameter_id),
+    KEY idx_qresults_parameter (parameter_id, manufacturer_id),
+    CONSTRAINT fk_qresults_test FOREIGN KEY (test_id, manufacturer_id)
+        REFERENCES quality_tests (id, manufacturer_id) ON DELETE CASCADE,
+    CONSTRAINT fk_qresults_parameter FOREIGN KEY (parameter_id, manufacturer_id)
+        REFERENCES quality_parameters (id, manufacturer_id) ON DELETE RESTRICT,
+    CONSTRAINT chk_qresults_value CHECK (
+        (value_type = 'NUMERIC' AND pass_fail_value IS NULL) OR
+        (value_type = 'PASS_FAIL' AND numeric_value IS NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  digital_product_passports  (issued only for a PASSED test;
+--  the product, batch and manufacturer details are copied in at
+--  issue, so the passport keeps showing what was approved.
+--  verify_token is the secret part of the public QR link)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS digital_product_passports (
+    id                    INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    manufacturer_id       INT UNSIGNED NOT NULL,
+    passport_number       INT UNSIGNED NOT NULL,
+    passport_code         VARCHAR(40)  NOT NULL,
+    verify_token          CHAR(32)     NOT NULL,
+    batch_id              INT UNSIGNED NOT NULL,
+    quality_test_id       INT UNSIGNED NOT NULL,
+    product_id            INT UNSIGNED NOT NULL,
+    status                ENUM('ACTIVE', 'REVOKED') NOT NULL DEFAULT 'ACTIVE',
+    manufacturer_name     VARCHAR(150) NOT NULL,
+    manufacturer_address  VARCHAR(500) NOT NULL,
+    product_name          VARCHAR(150) NOT NULL,
+    product_code          VARCHAR(40)  NOT NULL,
+    category              VARCHAR(80)  NOT NULL,
+    paint_type            VARCHAR(80)  NOT NULL,
+    description           VARCHAR(1000) NULL,
+    packaging_sizes       VARCHAR(255) NOT NULL,
+    batch_code            VARCHAR(40)  NOT NULL,
+    formulation_version   INT UNSIGNED NOT NULL,
+    quantity_produced     DECIMAL(14, 3) NOT NULL,
+    quantity_unit         ENUM('kg', 'g', 'L', 'ml', 'pcs') NOT NULL,
+    production_started_at DATETIME NULL,
+    manufactured_at       DATETIME NOT NULL,
+    manufacturing_date    DATE NOT NULL,
+    expiry_date           DATE NULL,
+    approved_at           DATETIME NOT NULL,
+    issued_by             INT UNSIGNED NULL,
+    issued_at             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    revoked_at            DATETIME NULL,
+    revoked_by            INT UNSIGNED NULL,
+    revoke_reason         VARCHAR(255) NULL,
+    verification_count    INT UNSIGNED NOT NULL DEFAULT 0,
+    last_verified_at      DATETIME NULL,
+    created_at            TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at            TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_passports_code (passport_code),
+    UNIQUE KEY uq_passports_token (verify_token),
+    UNIQUE KEY uq_passports_batch (batch_id),
+    UNIQUE KEY uq_passports_test (quality_test_id),
+    UNIQUE KEY uq_passports_number (manufacturer_id, passport_number),
+    KEY idx_passports_status (manufacturer_id, status),
+    KEY idx_passports_product (product_id, manufacturer_id),
+    CONSTRAINT fk_passports_manufacturer FOREIGN KEY (manufacturer_id)
+        REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_passports_batch FOREIGN KEY (batch_id, manufacturer_id)
+        REFERENCES production_batches (id, manufacturer_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_passports_test FOREIGN KEY (quality_test_id, manufacturer_id)
+        REFERENCES quality_tests (id, manufacturer_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_passports_product FOREIGN KEY (product_id, manufacturer_id)
+        REFERENCES products (id, manufacturer_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_passports_issued_by FOREIGN KEY (issued_by)
+        REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_passports_revoked_by FOREIGN KEY (revoked_by)
+        REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT chk_passports_expiry CHECK (expiry_date IS NULL OR expiry_date > manufacturing_date),
+    CONSTRAINT chk_passports_revoked CHECK (status = 'ACTIVE' OR revoked_at IS NOT NULL)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -1,0 +1,75 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "quality/_macros.html" import qc_status, nav %}
+{% block title %}Quality Test History{% endblock %}
+{% block content %}
+{% set filtered = q or status or date_from or date_to or product_id %}
+{{ page_head('Quality Test History', url_for('quality.index'), 'Quality Control', 'Every quality test you have recorded. Search by test ID, batch ID, product or tester.') }}
+{{ nav('history') }}
+
+<form method="get" action="{{ url_for('quality.history') }}" class="cw-panel cw-search" role="search">
+    <div class="cw-search-field">
+        <label for="q" class="form-label">Search</label>
+        <div class="input-group cw-input">
+            <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+            <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="100" placeholder="Test ID, batch ID, product or tester">
+        </div>
+    </div>
+    <div class="cw-search-role">
+        <label for="status" class="form-label">Result</label>
+        <select class="form-select" id="status" name="status" data-filter-submit>
+            <option value="">All results</option>
+            {% for code in ['IN_PROGRESS', 'PASSED', 'FAILED'] %}<option value="{{ code }}" {{ 'selected' if status == code }}>{{ labels[code] }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="cw-search-role">
+        <label for="product_id" class="form-label">Product</label>
+        <select class="form-select" id="product_id" name="product_id" data-filter-submit>
+            <option value="">All products</option>
+            {% for p in products %}<option value="{{ p.id }}" {{ 'selected' if p.id == product_id }}>{{ p.product_name }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="cw-search-role">
+        <label for="from" class="form-label">Tested from</label>
+        <input type="date" class="form-control" id="from" name="from" value="{{ date_from.isoformat() if date_from else '' }}">
+    </div>
+    <div class="cw-search-role">
+        <label for="to" class="form-label">to</label>
+        <input type="date" class="form-control" id="to" name="to" value="{{ date_to.isoformat() if date_to else '' }}">
+    </div>
+    <div class="cw-search-buttons">
+        <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-search me-1" aria-hidden="true"></i>Search</button>
+        {% if filtered %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('quality.history') }}">Clear</a>{% endif %}
+    </div>
+</form>
+
+{% if filtered %}<p class="cw-result-count" aria-live="polite">{{ tests|length }} test{{ 's' if tests|length != 1 }} found.</p>{% endif %}
+
+<section class="cw-panel cw-panel-flush">
+    {% if tests %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Test ID</th><th>Batch</th><th>Product</th><th>Test date</th><th>Tested by</th><th>Result</th><th>Passport</th></tr></thead>
+            <tbody>
+                {% for t in tests %}
+                <tr>
+                    <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('quality.test', test_id=t.id) }}">{{ t.test_code }}</a></td>
+                    <td class="cw-mono text-nowrap">{{ t.batch_code }}</td>
+                    <td>{{ t.product_name }} <span class="cw-cell-sub">{{ t.product_code }}</span></td>
+                    <td class="cw-cell-small text-nowrap">{{ t.test_date.strftime('%d %b %Y') }}</td>
+                    <td>{{ t.tested_by_name }}</td>
+                    <td>{{ qc_status(t.status) }}</td>
+                    <td>{% if t.passport_code %}<a class="cw-link cw-mono" href="{{ url_for('passports.manage', code=t.passport_code) }}">{{ t.passport_code }}</a>{% else %}&mdash;{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% elif filtered %}
+    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No quality tests match these filters.</p>
+    {% else %}
+    <p class="cw-empty"><i class="bi bi-clipboard2" aria-hidden="true"></i> No quality tests recorded yet. <a class="cw-link" href="{{ url_for('quality.batches') }}">Choose a completed batch</a> to start one.</p>
+    {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

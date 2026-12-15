@@ -1,0 +1,94 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "quality/_macros.html" import nav, validity %}
+{% block title %}Digital Product Passports{% endblock %}
+{% block content %}
+{% set filtered = q or status %}
+{{ page_head('Digital Product Passports', url_for('dashboards.my_dashboard'), 'Dashboard', 'Issue a QR-coded passport for each batch that passed quality testing. Scanning the QR code opens a public page that verifies the product.') }}
+{{ nav('passports') }}
+
+<section class="cw-tiles cw-tiles-compact" aria-label="Passport summary">
+    <div class="cw-tile"><span class="cw-tile-body"><span class="cw-tile-label">Passports issued</span><span class="cw-tile-value">{{ counts.total }}</span></span></div>
+    <a class="cw-tile cw-tile-link {{ 'cw-tile-current' if status == 'ACTIVE' }}" href="{{ url_for('passports.index', status='ACTIVE') }}"><span class="cw-tile-body"><span class="cw-tile-label">Active</span><span class="cw-tile-value">{{ counts.active }}</span></span></a>
+    <a class="cw-tile cw-tile-link {{ 'cw-tile-current' if status == 'REVOKED' }}" href="{{ url_for('passports.index', status='REVOKED') }}"><span class="cw-tile-body"><span class="cw-tile-label">Revoked</span><span class="cw-tile-value">{{ counts.revoked }}</span></span></a>
+    <div class="cw-tile"><span class="cw-tile-body"><span class="cw-tile-label">Times verified</span><span class="cw-tile-value">{{ counts.verifications }}</span></span></div>
+    <div class="cw-tile"><span class="cw-tile-body"><span class="cw-tile-label">Ready to issue</span><span class="cw-tile-value">{{ ready|length }}</span></span></div>
+</section>
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Passed batches without a passport</h2></div>
+    {% if ready %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Batch ID</th><th>Product</th><th class="text-end">Produced</th><th>Quality test</th><th>Issue passport</th></tr></thead>
+            <tbody>
+                {% for r in ready %}
+                <tr>
+                    <td class="cw-mono text-nowrap">{{ r.batch_code }}</td>
+                    <td>{{ r.product_name }} <span class="cw-cell-sub">{{ r.product_code }}</span></td>
+                    <td class="text-end text-nowrap">{{ r.actual_quantity|qty }} {{ r.unit }}</td>
+                    <td><a class="cw-link cw-mono" href="{{ url_for('quality.test', test_id=r.test_id) }}">{{ r.test_code }}</a> <span class="cw-status cw-status-qc-passed">Passed</span></td>
+                    <td>
+                        <form method="post" action="{{ url_for('passports.issue') }}" class="cw-inline-form needs-validation" novalidate>
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="hidden" name="batch_id" value="{{ r.batch_id }}">
+                            <label class="visually-hidden" for="expiry_{{ r.batch_id }}">Expiry date of {{ r.batch_code }} (optional)</label>
+                            <input type="date" class="form-control form-control-sm" id="expiry_{{ r.batch_id }}" name="expiry_date" min="{{ today }}" title="Expiry date (optional)">
+                            <button type="submit" class="btn btn-sm cw-btn-primary" data-loading
+                                    data-confirm="Issue the passport of batch {{ r.batch_code }}? Each batch has one passport."><i class="bi bi-qr-code" aria-hidden="true"></i> Issue</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p class="cw-panel-note cw-note-pad"><i class="bi bi-info-circle" aria-hidden="true"></i> The expiry date is optional; leave it empty when the paint does not expire.</p>
+    {% else %}
+    <p class="cw-empty cw-empty-sm"><i class="bi bi-patch-check" aria-hidden="true"></i> Every batch that passed quality testing already has its passport. Failed and untested batches cannot receive one.</p>
+    {% endif %}
+</section>
+
+<form method="get" action="{{ url_for('passports.index') }}" class="cw-panel cw-search mt-3" role="search">
+    {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+    <div class="cw-search-field">
+        <label for="q" class="form-label">Search passports</label>
+        <div class="input-group cw-input">
+            <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+            <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="100" placeholder="Passport ID, batch ID or product">
+        </div>
+    </div>
+    <div class="cw-search-buttons">
+        <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-search me-1" aria-hidden="true"></i>Search</button>
+        {% if filtered %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('passports.index') }}">Clear</a>{% endif %}
+    </div>
+</form>
+
+<section class="cw-panel cw-panel-flush">
+    {% if passports %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Passport ID</th><th>Product</th><th>Batch</th><th>Manufactured</th><th>Expiry</th><th class="text-end">Verified</th><th>Status</th></tr></thead>
+            <tbody>
+                {% for d in passports %}
+                <tr>
+                    <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('passports.manage', code=d.passport_code) }}">{{ d.passport_code }}</a></td>
+                    <td>{{ d.product_name }} <span class="cw-cell-sub">{{ d.product_code }}</span></td>
+                    <td class="cw-mono">{{ d.batch_code }}</td>
+                    <td class="cw-cell-small text-nowrap">{{ d.manufacturing_date.strftime('%d %b %Y') }}</td>
+                    <td class="cw-cell-small text-nowrap">{{ d.expiry_date.strftime('%d %b %Y') if d.expiry_date else 'No expiry' }}</td>
+                    <td class="text-end">{{ d.verification_count }}</td>
+                    <td>{{ validity(d.validity) }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% elif filtered %}
+    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No passports match this search.</p>
+    {% else %}
+    <p class="cw-empty"><i class="bi bi-qr-code" aria-hidden="true"></i> No passports issued yet. A passport can be issued once a batch passes quality testing.</p>
+    {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

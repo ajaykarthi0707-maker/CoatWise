@@ -1,0 +1,74 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head, text_field, status_select, invalid, feedback %}
+{% set title = 'Edit Quality Parameter' if parameter else 'Add Quality Parameter' %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+{{ page_head(title, url_for('quality.parameters'), 'Quality parameters', parameter.parameter_name if parameter else 'Set the acceptable limits a batch must meet.') }}
+
+{% if not parameter %}
+<section class="cw-panel">
+    <div class="cw-panel-head"><h2>Common paint tests</h2></div>
+    <p class="cw-panel-note">Pick one to fill in its name, code and unit. Nothing is saved until you set your own limits and add it.</p>
+    <div class="d-flex flex-wrap gap-2">
+        {% for s in suggestions %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('quality.new_parameter', suggest=s.parameter_code) }}">{{ s.parameter_name }}</a>{% endfor %}
+    </div>
+</section>
+{% endif %}
+
+<section class="cw-panel cw-form-panel">
+    <form method="post" class="needs-validation" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="row g-3">
+            {{ text_field(form, errors, 'parameter_name', 'Parameter Name', 'Parameter name is required.', maxlength=100, placeholder='Viscosity') }}
+            {{ text_field(form, errors, 'parameter_code', 'Parameter Code', 'Parameter code is required.', maxlength=40, placeholder='VISC',
+                          extra='pattern="[A-Za-z0-9][A-Za-z0-9\\-_\\/.]{0,39}" autocapitalize="characters"',
+                          help='Unique for each product scope. Letters, digits, - _ / .') }}
+            <div class="col-md-6">
+                <label for="value_type" class="form-label">Result type</label>
+                <select class="form-select {{ invalid(errors, 'value_type') }}" id="value_type" name="value_type" data-value-type>
+                    {% for code, label in value_types.items() %}<option value="{{ code }}" {{ 'selected' if form.get('value_type') == code }}>{{ label }}</option>{% endfor %}
+                </select>
+                {{ feedback(errors, 'value_type') }}
+            </div>
+            <div class="col-md-6">
+                <label for="product_id" class="form-label">Applies to</label>
+                <select class="form-select {{ invalid(errors, 'product_id') }}" id="product_id" name="product_id" aria-describedby="product_id_help">
+                    <option value="">All products</option>
+                    {% for p in products %}<option value="{{ p.id }}" {{ 'selected' if form.get('product_id')|string == p.id|string }}>{{ p.product_name }} ({{ p.product_code }})</option>{% endfor %}
+                </select>
+                {{ feedback(errors, 'product_id') }}
+                <div class="form-text" id="product_id_help">A product-specific parameter replaces a general one with the same code for that product.</div>
+            </div>
+        </div>
+
+        <div data-limits>
+            <h2 class="cw-form-subhead">Acceptable limits <span>(set a minimum, a maximum or both)</span></h2>
+            <div class="row g-3">
+                {{ text_field(form, errors, 'min_value', 'Minimum value', 'Enter a number.', required=False, col='col-md-4', type='number', extra='step="0.0001" inputmode="decimal"') }}
+                {{ text_field(form, errors, 'max_value', 'Maximum value', 'Enter a number.', required=False, col='col-md-4', type='number', extra='step="0.0001" inputmode="decimal"') }}
+                {{ text_field(form, errors, 'unit', 'Unit', '', required=False, maxlength=20, col='col-md-4', placeholder='KU, g/ml, min, m²/L') }}
+            </div>
+        </div>
+        <p class="cw-panel-note mt-3" data-passfail-note><i class="bi bi-info-circle" aria-hidden="true"></i> A pass / fail parameter has no numeric limits: the tester records pass or fail.</p>
+
+        <h2 class="cw-form-subhead">Testing</h2>
+        <div class="row g-3">
+            {{ text_field(form, errors, 'test_method', 'Test method', '', required=False, maxlength=150, col='col-md-6', placeholder='Stormer viscometer, 25 °C') }}
+            {{ status_select(form, errors, col='col-md-3') }}
+            <div class="col-md-3 d-flex align-items-end">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" value="1" id="is_mandatory" name="is_mandatory" {{ 'checked' if form.get('is_mandatory') in (1, '1', True) }}>
+                    <label class="form-check-label" for="is_mandatory">Mandatory</label>
+                </div>
+            </div>
+        </div>
+        <p class="cw-panel-note mt-2"><i class="bi bi-info-circle" aria-hidden="true"></i> Only mandatory parameters decide PASSED or FAILED; optional ones are recorded for reference. Changes apply to tests started from now on.</p>
+
+        <div class="d-flex flex-wrap gap-2 mt-4">
+            <button type="submit" class="btn cw-btn-primary btn-sm" data-loading>{{ 'Save changes' if parameter else 'Add parameter' }}</button>
+            <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('quality.parameters') }}">Cancel</a>
+        </div>
+    </form>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script><script src="{{ url_for('static', filename='js/quality.js') }}"></script>{% endblock %}

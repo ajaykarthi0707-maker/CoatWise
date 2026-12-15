@@ -1,0 +1,65 @@
+{# Shared pieces of the Phase 5 quality control and passport pages. #}
+
+{% macro qc_status(status) %}
+{% set labels = {'PENDING': 'Pending', 'IN_PROGRESS': 'In progress', 'PASSED': 'Passed', 'FAILED': 'Failed'} %}
+<span class="cw-status cw-status-qc-{{ status|lower }}">{{ labels.get(status, status) }}</span>
+{% endmacro %}
+
+{# The result of one measured parameter. #}
+{% macro outcome(value) %}
+{% if value == 'PASS' %}<span class="cw-status cw-status-qc-passed"><i class="bi bi-check-lg" aria-hidden="true"></i> Within limits</span>
+{% elif value == 'FAIL' %}<span class="cw-status cw-status-qc-failed"><i class="bi bi-x-lg" aria-hidden="true"></i> Out of limits</span>
+{% else %}<span class="cw-cell-sub">Not recorded</span>{% endif %}
+{% endmacro %}
+
+{% macro validity(value) %}
+{% set labels = {'VALID': 'Valid', 'EXPIRED': 'Expired', 'REVOKED': 'Revoked'} %}
+<span class="cw-status cw-status-passport-{{ value|lower }}">{{ labels.get(value, value) }}</span>
+{% endmacro %}
+
+{# A recorded value with its unit ("102 KU", "Pass"). #}
+{% macro recorded(row) %}
+{% if row.value_type == 'NUMERIC' %}{% if row.numeric_value is not none %}{{ row.numeric_value|measure }}{% if row.unit %} {{ row.unit }}{% endif %}{% else %}&mdash;{% endif %}
+{% else %}{{ {'PASS': 'Pass', 'FAIL': 'Fail'}.get(row.pass_fail_value, '—') }}{% endif %}
+{% endmacro %}
+
+{# Tabs shared by the Quality Control pages. Expects: active #}
+{% macro nav(active) %}
+<nav aria-label="Quality control sections">
+    <ul class="nav cw-filter cw-tabs">
+        <li><a class="{{ 'active' if active == 'overview' }}" href="{{ url_for('quality.index') }}">Quality dashboard</a></li>
+        <li><a class="{{ 'active' if active == 'batches' }}" href="{{ url_for('quality.batches') }}">Batch selection</a></li>
+        <li><a class="{{ 'active' if active == 'history' }}" href="{{ url_for('quality.history') }}">Test history</a></li>
+        <li><a class="{{ 'active' if active == 'parameters' }}" href="{{ url_for('quality.parameters') }}">Quality parameters</a></li>
+        <li><a class="{{ 'active' if active == 'passports' }}" href="{{ url_for('passports.index') }}">Product passports</a></li>
+    </ul>
+</nav>
+{% endmacro %}
+
+{# Results table of a test or passport. #}
+{% macro results_table(rows, show_method=True) %}
+<div class="table-responsive">
+    <table class="table cw-table align-middle mb-0">
+        <thead>
+            <tr>
+                <th>Parameter</th>
+                <th>Acceptable limits</th>
+                <th class="text-end">Actual value</th>
+                <th>Result</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in rows %}
+            <tr>
+                <td>{{ row.parameter_name }}{% if row.is_mandatory %} <span class="cw-quick-tag">Mandatory</span>{% endif %}
+                    {% if show_method and row.test_method %}<span class="cw-cell-sub">{{ row.test_method }}</span>{% endif %}
+                    {% if row.observation %}<span class="cw-cell-sub">Observation: {{ row.observation }}</span>{% endif %}</td>
+                <td class="text-nowrap">{{ row.limits }}</td>
+                <td class="text-end text-nowrap"><strong>{{ recorded(row) }}</strong></td>
+                <td>{{ outcome(row.outcome) }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endmacro %}
