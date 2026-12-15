@@ -3,13 +3,15 @@
 Phase 1: authentication, registration and role-based access control.
 Phase 2: role-based dashboards, admin user management and user profiles.
 Phase 3: product, formulation and raw material management (+ REST API).
+Phase 4: production, inventory and cost management (+ REST API).
 
 Run:            flask --app app run --debug
 Create tables:  flask --app app init-db
 Create admin:   flask --app app create-admin
 """
 import click
-from flask import Flask, flash, jsonify, redirect, render_template, request, url_for
+import pymysql
+from flask import Flask, flash, g, jsonify, redirect, render_template, request, url_for
 from flask_wtf.csrf import CSRFError, CSRFProtect
 from werkzeug.security import generate_password_hash
 
@@ -25,9 +27,13 @@ from modules.role_management import (
     dashboards_bp,
     role_label,
 )
+from modules.costs import costs_bp
 from modules.formulations import formulations_bp
+from modules.inventory import inventory_bp
 from modules.manufacturer_api import api_bp
 from modules.manufacturing_overview import manufacturing_overview_bp
+from modules.production import production_bp
+from modules.production_api import production_api_bp
 from modules.products import products_bp
 from modules.profile import profile_bp
 from modules.raw_materials import raw_materials_bp
@@ -65,6 +71,10 @@ def create_app(test_config=None):
     app.register_blueprint(formulations_bp)
     app.register_blueprint(manufacturing_overview_bp)
     app.register_blueprint(api_bp)
+    app.register_blueprint(production_bp)
+    app.register_blueprint(inventory_bp)
+    app.register_blueprint(costs_bp)
+    app.register_blueprint(production_api_bp)
 
     app.jinja_env.filters["role_label"] = role_label
     app.jinja_env.filters["qty"] = fmt_quantity
@@ -141,6 +151,28 @@ def _register_error_handlers(app):
             ),
             404,
         )
+
+    # MySQL unreachable (server stopped, wrong password in .env, ...): show a
+    # clear message instead of a crash page. Error codes: 1045 access denied,
+    # 2003 cannot connect, 2006/2013 connection lost.
+    @app.errorhandler(pymysql.err.OperationalError)
+    def database_unavailable(error):
+        app.logger.error("Database unavailable: %s", error)
+        if request.path.startswith("/api/"):
+            return jsonify({"success": False, "error": {
+                "message": "The database is not available. Please try again shortly."}}), 503
+        # The page must not look up the signed-in user: that needs the database too.
+        g._login_user = login_manager.anonymous_user()
+        code = error.args[0] if error.args else None
+        detail = (
+            "CoatWise could not sign in to MySQL: the database password in the .env "
+            "file does not match. Update DB_PASSWORD and restart the application."
+            if code == 1045 else
+            "CoatWise cannot reach the MySQL database. Check that the MySQL84 "
+            "service is running (Windows Services), then try again."
+        )
+        return render_template("error.html", code=503, title="Database unavailable",
+                               message=detail), 503
 
     def _is_same_site(url):
         return bool(url) and url.startswith(request.host_url)

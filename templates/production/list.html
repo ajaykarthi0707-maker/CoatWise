@@ -1,0 +1,104 @@
+{% extends "dashboards/_layout.html" %}
+{% from "production/_macros.html" import batch_status, progress_bar %}
+{% block title %}Production Management{% endblock %}
+{% block content %}
+{% set filtered = q or status or product_id %}
+<div class="cw-page-head">
+    <div>
+        <p class="cw-eyebrow"><a class="cw-link" href="{{ url_for('dashboards.my_dashboard') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Dashboard</a></p>
+        <h1>Production Management</h1>
+        <p class="cw-page-sub">Plan batches from your active formulations, start them when stock is available and complete them to update inventory.</p>
+    </div>
+    <div class="cw-page-actions">
+        <a class="btn cw-btn-primary btn-sm" href="{{ url_for('production.create') }}"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>New production batch</a>
+    </div>
+</div>
+
+<section class="cw-tiles cw-tiles-compact" aria-label="Batches by status">
+    {% for code in ['DRAFT', 'PLANNED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] %}
+    <a class="cw-tile cw-tile-link {{ 'cw-tile-current' if status == code }}" href="{{ url_for('production.index', status=code) }}">
+        <span class="cw-tile-body">
+            <span class="cw-tile-label">{{ status_labels[code] }}</span>
+            <span class="cw-tile-value">{{ counts.by_status[code] }}</span>
+        </span>
+    </a>
+    {% endfor %}
+</section>
+
+<form method="get" action="{{ url_for('production.index') }}" class="cw-panel cw-search" role="search">
+    {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+    <div class="cw-search-field">
+        <label for="q" class="form-label">Search</label>
+        <div class="input-group cw-input">
+            <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+            <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="100" placeholder="Batch ID, product name or code">
+        </div>
+    </div>
+    <div class="cw-search-role">
+        <label for="product_id" class="form-label">Product</label>
+        <select class="form-select" id="product_id" name="product_id" data-filter-submit>
+            <option value="">All products</option>
+            {% for p in products %}<option value="{{ p.id }}" {{ 'selected' if p.id == product_id }}>{{ p.product_name }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="cw-search-buttons">
+        <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-search me-1" aria-hidden="true"></i>Search</button>
+        {% if filtered %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('production.index') }}">Clear</a>{% endif %}
+    </div>
+</form>
+
+{% if filtered %}
+<p class="cw-result-count" aria-live="polite">{{ batches|length }} batch{{ 'es' if batches|length != 1 }} found{% if status %} &middot; {{ status_labels[status] }}{% endif %}.</p>
+{% endif %}
+
+<section class="cw-panel cw-panel-flush">
+    {% if batches %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Batch ID</th>
+                    <th>Product</th>
+                    <th>Formulation</th>
+                    <th class="text-end">Planned</th>
+                    <th class="text-end">Produced</th>
+                    <th>Status</th>
+                    <th>Progress</th>
+                    <th>Dates</th>
+                    <th class="text-end">Cost</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for b in batches %}
+                <tr>
+                    <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('production.detail', batch_id=b.id) }}">{{ b.batch_code }}</a></td>
+                    <td>{{ b.product_name }} <span class="cw-cell-sub">{{ b.product_code }}</span></td>
+                    <td>{{ b.formulation_name }} <span class="cw-cell-sub">Version {{ b.version_number }}</span></td>
+                    <td class="text-end text-nowrap">{{ b.planned_quantity|qty }} {{ b.unit }}</td>
+                    <td class="text-end text-nowrap">{% if b.actual_quantity is not none %}{{ b.actual_quantity|qty }} {{ b.unit }}{% if b.partial %} <span class="cw-cell-sub">{{ b.yield_percent|qty }}% of plan</span>{% endif %}{% else %}&mdash;{% endif %}</td>
+                    <td>{{ batch_status(b.status) }}</td>
+                    <td>{% if b.status in ('IN_PROGRESS', 'COMPLETED') %}{{ progress_bar(b.progress_percent) }}{% else %}&mdash;{% endif %}</td>
+                    <td class="cw-cell-small text-nowrap">
+                        {% if b.completed_at %}Completed {{ b.completed_at.strftime('%d %b %Y') }}
+                        {% elif b.cancelled_at %}Cancelled {{ b.cancelled_at.strftime('%d %b %Y') }}
+                        {% elif b.started_at %}Started {{ b.started_at.strftime('%d %b %Y') }}
+                        {% elif b.planned_start_date %}Planned for {{ b.planned_start_date.strftime('%d %b %Y') }}
+                        {% else %}Created {{ b.created_at.strftime('%d %b %Y') }}{% endif %}
+                    </td>
+                    <td class="text-end text-nowrap">{% if b.total_cost is not none %}<a class="cw-link" href="{{ url_for('costs.batch', batch_id=b.id) }}">{{ b.total_cost|money }}</a>{% else %}<a class="cw-link cw-cell-sub" href="{{ url_for('costs.batch', batch_id=b.id) }}">Costs</a>{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% elif filtered %}
+    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No production batches match these filters.</p>
+    {% else %}
+    <div class="cw-empty">
+        <i class="bi bi-gear-wide-connected" aria-hidden="true"></i> No production batches have been created yet.
+        <div class="mt-3"><a class="btn cw-btn-primary btn-sm" href="{{ url_for('production.create') }}">Plan your first batch</a></div>
+    </div>
+    {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

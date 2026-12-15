@@ -1,0 +1,6 @@
+<nav aria-label="Cost sections">
+    <ul class="nav cw-filter cw-tabs">
+        <li><a class="{{ 'active' if active == 'batches' }}" href="{{ url_for('costs.index') }}">Batch costs</a></li>
+        <li><a class="{{ 'active' if active == 'reports' }}" href="{{ url_for('costs.reports') }}">Production cost reports</a></li>
+    </ul>
+</nav>

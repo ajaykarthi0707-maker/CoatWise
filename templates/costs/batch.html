@@ -1,0 +1,128 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head, invalid, feedback %}
+{% from "production/_macros.html" import batch_status %}
+{% block title %}Costs - {{ sheet.batch.batch_code }}{% endblock %}
+{% block content %}
+{% set b = sheet.batch %}
+{% call page_head('Cost sheet: ' ~ b.batch_code, url_for('costs.index'), 'Cost Management', b.product_name ~ ' (' ~ b.product_code ~ ')') %}
+    <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('production.detail', batch_id=b.id) }}"><i class="bi bi-gear-wide-connected" aria-hidden="true"></i> Batch</a>
+{% endcall %}
+
+{% if sheet.estimate %}
+<div class="alert alert-info cw-alert" role="status"><i class="bi bi-info-circle me-1" aria-hidden="true"></i>
+    This batch is {{ batch_status(b.status) }} &mdash; the raw material cost is an estimate (planned quantities at today's purchase prices). It becomes final when the batch is completed.</div>
+{% endif %}
+
+<div class="row g-3">
+    <div class="col-xl-7">
+        <section class="cw-panel cw-panel-flush">
+            <div class="cw-panel-head cw-panel-head-pad"><h2>Raw material cost</h2></div>
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead><tr><th>Raw Material</th><th class="text-end">{{ 'Planned' if not sheet.materials_deducted else 'Actual consumed' }}</th><th class="text-end">Purchase price</th><th class="text-end">Cost</th></tr></thead>
+                    <tbody>
+                        {% for line in sheet.lines %}
+                        <tr>
+                            <td>{{ line.material_name }} <span class="cw-cell-sub">{{ line.material_code }}</span></td>
+                            <td class="text-end text-nowrap">{{ line.cost_quantity|qty }} {{ line.unit }}</td>
+                            <td class="text-end text-nowrap">{{ line.price|money }} / {{ line.unit }}</td>
+                            <td class="text-end">{{ line.cost|money }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                    <tfoot><tr><th colspan="3">Raw material cost</th><th class="text-end">{{ sheet.raw_material_cost|money }}</th></tr></tfoot>
+                </table>
+            </div>
+        </section>
+
+        <section class="cw-panel cw-panel-flush">
+            <div class="cw-panel-head cw-panel-head-pad"><h2>Operational expenses</h2></div>
+            {% if sheet.expense_rows %}
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead><tr><th>Type</th><th>Description</th><th>Date</th><th class="text-end">Amount</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+                    <tbody>
+                        {% for e in sheet.expense_rows %}
+                        <tr>
+                            <td>{{ e.category_label }}</td>
+                            <td>{{ e.description or '—' }} <span class="cw-cell-sub">by {{ e.recorded_by_name or '—' }}</span></td>
+                            <td class="text-nowrap cw-cell-small">{{ e.expense_date.strftime('%d %b %Y') if e.expense_date else e.created_at.strftime('%d %b %Y') }}</td>
+                            <td class="text-end">{{ e.amount|money }}</td>
+                            <td class="text-end">
+                                <form method="post" action="{{ url_for('costs.remove_expense', expense_id=e.id) }}" class="d-inline">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="btn btn-sm cw-btn-action cw-btn-reject" data-confirm="Remove this {{ e.category_label|lower }} expense of {{ e.amount|money }}?" aria-label="Remove expense"><i class="bi bi-trash" aria-hidden="true"></i></button>
+                                </form>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="cw-empty cw-empty-sm"><i class="bi bi-receipt" aria-hidden="true"></i> No expenses recorded for this batch yet.</p>
+            {% endif %}
+        </section>
+
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Add an expense</h2></div>
+            <form method="post" class="needs-validation" novalidate>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="row g-3">
+                    <div class="col-md-4">
+                        <label for="category" class="form-label">Type</label>
+                        <select class="form-select {{ invalid(errors, 'category') }}" id="category" name="category" required>
+                            {% for code, label in categories %}<option value="{{ code }}" {{ 'selected' if form.get('category') == code }}>{{ label }}</option>{% endfor %}
+                        </select>
+                        {{ feedback(errors, 'category') }}
+                    </div>
+                    <div class="col-md-4">
+                        <label for="amount" class="form-label">Amount (₹)</label>
+                        <input type="number" class="form-control {{ invalid(errors, 'amount') }}" id="amount" name="amount" value="{{ form.get('amount') or '' }}" step="0.01" min="0.01" inputmode="decimal" required>
+                        {{ feedback(errors, 'amount', 'Enter an amount greater than zero.') }}
+                    </div>
+                    <div class="col-md-4">
+                        <label for="expense_date" class="form-label">Date <span class="cw-optional">(optional)</span></label>
+                        <input type="date" class="form-control {{ invalid(errors, 'expense_date') }}" id="expense_date" name="expense_date" value="{{ form.get('expense_date') or '' }}">
+                        {{ feedback(errors, 'expense_date') }}
+                    </div>
+                    <div class="col-12">
+                        <label for="description" class="form-label">Description <span class="cw-optional">(optional)</span></label>
+                        <input type="text" class="form-control {{ invalid(errors, 'description') }}" id="description" name="description" value="{{ form.get('description') or '' }}" maxlength="255" placeholder="e.g. 2 operators, 8 hours">
+                        {{ feedback(errors, 'description') }}
+                    </div>
+                </div>
+                <div class="cw-form-actions"><button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Add expense</button></div>
+            </form>
+        </section>
+    </div>
+
+    <div class="col-xl-5">
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>{{ 'Estimated cost' if sheet.estimate else 'Production cost' }}</h2></div>
+            <table class="table cw-table cw-cost-table mb-0">
+                <tbody>
+                    {% for label, amount in sheet.components %}
+                    <tr><th scope="row">{{ label }}</th><td class="text-end">{{ amount|money }}</td></tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot>
+                    <tr><th scope="row">Total production cost</th><td class="text-end"><strong>{{ sheet.total_cost|money }}</strong></td></tr>
+                    <tr><th scope="row">{{ 'Planned' if sheet.estimate else 'Actual' }} quantity</th><td class="text-end">{{ sheet.quantity|qty }} {{ sheet.unit }}</td></tr>
+                    <tr><th scope="row">Cost per {{ sheet.unit }}</th><td class="text-end"><strong>{{ sheet.cost_per_unit|money if sheet.cost_per_unit is not none else '—' }}</strong></td></tr>
+                </tfoot>
+            </table>
+            {% if sheet.packs %}
+            <h3 class="cw-subhead">Cost per pack</h3>
+            <ul class="cw-list">
+                {% for p in sheet.packs %}
+                <li><span>{{ p.pack_size }} &times; {{ p.quantity_produced }}</span><strong>{{ p.cost_per_pack|money if p.cost_per_pack is not none else '—' }} per pack</strong></li>
+                {% endfor %}
+            </ul>
+            {% endif %}
+            <p class="cw-panel-note"><i class="bi bi-calculator" aria-hidden="true"></i> Total = raw materials + labour + electricity + machinery + packaging + other. Cost per unit = total &divide; {{ 'planned' if sheet.estimate else 'actual' }} quantity.</p>
+        </section>
+    </div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

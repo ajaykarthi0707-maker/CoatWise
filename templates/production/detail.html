@@ -1,0 +1,247 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "production/_macros.html" import batch_status, progress_bar, packs %}
+{% block title %}Batch {{ batch.batch_code }}{% endblock %}
+{% block content %}
+{% set editable = batch.status in ('DRAFT', 'PLANNED') %}
+{% set running = batch.status == 'IN_PROGRESS' %}
+{% call page_head('Batch ' ~ batch.batch_code, url_for('production.index'), 'Production',
+                  batch.product_name ~ ' (' ~ batch.product_code ~ ') · ' ~ batch.formulation_name ~ ', version ' ~ batch.version_number) %}
+    {% if editable %}
+    <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('production.edit', batch_id=batch.id) }}"><i class="bi bi-pencil" aria-hidden="true"></i> Edit plan</a>
+    {% endif %}
+    {% if batch.status == 'DRAFT' %}
+    <form method="post" action="{{ url_for('production.plan', batch_id=batch.id) }}" class="d-inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-sm cw-btn-action cw-btn-neutral"><i class="bi bi-calendar-check" aria-hidden="true"></i> Mark as planned</button>
+    </form>
+    {% endif %}
+    {% if editable %}
+    <form method="post" action="{{ url_for('production.start', batch_id=batch.id) }}" class="d-inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-sm cw-btn-action cw-btn-approve" data-loading
+                data-confirm="Start production of {{ batch.batch_code }}? Stock is checked now; it is deducted only when the batch is completed."><i class="bi bi-play-fill" aria-hidden="true"></i> Start production</button>
+    </form>
+    {% endif %}
+    <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('costs.batch', batch_id=batch.id) }}"><i class="bi bi-currency-rupee" aria-hidden="true"></i> Costs</a>
+{% endcall %}
+
+{% if editable and not all_sufficient %}
+<div class="alert alert-warning cw-alert" role="alert"><i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
+    Insufficient raw material stock: at least one material is short (see below). Production cannot start until stock is added.</div>
+{% endif %}
+{% if batch.status == 'CANCELLED' %}
+<div class="alert alert-secondary cw-alert" role="status"><i class="bi bi-x-circle me-1" aria-hidden="true"></i>
+    Cancelled on {{ batch.cancelled_at.strftime('%d %b %Y, %H:%M') }}: {{ batch.cancel_reason }}</div>
+{% endif %}
+
+<div class="row g-3">
+    <div class="col-xl-8">
+        <section class="cw-panel cw-panel-flush">
+            <div class="cw-panel-head cw-panel-head-pad">
+                <h2>Raw materials for {{ batch.planned_quantity|qty }} {{ batch.unit }}</h2>
+                {{ batch_status(batch.status) }}
+            </div>
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>Raw Material</th>
+                            <th class="text-end">Planned</th>
+                            {% if editable or running %}
+                            <th class="text-end">In stock</th>
+                            <th class="text-end">Free</th>
+                            {% endif %}
+                            {% if editable %}<th>Availability</th>{% endif %}
+                            {% if not editable %}<th class="text-end">Actual used</th>{% endif %}
+                            {% if batch.status in ('COMPLETED', 'CANCELLED') %}<th class="text-end">Cost</th>{% endif %}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for line in lines %}
+                        <tr>
+                            <td><a class="cw-link" href="{{ url_for('raw_materials.detail', material_id=line.raw_material_id) }}">{{ line.material_name }}</a>
+                                <span class="cw-cell-sub">{{ line.material_code }} &middot; {{ line.formula_quantity|qty }} {{ line.formula_unit }} per {{ batch.formulation_batch_quantity|qty }} {{ batch.formulation_batch_unit }}</span></td>
+                            <td class="text-end text-nowrap"><strong>{{ line.planned_quantity|qty }} {{ line.unit }}</strong></td>
+                            {% if editable or running %}
+                            <td class="text-end text-nowrap">{{ line.current_stock|qty }} {{ line.unit }}</td>
+                            <td class="text-end text-nowrap">{{ line.free|qty }} {{ line.unit }}{% if line.committed %}<span class="cw-cell-sub">{{ line.committed|qty }} committed to other batches</span>{% endif %}</td>
+                            {% endif %}
+                            {% if editable %}<td>{% if line.sufficient %}<span class="cw-status cw-status-active">Sufficient</span>{% else %}<span class="cw-status cw-status-rejected">Insufficient</span>{% endif %}</td>{% endif %}
+                            {% if not editable %}<td class="text-end text-nowrap">{% if line.actual_quantity is not none %}{{ line.actual_quantity|qty }} {{ line.unit }}{% if line.deducted_at %}<span class="cw-cell-sub">deducted</span>{% else %}<span class="cw-cell-sub">recorded, not yet deducted</span>{% endif %}{% else %}&mdash;{% endif %}</td>{% endif %}
+                            {% if batch.status in ('COMPLETED', 'CANCELLED') %}<td class="text-end text-nowrap">{{ line.material_cost|money if line.material_cost is not none else '—' }}{% if line.unit_price is not none %}<span class="cw-cell-sub">@ {{ line.unit_price|money }}/{{ line.unit }}</span>{% endif %}</td>{% endif %}
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% if editable or running %}
+            <p class="cw-panel-note cw-note-pad"><i class="bi bi-info-circle" aria-hidden="true"></i> Free stock is current stock minus what other batches in progress will use. Nothing is deducted until this batch is completed.</p>
+            {% endif %}
+        </section>
+
+        {% if running %}
+        <section class="cw-panel" id="complete">
+            <div class="cw-panel-head"><h2>Record actual consumption and complete</h2></div>
+            <form method="post" action="{{ url_for('production.consumption', batch_id=batch.id) }}" class="needs-validation" novalidate>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <h3 class="cw-subhead">Actual quantity used</h3>
+                <div class="row g-3">
+                    {% for line in lines %}
+                    <div class="col-md-6 col-xl-4">
+                        <label for="actual_{{ line.raw_material_id }}" class="form-label">{{ line.material_name }} ({{ line.unit }})</label>
+                        <input type="number" class="form-control" id="actual_{{ line.raw_material_id }}" name="actual_{{ line.raw_material_id }}"
+                               value="{{ (line.actual_quantity if line.actual_quantity is not none else line.planned_quantity)|qty }}"
+                               step="0.001" min="0" inputmode="decimal" required aria-describedby="plan_{{ line.raw_material_id }}">
+                        <div class="form-text" id="plan_{{ line.raw_material_id }}">Planned {{ line.planned_quantity|qty }} {{ line.unit }}{% if line.actual_quantity is not none %} &middot; recorded {{ line.actual_quantity|qty }}{% endif %}</div>
+                        <div class="invalid-feedback">Enter zero or more.</div>
+                    </div>
+                    {% endfor %}
+                </div>
+
+                <h3 class="cw-subhead">Packs produced</h3>
+                <div class="cw-pack-grid">
+                    {% for size in pack_sizes %}
+                    <div>
+                        <input type="hidden" name="pack_size" value="{{ size }}">
+                        <label for="pack_count_{{ loop.index }}" class="form-label">{{ size }} packs</label>
+                        <input type="number" class="form-control" id="pack_count_{{ loop.index }}" name="pack_count" min="0" step="1" inputmode="numeric" placeholder="0">
+                        <div class="invalid-feedback">Whole number.</div>
+                    </div>
+                    {% endfor %}
+                </div>
+                <p class="form-text">Sizes come from the product's packaging sizes ({{ batch.packaging_sizes }}). Leave a size at 0 if none were filled. The quantity produced is calculated from the packs; less than planned is recorded as a partial batch.</p>
+
+                <div class="row g-3">
+                    <div class="col-12">
+                        <label for="complete_note" class="form-label">Completion note <span class="cw-optional">(optional)</span></label>
+                        <input type="text" class="form-control" id="complete_note" name="note" maxlength="200">
+                    </div>
+                </div>
+                <div class="cw-form-actions">
+                    <button type="submit" name="action" value="save" class="btn btn-sm cw-btn-action cw-btn-neutral" data-loading formnovalidate><i class="bi bi-save me-1" aria-hidden="true"></i>Save consumption only</button>
+                    <button type="submit" name="action" value="complete" class="btn cw-btn-primary btn-sm" data-loading
+                            data-confirm="Complete batch {{ batch.batch_code }}? The actual quantities above are deducted from raw material stock and the packs are added to finished goods. This cannot be undone."><i class="bi bi-check2-circle me-1" aria-hidden="true"></i>Complete production</button>
+                </div>
+            </form>
+        </section>
+        {% endif %}
+
+        {% if lots %}
+        <section class="cw-panel cw-panel-flush">
+            <div class="cw-panel-head cw-panel-head-pad"><h2>Finished goods from this batch</h2>
+                <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('inventory.movements_page', batch_id=batch.id) }}">Stock movements</a></div>
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead><tr><th>Pack size</th><th class="text-end">Produced</th><th class="text-end">Available</th><th class="text-end">Reserved</th><th class="text-end">Dispatched</th><th>Manufactured</th></tr></thead>
+                    <tbody>
+                        {% for lot in lots %}
+                        <tr>
+                            <td>{{ lot.pack_size }}</td>
+                            <td class="text-end">{{ lot.quantity_produced }}</td>
+                            <td class="text-end"><strong>{{ lot.quantity_available }}</strong></td>
+                            <td class="text-end">{{ lot.quantity_reserved }}</td>
+                            <td class="text-end">{{ lot.quantity_dispatched }}</td>
+                            <td class="text-nowrap">{{ lot.manufactured_at.strftime('%d %b %Y, %H:%M') }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+        {% endif %}
+    </div>
+
+    <div class="col-xl-4">
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Batch details</h2></div>
+            <dl class="row cw-details mb-0">
+                <dt class="col-6">Batch ID</dt><dd class="col-6 cw-mono">{{ batch.batch_code }}</dd>
+                <dt class="col-6">Status</dt><dd class="col-6">{{ batch_status(batch.status) }}</dd>
+                <dt class="col-6">Product</dt><dd class="col-6"><a class="cw-link" href="{{ url_for('products.detail', product_id=batch.product_id) }}">{{ batch.product_name }}</a></dd>
+                <dt class="col-6">Formulation</dt><dd class="col-6"><a class="cw-link" href="{{ url_for('formulations.detail', formulation_id=batch.formulation_id) }}">{{ batch.formulation_name }} v{{ batch.version_number }}</a></dd>
+                <dt class="col-6">Planned quantity</dt><dd class="col-6">{{ batch.planned_quantity|qty }} {{ batch.unit }}</dd>
+                <dt class="col-6">Actual quantity</dt><dd class="col-6">{% if batch.actual_quantity is not none %}{{ batch.actual_quantity|qty }} {{ batch.unit }}{% if batch.yield_percent is not none %} <span class="cw-cell-sub">{{ batch.yield_percent|qty }}% of plan{{ ' (partial)' if batch.partial }}</span>{% endif %}{% else %}&mdash;{% endif %}</dd>
+                <dt class="col-6">Planned start</dt><dd class="col-6">{{ batch.planned_start_date.strftime('%d %b %Y') if batch.planned_start_date else '—' }}</dd>
+                <dt class="col-6">Started</dt><dd class="col-6">{{ batch.started_at.strftime('%d %b %Y, %H:%M') if batch.started_at else '—' }}</dd>
+                <dt class="col-6">Completed</dt><dd class="col-6">{{ batch.completed_at.strftime('%d %b %Y, %H:%M') if batch.completed_at else '—' }}</dd>
+                <dt class="col-6">Created by</dt><dd class="col-6">{{ batch.created_by_name or '—' }}</dd>
+                {% if batch.completed_by_name %}<dt class="col-6">Completed by</dt><dd class="col-6">{{ batch.completed_by_name }}</dd>{% endif %}
+                {% if batch.notes %}<dt class="col-12">Notes</dt><dd class="col-12 cw-prewrap">{{ batch.notes }}</dd>{% endif %}
+            </dl>
+        </section>
+
+        {% if running %}
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Progress</h2></div>
+            {{ progress_bar(batch.progress_percent) }}
+            <form method="post" action="{{ url_for('production.progress', batch_id=batch.id) }}" class="row g-2 mt-2 needs-validation" novalidate>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="col-5">
+                    <label for="progress" class="form-label">Progress (%)</label>
+                    <input type="number" class="form-control form-control-sm" id="progress" name="progress" min="0" max="100" step="1" value="{{ batch.progress_percent }}" required>
+                    <div class="invalid-feedback">0 to 100.</div>
+                </div>
+                <div class="col-7">
+                    <label for="progress_note" class="form-label">Note <span class="cw-optional">(optional)</span></label>
+                    <input type="text" class="form-control form-control-sm" id="progress_note" name="note" maxlength="500" placeholder="e.g. Dispersion done">
+                </div>
+                <div class="col-12"><button type="submit" class="btn btn-sm cw-btn-action cw-btn-neutral" data-loading>Update progress</button></div>
+            </form>
+        </section>
+        {% endif %}
+
+        {% if sheet %}
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>{{ 'Estimated cost' if sheet.estimate else 'Production cost' }}</h2>
+                <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('costs.batch', batch_id=batch.id) }}">Cost sheet</a></div>
+            <dl class="row cw-details mb-0">
+                <dt class="col-7">Raw materials</dt><dd class="col-5 text-end">{{ sheet.raw_material_cost|money }}</dd>
+                <dt class="col-7">Operational expenses</dt><dd class="col-5 text-end">{{ (sheet.total_cost - sheet.raw_material_cost)|money }}</dd>
+                <dt class="col-7">Total</dt><dd class="col-5 text-end"><strong>{{ sheet.total_cost|money }}</strong></dd>
+                <dt class="col-7">Per {{ sheet.unit }}</dt><dd class="col-5 text-end">{{ sheet.cost_per_unit|money if sheet.cost_per_unit is not none else '—' }}</dd>
+            </dl>
+            {% if sheet.estimate %}<p class="cw-panel-note"><i class="bi bi-info-circle" aria-hidden="true"></i> Estimate: planned quantities at today's purchase prices.</p>{% endif %}
+        </section>
+        {% endif %}
+
+        {% if batch.status not in ('COMPLETED', 'CANCELLED') %}
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Cancel batch</h2></div>
+            <form method="post" action="{{ url_for('production.cancel', batch_id=batch.id) }}" class="needs-validation" novalidate>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <label for="cancel_reason" class="form-label">Reason</label>
+                <input type="text" class="form-control form-control-sm" id="cancel_reason" name="reason" maxlength="255" required>
+                <div class="invalid-feedback">Give a reason.</div>
+                {% if running %}
+                <div class="form-check mt-2">
+                    <input class="form-check-input" type="checkbox" value="1" id="write_off" name="write_off">
+                    <label class="form-check-label" for="write_off">Materials were used: deduct the recorded actual consumption as a loss</label>
+                </div>
+                {% endif %}
+                <button type="submit" class="btn btn-sm cw-btn-action cw-btn-reject mt-2" data-confirm="Cancel batch {{ batch.batch_code }}? This cannot be undone."><i class="bi bi-x-circle" aria-hidden="true"></i> Cancel batch</button>
+            </form>
+        </section>
+        {% endif %}
+
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Production history</h2></div>
+            <ul class="cw-activity">
+                {% for e in history %}
+                <li>
+                    <span class="cw-activity-icon"><i class="bi bi-{{ e.icon }}" aria-hidden="true"></i></span>
+                    <span class="cw-activity-body">
+                        <span class="cw-activity-label">{{ e.label }}{% if e.progress_percent is not none and e.event_type == 'PROGRESS' %} &middot; {{ e.progress_percent }}%{% endif %}{% if e.note %} <span class="cw-activity-detail">({{ e.note }})</span>{% endif %}</span>
+                        <time datetime="{{ e.created_at.isoformat() }}">{{ e.created_at.strftime('%d %b %Y, %H:%M') }}{% if e.performed_by_name %} &middot; {{ e.performed_by_name }}{% endif %}</time>
+                    </span>
+                </li>
+                {% endfor %}
+            </ul>
+        </section>
+    </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>
+<script src="{{ url_for('static', filename='js/production.js') }}"></script>
+{% endblock %}

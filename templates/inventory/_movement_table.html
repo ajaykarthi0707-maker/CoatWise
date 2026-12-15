@@ -1,0 +1,26 @@
+{# Stock movements table. Expects: rows (or recent) #}
+{% from "production/_macros.html" import change %}
+{% set items = rows if rows is defined else recent %}
+{% if items %}
+<div class="table-responsive">
+    <table class="table cw-table align-middle mb-0">
+        <thead><tr><th>Date &amp; time</th><th>Item</th><th>Movement</th><th class="text-end">Change</th><th class="text-end">Balance after</th><th>Batch / reason</th><th>By</th></tr></thead>
+        <tbody>
+            {% for t in items %}
+            <tr>
+                <td class="text-nowrap cw-cell-small">{{ t.created_at.strftime('%d %b %Y, %H:%M:%S') }}</td>
+                <td>{% if t.item_type == 'RAW_MATERIAL' %}{{ t.material_name }} <span class="cw-cell-sub">{{ t.material_code }} &middot; raw material</span>{% else %}{{ t.product_name }} <span class="cw-cell-sub">{{ t.pack_size }} packs &middot; finished goods</span>{% endif %}</td>
+                <td class="text-nowrap"><i class="bi bi-{{ t.icon }} me-1" aria-hidden="true"></i>{{ t.label }}</td>
+                <td class="text-end text-nowrap">{{ change(t.quantity_change, t.unit) }}</td>
+                <td class="text-end text-nowrap">{{ t.balance_after|qty }} {{ t.unit }}</td>
+                <td>{% if t.batch_code %}<a class="cw-link cw-mono" href="{{ url_for('production.detail', batch_id=t.batch_id) }}">{{ t.batch_code }}</a>{% endif %}
+                    {% if t.reason and not (t.batch_code and t.reason == 'Batch ' ~ t.batch_code) %}<span class="cw-cell-sub">{{ t.reason }}</span>{% endif %}</td>
+                <td class="cw-cell-small">{{ t.performed_by_name or '—' }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% else %}
+<p class="cw-empty"><i class="bi bi-clock-history" aria-hidden="true"></i> No stock movements recorded{{ ' for these filters' if filtered is defined and filtered }} yet.</p>
+{% endif %}

@@ -1563,3 +1563,90 @@ body {
     .cw-col-qty { width: 6.5rem; }
     .cw-col-unit { width: 5.5rem; }
 }
+
+/* ============================================================
+   Phase 4 - production, inventory and cost management
+   ============================================================ */
+.cw-status-batch-draft { background: var(--cw-grey-100); color: var(--cw-grey-600); }
+.cw-status-batch-planned { background: #e6eefb; color: #1d4380; }
+.cw-status-batch-in_progress { background: #fff4d9; color: #7a5200; }
+.cw-status-batch-completed { background: #e3f6ee; color: #0b5d3f; }
+.cw-status-batch-cancelled { background: #fde8e8; color: #8f1d1d; }
+
+/* Progress: a native <progress> element (no inline width styles needed). */
+.cw-progress {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 8rem;
+}
+.cw-progress progress {
+    flex: 1;
+    height: 0.5rem;
+    border: 0;
+    border-radius: 999px;
+    background: var(--cw-grey-100);
+    overflow: hidden;
+    -webkit-appearance: none;
+    appearance: none;
+}
+.cw-progress progress::-webkit-progress-bar { background: var(--cw-grey-100); border-radius: 999px; }
+.cw-progress progress::-webkit-progress-value { background: var(--cw-teal-dark); border-radius: 999px; }
+.cw-progress progress::-moz-progress-bar { background: var(--cw-teal-dark); border-radius: 999px; }
+.cw-progress-value {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--cw-grey-600);
+    font-variant-numeric: tabular-nums;
+}
+
+.cw-change-in { color: #0b5d3f; font-weight: 600; font-variant-numeric: tabular-nums; }
+.cw-change-out { color: #8f1d1d; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.cw-form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 1.5rem;
+}
+.cw-subhead {
+    margin: 1.5rem 0 0.75rem;
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: var(--cw-navy-800);
+}
+.cw-preview {
+    margin-top: 1.5rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--cw-grey-100);
+}
+.cw-pack-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+    gap: 1rem;
+}
+.cw-tabs { margin-bottom: 1.25rem; }
+.cw-tiles-compact { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.cw-tiles-compact .cw-tile-value { font-size: 1.35rem; }
+.cw-tile-current { outline: 2px solid var(--cw-teal-dark); outline-offset: -2px; }
+.cw-note-pad { padding: 0 1.25rem 1rem; }
+.cw-chart-tall { height: 220px; }
+.cw-search-wide .cw-search-role { flex-basis: 11rem; }
+.cw-cost-table th { font-weight: 500; color: var(--cw-grey-600); }
+.cw-cost-table tfoot th,
+.cw-cost-table tfoot td { border-top: 2px solid var(--cw-grey-200); color: var(--cw-ink); }
+.cw-pager {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 1rem;
+    margin: 1rem 0;
+    color: var(--cw-grey-600);
+}
+.cw-list li .cw-progress { margin-left: auto; min-width: 6rem; }
+.cw-list li strong { margin-left: auto; }
+
+@media (max-width: 575.98px) {
+    .cw-form-actions .btn { flex: 1 1 100%; }
+    .cw-progress { min-width: 6rem; }
+}

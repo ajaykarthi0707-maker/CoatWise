@@ -37,9 +37,15 @@ def app():
     with app.app_context():
         db.init_db()
         db.execute("DELETE FROM login_attempts")
-        # Phase 3 tables first: formulations and their ingredients RESTRICT
-        # the deletion of the products and raw materials they reference.
-        for table in ("formulation_items", "formulations", "products", "raw_materials"):
+        # Dependent tables first: Phase 4 records RESTRICT the deletion of the
+        # batches, products and materials they reference, and formulations and
+        # their ingredients RESTRICT the deletion of products and materials.
+        for table in (
+            "inventory_transactions", "finished_goods_inventory", "production_costs",
+            "production_expenses", "production_events", "production_consumption",
+            "production_batches",
+            "formulation_items", "formulations", "products", "raw_materials",
+        ):
             db.execute(f"DELETE FROM {table}")
         db.execute("DELETE FROM users")
     return app

@@ -1,5 +1,5 @@
 -- ============================================================
---  CoatWise database schema (Phases 1-3)
+--  CoatWise database schema (Phases 1-4)
 --  Run with:  mysql -u root -p < database/schema.sql
 --  or:        flask --app app init-db
 -- ============================================================
@@ -180,3 +180,255 @@ CREATE TABLE IF NOT EXISTS formulation_items (
         REFERENCES raw_materials (id, manufacturer_id) ON DELETE RESTRICT,
     CONSTRAINT chk_items_quantity CHECK (quantity > 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+;
+
+-- ============================================================
+--  Phase 4: production, inventory and cost management
+--  Raw material stock changes only through recorded movements
+--  (inventory_transactions). Production deducts the confirmed
+--  actual consumption once, when a batch is completed (or when a
+--  failed batch is cancelled with its used materials written off).
+-- ============================================================
+
+-- ------------------------------------------------------------
+--  production_batches  (batch_code is the unique batch ID)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS production_batches (
+    id                 INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    manufacturer_id    INT UNSIGNED NOT NULL,
+    batch_number       INT UNSIGNED NOT NULL,
+    batch_code         VARCHAR(40)  NOT NULL,
+    product_id         INT UNSIGNED NOT NULL,
+    formulation_id     INT UNSIGNED NOT NULL,
+    planned_quantity   DECIMAL(14, 3) NOT NULL,
+    actual_quantity    DECIMAL(14, 3) NULL,
+    unit               ENUM('kg', 'g', 'L', 'ml', 'pcs') NOT NULL,
+    status             ENUM('DRAFT', 'PLANNED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED')
+                       NOT NULL DEFAULT 'DRAFT',
+    progress_percent   TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    planned_start_date DATE NULL,
+    started_at         DATETIME NULL,
+    completed_at       DATETIME NULL,
+    cancelled_at       DATETIME NULL,
+    cancel_reason      VARCHAR(255) NULL,
+    notes              VARCHAR(2000) NULL,
+    created_by         INT UNSIGNED NULL,
+    completed_by       INT UNSIGNED NULL,
+    created_at         TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at         TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_batches_code (batch_code),
+    UNIQUE KEY uq_batches_number (manufacturer_id, batch_number),
+    UNIQUE KEY uq_batches_owner (id, manufacturer_id),
+    KEY idx_batches_status (manufacturer_id, status),
+    KEY idx_batches_completed (manufacturer_id, completed_at),
+    KEY idx_batches_product (product_id),
+    KEY idx_batches_formulation (formulation_id),
+    CONSTRAINT fk_batches_manufacturer FOREIGN KEY (manufacturer_id)
+        REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_batches_product FOREIGN KEY (product_id, manufacturer_id)
+        REFERENCES products (id, manufacturer_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_batches_formulation FOREIGN KEY (formulation_id, manufacturer_id)
+        REFERENCES formulations (id, manufacturer_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_batches_created_by FOREIGN KEY (created_by)
+        REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_batches_completed_by FOREIGN KEY (completed_by)
+        REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT chk_batches_planned CHECK (planned_quantity > 0),
+    CONSTRAINT chk_batches_actual CHECK (actual_quantity >= 0),
+    CONSTRAINT chk_batches_progress CHECK (progress_percent <= 100)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  production_consumption  (one row per ingredient of a batch:
+--  the planned requirement, the confirmed actual consumption and
+--  its cost at the purchase price of the moment it was deducted)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS production_consumption (
+    id                INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    batch_id          INT UNSIGNED NOT NULL,
+    manufacturer_id   INT UNSIGNED NOT NULL,
+    raw_material_id   INT UNSIGNED NOT NULL,
+    line_no           SMALLINT UNSIGNED NOT NULL,
+    formula_quantity  DECIMAL(14, 3) NOT NULL,
+    formula_unit      ENUM('kg', 'g', 'L', 'ml', 'pcs') NOT NULL,
+    planned_quantity  DECIMAL(14, 3) NOT NULL,
+    unit              ENUM('kg', 'g', 'L', 'ml', 'pcs') NOT NULL,
+    actual_quantity   DECIMAL(14, 3) NULL,
+    unit_price        DECIMAL(12, 2) NULL,
+    material_cost     DECIMAL(14, 2) NULL,
+    recorded_by       INT UNSIGNED NULL,
+    recorded_at       DATETIME NULL,
+    deducted_at       DATETIME NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_consumption_material (batch_id, raw_material_id),
+    KEY idx_consumption_material (raw_material_id),
+    CONSTRAINT fk_consumption_batch FOREIGN KEY (batch_id, manufacturer_id)
+        REFERENCES production_batches (id, manufacturer_id) ON DELETE CASCADE,
+    CONSTRAINT fk_consumption_material FOREIGN KEY (raw_material_id, manufacturer_id)
+        REFERENCES raw_materials (id, manufacturer_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_consumption_recorded_by FOREIGN KEY (recorded_by)
+        REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT chk_consumption_planned CHECK (planned_quantity >= 0),
+    CONSTRAINT chk_consumption_actual CHECK (actual_quantity >= 0),
+    CONSTRAINT chk_consumption_cost CHECK (material_cost >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  finished_goods_inventory  (one lot per batch and pack size,
+--  counted in packs: produced = available + reserved + dispatched)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS finished_goods_inventory (
+    id                  INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    manufacturer_id     INT UNSIGNED NOT NULL,
+    product_id          INT UNSIGNED NOT NULL,
+    batch_id            INT UNSIGNED NOT NULL,
+    pack_size           VARCHAR(30) NOT NULL,
+    pack_quantity       DECIMAL(14, 3) NOT NULL,
+    pack_unit           ENUM('kg', 'g', 'L', 'ml', 'pcs') NOT NULL,
+    quantity_produced   INT UNSIGNED NOT NULL,
+    quantity_available  INT UNSIGNED NOT NULL,
+    quantity_reserved   INT UNSIGNED NOT NULL DEFAULT 0,
+    quantity_dispatched INT UNSIGNED NOT NULL DEFAULT 0,
+    manufactured_at     DATETIME NOT NULL,
+    created_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_goods_lot (batch_id, pack_size),
+    UNIQUE KEY uq_goods_owner (id, manufacturer_id),
+    KEY idx_goods_product (manufacturer_id, product_id),
+    CONSTRAINT fk_goods_manufacturer FOREIGN KEY (manufacturer_id)
+        REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_goods_product FOREIGN KEY (product_id, manufacturer_id)
+        REFERENCES products (id, manufacturer_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_goods_batch FOREIGN KEY (batch_id, manufacturer_id)
+        REFERENCES production_batches (id, manufacturer_id) ON DELETE RESTRICT,
+    CONSTRAINT chk_goods_produced CHECK (quantity_produced > 0),
+    CONSTRAINT chk_goods_pack CHECK (pack_quantity > 0),
+    CONSTRAINT chk_goods_balance CHECK (
+        quantity_available + quantity_reserved + quantity_dispatched = quantity_produced)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  inventory_transactions  (stock movement history of raw
+--  materials and finished goods: signed change, balance after,
+--  who did it and when). A batch can deduct a material only once.
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS inventory_transactions (
+    id                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    manufacturer_id   INT UNSIGNED NOT NULL,
+    item_type         ENUM('RAW_MATERIAL', 'FINISHED_GOOD') NOT NULL,
+    raw_material_id   INT UNSIGNED NULL,
+    finished_good_id  INT UNSIGNED NULL,
+    movement_type     ENUM('OPENING', 'STOCK_EDIT', 'ADJUSTMENT_IN', 'ADJUSTMENT_OUT',
+                           'PRODUCTION_CONSUMPTION', 'PRODUCTION_OUTPUT',
+                           'RESERVATION', 'RESERVATION_RELEASE', 'DISPATCH') NOT NULL,
+    quantity_change   DECIMAL(14, 3) NOT NULL,
+    balance_after     DECIMAL(14, 3) NOT NULL,
+    unit              VARCHAR(10) NOT NULL,
+    batch_id          INT UNSIGNED NULL,
+    reason            VARCHAR(255) NULL,
+    performed_by      INT UNSIGNED NULL,
+    created_at        DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_movements_once (batch_id, raw_material_id, movement_type),
+    KEY idx_movements_owner_time (manufacturer_id, created_at),
+    KEY idx_movements_material (raw_material_id, created_at),
+    KEY idx_movements_goods (finished_good_id),
+    KEY idx_movements_type (manufacturer_id, movement_type),
+    CONSTRAINT fk_movements_manufacturer FOREIGN KEY (manufacturer_id)
+        REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_movements_material FOREIGN KEY (raw_material_id, manufacturer_id)
+        REFERENCES raw_materials (id, manufacturer_id) ON DELETE CASCADE,
+    CONSTRAINT fk_movements_goods FOREIGN KEY (finished_good_id, manufacturer_id)
+        REFERENCES finished_goods_inventory (id, manufacturer_id) ON DELETE CASCADE,
+    CONSTRAINT fk_movements_batch FOREIGN KEY (batch_id, manufacturer_id)
+        REFERENCES production_batches (id, manufacturer_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_movements_user FOREIGN KEY (performed_by)
+        REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT chk_movements_balance CHECK (balance_after >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  production_expenses  (labour, electricity, machinery,
+--  packaging and other costs entered for a batch)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS production_expenses (
+    id               INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    batch_id         INT UNSIGNED NOT NULL,
+    manufacturer_id  INT UNSIGNED NOT NULL,
+    category         ENUM('LABOUR', 'ELECTRICITY', 'MACHINERY', 'PACKAGING', 'OTHER') NOT NULL,
+    description      VARCHAR(255) NULL,
+    amount           DECIMAL(12, 2) NOT NULL,
+    expense_date     DATE NULL,
+    recorded_by      INT UNSIGNED NULL,
+    created_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_expenses_batch (batch_id, category),
+    CONSTRAINT fk_expenses_batch FOREIGN KEY (batch_id, manufacturer_id)
+        REFERENCES production_batches (id, manufacturer_id) ON DELETE CASCADE,
+    CONSTRAINT fk_expenses_user FOREIGN KEY (recorded_by)
+        REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT chk_expenses_amount CHECK (amount >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  production_costs  (cost record of each completed or
+--  cancelled batch, kept as history)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS production_costs (
+    batch_id           INT UNSIGNED NOT NULL,
+    manufacturer_id    INT UNSIGNED NOT NULL,
+    raw_material_cost  DECIMAL(14, 2) NOT NULL,
+    labour_cost        DECIMAL(14, 2) NOT NULL,
+    electricity_cost   DECIMAL(14, 2) NOT NULL,
+    machinery_cost     DECIMAL(14, 2) NOT NULL,
+    packaging_cost     DECIMAL(14, 2) NOT NULL,
+    other_cost         DECIMAL(14, 2) NOT NULL,
+    total_cost         DECIMAL(14, 2) NOT NULL,
+    quantity           DECIMAL(14, 3) NOT NULL,
+    unit               ENUM('kg', 'g', 'L', 'ml', 'pcs') NOT NULL,
+    cost_per_unit      DECIMAL(14, 4) NULL,
+    calculated_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (batch_id),
+    KEY idx_costs_owner (manufacturer_id),
+    CONSTRAINT fk_costs_batch FOREIGN KEY (batch_id, manufacturer_id)
+        REFERENCES production_batches (id, manufacturer_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  production_events  (history of a batch: who did what, when)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS production_events (
+    id               INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    batch_id         INT UNSIGNED NOT NULL,
+    manufacturer_id  INT UNSIGNED NOT NULL,
+    event_type       ENUM('CREATED', 'UPDATED', 'PLANNED', 'STARTED', 'PROGRESS',
+                          'CONSUMPTION_RECORDED', 'COMPLETED', 'CANCELLED',
+                          'EXPENSE_ADDED', 'EXPENSE_REMOVED') NOT NULL,
+    progress_percent TINYINT UNSIGNED NULL,
+    note             VARCHAR(500) NULL,
+    performed_by     INT UNSIGNED NULL,
+    created_at       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    KEY idx_events_batch (batch_id, created_at),
+    CONSTRAINT fk_events_batch FOREIGN KEY (batch_id, manufacturer_id)
+        REFERENCES production_batches (id, manufacturer_id) ON DELETE CASCADE,
+    CONSTRAINT fk_events_user FOREIGN KEY (performed_by)
+        REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+;
+
+-- ------------------------------------------------------------
+--  Upgrade from Phase 3: materials that already hold stock get
+--  an opening entry, so their movement history adds up to their
+--  current stock. Runs only for materials without any history.
+-- ------------------------------------------------------------
+INSERT INTO inventory_transactions (manufacturer_id, item_type, raw_material_id, movement_type,
+                                    quantity_change, balance_after, unit, reason, performed_by)
+SELECT m.manufacturer_id, 'RAW_MATERIAL', m.id, 'OPENING', m.current_stock, m.current_stock,
+       m.unit, 'Stock held before movement history began', m.manufacturer_id
+FROM raw_materials m
+WHERE m.current_stock > 0
+  AND NOT EXISTS (SELECT 1 FROM inventory_transactions t WHERE t.raw_material_id = m.id)

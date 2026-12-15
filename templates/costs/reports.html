@@ -1,0 +1,97 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% block title %}Production Cost Reports{% endblock %}
+{% block content %}
+{% set t = report.totals %}
+{{ page_head('Production Cost Reports', url_for('dashboards.my_dashboard'), 'Dashboard', 'Costs of completed batches, from the cost record kept for each batch.') }}
+{% with active = 'reports' %}{% include "costs/_nav.html" %}{% endwith %}
+
+<form method="get" action="{{ url_for('costs.reports') }}" class="cw-panel cw-search needs-validation" novalidate>
+    <div class="cw-search-role">
+        <label for="from" class="form-label">Completed from</label>
+        <input type="date" class="form-control {{ 'is-invalid' if errors.get('from') }}" id="from" name="from" value="{{ date_from }}">
+        <div class="invalid-feedback">{{ errors.get('from') }}</div>
+    </div>
+    <div class="cw-search-role">
+        <label for="to" class="form-label">to</label>
+        <input type="date" class="form-control {{ 'is-invalid' if errors.get('to') }}" id="to" name="to" value="{{ date_to }}">
+        <div class="invalid-feedback">{{ errors.get('to') }}</div>
+    </div>
+    <div class="cw-search-buttons">
+        <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-funnel me-1" aria-hidden="true"></i>Apply</button>
+        {% if date_from or date_to %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('costs.reports') }}">All time</a>{% endif %}
+    </div>
+</form>
+
+{% if t.batches %}
+<div class="row g-3">
+    <div class="col-xl-5">
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Cost breakdown &middot; {{ t.batches }} batch{{ 'es' if t.batches != 1 }}</h2></div>
+            <table class="table cw-table cw-cost-table mb-0">
+                <tbody>
+                    {% for label, amount in report.components %}
+                    <tr><th scope="row">{{ label }}</th><td class="text-end">{{ amount|money }}</td>
+                        <td class="text-end cw-cell-sub">{{ '%.1f'|format(amount * 100 / t.total_cost) if t.total_cost else '0.0' }}%</td></tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot><tr><th scope="row">Total production cost</th><td class="text-end"><strong>{{ t.total_cost|money }}</strong></td><td></td></tr></tfoot>
+            </table>
+            {% if report.cancelled.batches %}
+            <p class="cw-panel-note"><i class="bi bi-x-circle" aria-hidden="true"></i> Not included: {{ report.cancelled.batches }} cancelled batch{{ 'es' if report.cancelled.batches != 1 }} with materials written off ({{ report.cancelled.total_cost|money }}).</p>
+            {% endif %}
+        </section>
+    </div>
+    <div class="col-xl-7">
+        <section class="cw-panel cw-panel-flush">
+            <div class="cw-panel-head cw-panel-head-pad"><h2>By product</h2></div>
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead><tr><th>Product</th><th class="text-end">Batches</th><th class="text-end">Produced</th><th class="text-end">Total cost</th><th class="text-end">Average cost per unit</th></tr></thead>
+                    <tbody>
+                        {% for p in report.by_product %}
+                        <tr>
+                            <td>{{ p.product_name }} <span class="cw-cell-sub">{{ p.product_code }}</span></td>
+                            <td class="text-end">{{ p.batches }}</td>
+                            <td class="text-end text-nowrap">{{ p.quantity|qty }} {{ p.unit }}</td>
+                            <td class="text-end">{{ p.total_cost|money }}</td>
+                            <td class="text-end text-nowrap">{{ (p.average_cost_per_unit|money ~ ' / ' ~ p.unit) if p.average_cost_per_unit is not none else '—' }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+</div>
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>By month</h2></div>
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Month</th><th class="text-end">Batches</th><th class="text-end">Raw materials</th><th class="text-end">Labour</th><th class="text-end">Electricity</th><th class="text-end">Machinery</th><th class="text-end">Packaging</th><th class="text-end">Other</th><th class="text-end">Total</th></tr></thead>
+            <tbody>
+                {% for m in report.monthly %}
+                <tr>
+                    <td class="text-nowrap">{{ m.month }}</td>
+                    <td class="text-end">{{ m.batches }}</td>
+                    <td class="text-end">{{ m.raw_material_cost|money }}</td>
+                    <td class="text-end">{{ m.labour_cost|money }}</td>
+                    <td class="text-end">{{ m.electricity_cost|money }}</td>
+                    <td class="text-end">{{ m.machinery_cost|money }}</td>
+                    <td class="text-end">{{ m.packaging_cost|money }}</td>
+                    <td class="text-end">{{ m.other_cost|money }}</td>
+                    <td class="text-end"><strong>{{ m.total_cost|money }}</strong></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% else %}
+<section class="cw-panel">
+    <p class="cw-empty"><i class="bi bi-bar-chart" aria-hidden="true"></i> No completed batches{{ ' in this period' if date_from or date_to }}. Cost reports are built from completed production.</p>
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

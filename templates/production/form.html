@@ -1,0 +1,115 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head, invalid, feedback, totals_text %}
+{% block title %}{{ 'Edit batch ' ~ batch.batch_code if batch else 'New production batch' }}{% endblock %}
+{% block content %}
+{% if batch %}
+{{ page_head('Edit batch ' ~ batch.batch_code, url_for('production.detail', batch_id=batch.id), batch.batch_code, 'Only draft and planned batches can be edited. Requirements are recalculated when you save.') }}
+{% else %}
+{{ page_head('New production batch', url_for('production.index'), 'Production', 'Requirements are calculated from the active formulation. No stock is reserved or deducted until production is completed.') }}
+{% endif %}
+
+{% if not products %}
+<section class="cw-panel">
+    <p class="cw-empty"><i class="bi bi-palette" aria-hidden="true"></i> Add an active product with an active formulation first.
+        <a class="cw-link" href="{{ url_for('products.create') }}">Add a product</a> &middot;
+        <a class="cw-link" href="{{ url_for('formulations.create') }}">Create a formulation</a></p>
+</section>
+{% else %}
+<form method="post" class="cw-panel needs-validation cw-form-wide" novalidate>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="row g-3">
+        <div class="col-md-6">
+            <label for="product_id" class="form-label">Paint product</label>
+            <select class="form-select {{ invalid(errors, 'product_id') }}" id="product_id" name="product_id" required data-batch-product>
+                <option value="">Choose a product</option>
+                {% for p in products %}
+                <option value="{{ p.id }}" data-kind="{{ unit_kinds[p.unit] }}" data-unit="{{ p.unit }}" {{ 'selected' if form.get('product_id')|string == p.id|string }}>{{ p.product_name }} ({{ p.product_code }})</option>
+                {% endfor %}
+            </select>
+            {{ feedback(errors, 'product_id', 'Choose a product.') }}
+        </div>
+        <div class="col-md-6">
+            <label for="formulation_id" class="form-label">Active formulation</label>
+            <select class="form-select {{ invalid(errors, 'formulation_id') }}" id="formulation_id" name="formulation_id" required data-batch-formulation>
+                <option value="">Choose a formulation</option>
+                {% for f in formulations %}
+                <option value="{{ f.id }}" data-product="{{ f.product_id }}" {{ 'selected' if form.get('formulation_id')|string == f.id|string }}>{{ f.formulation_name }} &middot; v{{ f.version_number }} &middot; per {{ f.batch_quantity|qty }} {{ f.batch_unit }}</option>
+                {% endfor %}
+            </select>
+            {{ feedback(errors, 'formulation_id', 'Choose the active formulation of the product.') }}
+            <div class="form-text">Only each product's active formulation version is listed.</div>
+        </div>
+        <div class="col-md-4">
+            <label for="planned_quantity" class="form-label">Planned production quantity</label>
+            <input type="number" class="form-control {{ invalid(errors, 'planned_quantity') }}" id="planned_quantity" name="planned_quantity"
+                   value="{{ form.get('planned_quantity') or '' }}" step="0.001" min="0.001" inputmode="decimal" required>
+            {{ feedback(errors, 'planned_quantity', 'Enter a quantity greater than zero.') }}
+        </div>
+        <div class="col-md-4">
+            <label for="unit" class="form-label">Unit</label>
+            <select class="form-select {{ invalid(errors, 'unit') }}" id="unit" name="unit" data-batch-unit>
+                <option value="">Product's unit</option>
+                {% for code, text in unit_choices %}
+                <option value="{{ code }}" data-kind="{{ unit_kinds[code] }}" {{ 'selected' if form.get('unit') == code }}>{{ text }}</option>
+                {% endfor %}
+            </select>
+            {{ feedback(errors, 'unit') }}
+        </div>
+        <div class="col-md-4">
+            <label for="planned_start_date" class="form-label">Planned start date <span class="cw-optional">(optional)</span></label>
+            <input type="date" class="form-control {{ invalid(errors, 'planned_start_date') }}" id="planned_start_date" name="planned_start_date" value="{{ form.get('planned_start_date') or '' }}">
+            {{ feedback(errors, 'planned_start_date') }}
+        </div>
+        <div class="col-12">
+            <label for="notes" class="form-label">Production notes <span class="cw-optional">(optional)</span></label>
+            <textarea class="form-control {{ invalid(errors, 'notes') }}" id="notes" name="notes" rows="2" maxlength="2000">{{ form.get('notes') or '' }}</textarea>
+            {{ feedback(errors, 'notes') }}
+        </div>
+    </div>
+
+    {% if preview %}
+    <div class="cw-preview" id="requirements" aria-live="polite">
+        <h2 class="cw-subhead">Required raw materials for {{ preview.requested_quantity|qty }} {{ preview.requested_unit }}</h2>
+        <p class="cw-cell-sub">Scale factor &times;{{ preview.scale_factor|qty }} of the {{ preview.batch_quantity|qty }} {{ preview.batch_unit }} reference batch.</p>
+        {% if not preview.all_sufficient %}
+        <div class="alert alert-warning cw-alert" role="alert"><i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
+            Some materials are short. You can still save the batch, but it cannot be started until enough stock is available.</div>
+        {% endif %}
+        <div class="table-responsive">
+            <table class="table cw-table align-middle mb-0">
+                <thead><tr><th>Raw Material</th><th class="text-end">Required</th><th class="text-end">In stock</th><th class="text-end">Committed to other batches</th><th class="text-end">Free</th><th>Availability</th></tr></thead>
+                <tbody>
+                    {% for line in preview.lines %}
+                    <tr>
+                        <td>{{ line.material_name }} <span class="cw-cell-sub">{{ line.material_code }}</span></td>
+                        <td class="text-end text-nowrap"><strong>{{ line.required_in_stock_unit|qty }} {{ line.stock_unit }}</strong></td>
+                        <td class="text-end text-nowrap">{{ line.available_stock|qty }} {{ line.stock_unit }}</td>
+                        <td class="text-end text-nowrap">{{ line.committed|qty }} {{ line.stock_unit }}</td>
+                        <td class="text-end text-nowrap">{{ line.free|qty }} {{ line.stock_unit }}</td>
+                        <td>{% if line.sufficient %}<span class="cw-status cw-status-active">Sufficient</span>{% else %}<span class="cw-status cw-status-rejected">Short by {{ line.shortage|qty }} {{ line.stock_unit }}</span>{% endif %}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <p class="cw-total-line">Total material requirement: {{ totals_text(preview.totals) }}</p>
+    </div>
+    {% endif %}
+
+    <div class="cw-form-actions">
+        <button type="submit" name="action" value="preview" class="btn btn-sm cw-btn-action cw-btn-neutral" data-loading><i class="bi bi-calculator me-1" aria-hidden="true"></i>Calculate requirements</button>
+        {% if batch %}
+        <button type="submit" name="action" value="save" class="btn cw-btn-primary btn-sm" data-loading>Save changes</button>
+        <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('production.detail', batch_id=batch.id) }}">Cancel</a>
+        {% else %}
+        <button type="submit" name="action" value="draft" class="btn btn-sm cw-btn-action cw-btn-neutral" data-loading>Save as draft</button>
+        <button type="submit" name="action" value="plan" class="btn cw-btn-primary btn-sm" data-loading>Create planned batch</button>
+        {% endif %}
+    </div>
+</form>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>
+<script src="{{ url_for('static', filename='js/production.js') }}"></script>
+{% endblock %}

@@ -9,7 +9,11 @@ from datetime import timedelta
 from dotenv import load_dotenv
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
-load_dotenv(os.path.join(BASE_DIR, ".env"))
+# override=True: values in .env always win over ones already in the process
+# environment. Without it, the debug server's automatic restarts keep the
+# values from when it was first started, so editing .env (for example a new
+# DB_PASSWORD) had no effect until the server was stopped by hand.
+load_dotenv(os.path.join(BASE_DIR, ".env"), override=True)
 
 
 def _as_bool(value, default=False):
