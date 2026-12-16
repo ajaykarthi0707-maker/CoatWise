@@ -27,18 +27,22 @@ def sellable(alias):
     (a recall). Used for manufacturer lots and distributor stock alike."""
     return (f"NOT EXISTS (SELECT 1 FROM quality_tests qt WHERE qt.batch_id = {alias}.batch_id "
             "AND qt.status = 'FAILED') AND NOT EXISTS (SELECT 1 FROM digital_product_passports "
-            f"dp WHERE dp.batch_id = {alias}.batch_id AND dp.status = 'REVOKED')")
+            f"dp WHERE dp.batch_id = {alias}.batch_id AND dp.status = 'REVOKED') "
+            # Batch expiry: an expired batch is never offered, reserved or sold.
+            "AND NOT EXISTS (SELECT 1 FROM production_batches xb "
+            f"WHERE xb.id = {alias}.batch_id AND xb.expiry_date < CURDATE())")
 
 
-RECEIPT, RESERVATION, RESERVATION_RELEASE, DISPATCH = (
-    "RECEIPT", "RESERVATION", "RESERVATION_RELEASE", "DISPATCH")
+RECEIPT, RESERVATION, RESERVATION_RELEASE, DISPATCH, RETURN = (
+    "RECEIPT", "RESERVATION", "RESERVATION_RELEASE", "DISPATCH", "RETURN")
 
 # movement type -> (label, Bootstrap icon)
 MOVEMENT_TYPES = {
     RECEIPT: ("Received from manufacturer", "box-arrow-in-down"),
-    RESERVATION: ("Reserved for dealer order", "lock"),
+    RESERVATION: ("Reserved for customer order", "lock"),
     RESERVATION_RELEASE: ("Reservation released", "unlock"),
-    DISPATCH: ("Dispatched to dealer", "truck"),
+    DISPATCH: ("Dispatched to customer", "truck"),
+    RETURN: ("Return (customer or to manufacturer)", "arrow-return-left"),
 }
 REASON_MAX = 255
 
@@ -196,7 +200,7 @@ def summary(distributor_id, q=""):
 def lots(distributor_id):
     """Each received lot with its production batch and passport."""
     return query_all(
-        "SELECT s.*, p.product_name, p.product_code, b.batch_code, "
+        "SELECT s.*, p.product_name, p.product_code, b.batch_code, b.expiry_date, "
         "(SELECT d.passport_code FROM digital_product_passports d WHERE d.batch_id = s.batch_id "
         " AND d.status = 'ACTIVE' LIMIT 1) AS passport_code "
         "FROM distributor_stock s JOIN products p ON p.id = s.product_id "

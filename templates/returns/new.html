@@ -1,0 +1,57 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% block title %}New return request{% endblock %}
+{% block content %}
+{{ page_head('New return or damage request', url_for('returns.index'), 'Returns', 'Choose the product from a delivered order and tell the seller what is wrong.') }}
+
+<section class="cw-panel">
+    {% if items %}
+    <form method="post" action="{{ url_for('returns.new') }}" enctype="multipart/form-data" class="cw-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="row g-3">
+            <div class="col-12">
+                <label for="item_id" class="form-label">Order and product</label>
+                <select class="form-select {{ 'is-invalid' if errors.get('item_id') }}" id="item_id" name="item_id" required>
+                    <option value="">Choose a product from a delivered order</option>
+                    {% for i in items %}
+                    <option value="{{ i.item_id }}" {{ 'selected' if form.get('item_id')|string == i.item_id|string }}>{{ i.order_number }} · {{ i.product_name }} ({{ i.product_code }}) {{ i.pack_size }} · up to {{ i.open }} pack(s) · {{ i.supplier_name }}</option>
+                    {% endfor %}
+                </select>
+                {% if errors.get('item_id') %}<div class="invalid-feedback">{{ errors.item_id }}</div>{% endif %}
+            </div>
+            <div class="col-md-6">
+                <span class="form-label d-block">Request type</span>
+                {% for key, label in types.items() %}
+                <div class="form-check form-check-inline">
+                    <input class="form-check-input" type="radio" name="request_type" id="type_{{ key }}" value="{{ key }}" {{ 'checked' if form.get('request_type', 'RETURN') == key }} required>
+                    <label class="form-check-label" for="type_{{ key }}">{{ label }}</label>
+                </div>
+                {% endfor %}
+                {% if errors.get('request_type') %}<div class="text-danger small">{{ errors.request_type }}</div>{% endif %}
+            </div>
+            <div class="col-md-6">
+                <label for="quantity" class="form-label">Number of packs</label>
+                <input type="number" class="form-control {{ 'is-invalid' if errors.get('quantity') }}" id="quantity" name="quantity" min="1" step="1" required value="{{ form.get('quantity', '1') }}">
+                {% if errors.get('quantity') %}<div class="invalid-feedback">{{ errors.quantity }}</div>{% endif %}
+            </div>
+            <div class="col-12">
+                <label for="reason" class="form-label">Reason</label>
+                <textarea class="form-control {{ 'is-invalid' if errors.get('reason') }}" id="reason" name="reason" rows="3" maxlength="500" required>{{ form.get('reason', '') }}</textarea>
+                {% if errors.get('reason') %}<div class="invalid-feedback">{{ errors.reason }}</div>{% endif %}
+            </div>
+            <div class="col-12">
+                <label for="image" class="form-label">Photo of the product <span class="cw-optional">(optional, JPEG, PNG or WebP, up to 900 KB)</span></label>
+                <input type="file" class="form-control {{ 'is-invalid' if errors.get('image') }}" id="image" name="image" accept="image/jpeg,image/png,image/webp">
+                {% if errors.get('image') %}<div class="invalid-feedback">{{ errors.image }}</div>{% endif %}
+            </div>
+        </div>
+        <div class="cw-form-actions">
+            <button type="submit" class="btn cw-btn-primary" data-loading><i class="bi bi-send" aria-hidden="true"></i> Send request</button>
+            <a class="btn cw-btn-action cw-btn-neutral" href="{{ url_for('returns.index') }}">Cancel</a>
+        </div>
+    </form>
+    {% else %}
+    <p class="cw-empty"><i class="bi bi-box" aria-hidden="true"></i> You have no delivered orders with packs that can be returned.</p>
+    {% endif %}
+</section>
+{% endblock %}

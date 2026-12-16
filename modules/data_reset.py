@@ -239,30 +239,46 @@ def verify_backup(path, expected=None):
             "tables": len(manifest["tables"]), "rows": manifest["rows"]}
 
 
-def restore_backup(path):
-    """Replace the data of every table in the backup with the backup's rows, in
-    one transaction. Tables and their structure are left as they are."""
+def restore_backup(path, tables=None):
+    """Replace the data of the tables in the backup with the backup's rows, in
+    one transaction. Tables and their structure are left as they are.
+
+    ``tables`` limits the restore to those tables (for example only the
+    business tables, keeping today's accounts and activity history); the
+    other tables in the file are skipped. Returns {table: rows restored}.
+    """
     verify_backup(path)
+    manifest = read_manifest(path)
+    wanted = set(manifest["tables"]) if tables is None else set(tables)
+    missing = wanted - set(manifest["tables"])
+    if missing:
+        raise BackupError(f"The backup has no table {', '.join(sorted(missing))}.")
     conn = _connect()
     conn.autocommit(False)
     try:
         with conn.cursor() as cur, open(path, encoding="utf-8", newline="\n") as fh:
-            statement = []
+            statement, table = [], None
             for line in fh:
                 line = line.rstrip("\n")
+                if not statement and line.startswith("-- Table `"):
+                    table = line[len("-- Table `"):line.index("`", len("-- Table `"))]
+                    continue
                 if not statement and (not line or line.startswith("--")):
                     continue
                 statement.append(line)
                 if line.endswith(";"):
-                    cur.execute("\n".join(statement))
+                    sql = "\n".join(statement)
                     statement = []
+                    # SET statements (no table) always run; table data only if wanted.
+                    if sql.startswith("SET ") or table in wanted:
+                        cur.execute(sql)
         conn.commit()
     except Exception:
         conn.rollback()
         raise
     finally:
         conn.close()
-    return read_manifest(path)
+    return {t: manifest["tables"][t] for t in manifest["tables"] if t in wanted}
 
 
 # --- The reset ----------------------------------------------------------------------------

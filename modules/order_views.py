@@ -9,11 +9,16 @@
 An order page (/orders/<order number>) is shared: its buyer, its supplier and
 the Admin can open it; anyone else gets 404.
 """
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
-from modules import distributor_stock, orders
+from modules import distributor_stock, orders, payments, report_export
 from modules.catalog_common import (
+    expiry_counts,
+    expiry_filter,
+    keep_expiry,
+    keep,
+    product_filters,
     MAX_PRICE,
     PRICE_PLACES,
     CatalogError,
@@ -48,7 +53,7 @@ def _int(value):
 
 def _group():
     value = (request.args.get("status") or "").upper()
-    return value if value in orders.STATUS_GROUPS else ""
+    return value if value in orders.FILTER_GROUPS else ""
 
 
 def _order_or_404(number):
@@ -73,12 +78,15 @@ def _back_url(order):
 
 # --- Order lists ---------------------------------------------------------------------------
 def _list_page(title, subtitle, rows, stats, list_endpoint, perspective, *, view=None,
-               new_order_url=None, tabs=None):
+               new_order_url=None, tabs=None, customer=False):
+    groups = orders.CUSTOMER_LABELS if customer else orders.DISPLAY_LABELS
+    tile_keys = (["PENDING", "CONFIRMED", "DISPATCHED", "DELIVERED"] if customer
+                 else ["PENDING", "ACCEPTED", "DISPATCHED", "DELIVERED"])
     return render_template(
         "orders/list.html", title=title, subtitle=subtitle, orders_list=rows, stats=stats,
         list_endpoint=list_endpoint, perspective=perspective, view=view, q=search_text(request.args),
-        group=_group(), groups=orders.STATUS_GROUP_LABELS, new_order_url=new_order_url, tabs=tabs,
-        status_labels=orders.STATUS_LABELS,
+        group=_group(), groups=groups, tile_keys=tile_keys, new_order_url=new_order_url,
+        tabs=tabs, status_labels=orders.STATUS_LABELS, customer=customer,
     )
 
 
@@ -89,8 +97,8 @@ def manufacturer_orders():
                               q=search_text(request.args))
     return _list_page(
         "Order Management",
-        "Orders from distributors. Accepting an order reserves its packs from free finished "
-        "goods stock; dispatching deducts them.",
+        "Orders from dealers. Accepting an order reserves its packs from free finished "
+        "paint stock; dispatching deducts them.",
         rows, orders.stats_as_supplier(current_user.id), "orders.manufacturer_orders",
         "supplier")
 
@@ -99,7 +107,7 @@ def manufacturer_orders():
 @role_required(ROLE_DISTRIBUTOR)
 def distributor_orders():
     view = "purchases" if request.args.get("view") == "purchases" else "incoming"
-    tabs = [("incoming", "Orders from dealers"), ("purchases", "My orders to manufacturers")]
+    tabs = [("incoming", "Orders from customers"), ("purchases", "My orders to manufacturers")]
     if view == "purchases":
         rows = orders.list_orders(buyer_id=current_user.id, group=_group(),
                                   q=search_text(request.args))
@@ -110,7 +118,7 @@ def distributor_orders():
     rows = orders.list_orders(supplier_id=current_user.id, group=_group(),
                               q=search_text(request.args))
     return _list_page(
-        "Orders", "Orders from dealers. Accepting an order reserves packs from your free stock.",
+        "Orders", "Orders from customers. Accepting an order reserves packs from your free stock.",
         rows, orders.stats_as_supplier(current_user.id), "orders.distributor_orders", "supplier",
         view=view, new_order_url=url_for("orders.distributor_new_order"), tabs=tabs)
 
@@ -121,9 +129,9 @@ def dealer_orders():
     rows = orders.list_orders(buyer_id=current_user.id, group=_group(),
                               q=search_text(request.args))
     return _list_page(
-        "Order History", "Your orders and where each one is now.", rows,
-        orders.stats_as_buyer(current_user.id), "orders.dealer_orders", "buyer",
-        new_order_url=url_for("orders.dealer_new_order"))
+        "My Orders", "Your orders, their status and invoices. Reorder repeats an earlier order.",
+        rows, orders.stats_as_buyer(current_user.id), "orders.dealer_orders", "buyer",
+        new_order_url=url_for("orders.dealer_products"), customer=True)
 
 
 # --- Placing orders -------------------------------------------------------------------------
@@ -132,13 +140,21 @@ def _new_order_page(template_title, endpoint):
     supplier_role = orders.ORDER_PARTIES[orders.BUYER_ORDER_TYPE[current_user.role]][1]
     source = request.form if request.method == "POST" else request.args
     supplier_id = _int(source.get("supplier_id"))
+    reorder, quantities = None, {}
+    if request.method == "GET" and request.args.get("reorder"):
+        earlier = orders.get_order(number=request.args["reorder"].strip()[:30])
+        if earlier is None or earlier["buyer_id"] != current_user.id:
+            abort(404)
+        supplier_id = earlier["supplier_id"]
+        reorder = {"number": earlier["order_number"], "lines": orders.reorder_lines(earlier)}
+        quantities = {f"{l['product_id']}|{l['pack_size']}": min(l["quantity"], l["free"])
+                      for l in reorder["lines"] if l["free"]}
     if supplier_id is None and len(suppliers) == 1:
         supplier_id = suppliers[0]["id"]
     supplier = next((s for s in suppliers if s["id"] == supplier_id), None)
     items = (orders.offered_items(supplier["id"], supplier_role, q=search_text(request.args))
              if supplier else [])
     form, errors = request.form.to_dict() if request.method == "POST" else {}, {}
-    quantities = {}
     if request.method == "POST":
         lines = [{"product_id": p, "pack_size": s, "quantity": q} for p, s, q in zip(
             request.form.getlist("product_id"), request.form.getlist("pack_size"),
@@ -163,7 +179,7 @@ def _new_order_page(template_title, endpoint):
         "orders/new.html", title=template_title, endpoint=endpoint, suppliers=suppliers,
         supplier=supplier, items=items, form=form, errors=errors, quantities=quantities,
         supplier_role=supplier_role, q=search_text(request.args),
-        default_address=current_user.company_address,
+        default_address=current_user.company_address, reorder=reorder,
     ), (400 if errors else 200)
 
 
@@ -187,19 +203,56 @@ def dealer_new_order():
 @orders_bp.route("/dealer/products")
 @role_required(ROLE_DEALER)
 def dealer_products():
+    """Browse Products: one row per paint product that dealers have in stock."""
     q = search_text(request.args)
-    distributor_id = _int(request.args.get("distributor_id"))
-    all_items = orders.dealer_catalogue()
-    categories = sorted({row["category"] for row in all_items})
+    categories = sorted({row["category"] for row in orders.dealer_catalogue()})
     category = request.args.get("category", "").strip()
     if category not in categories:
         category = ""
+    # Customers only see products in stock, so the stock filter offers in / low.
+    filters = product_filters(request.args, allowed=("in", "low"))
     return render_template(
-        "orders/catalogue.html",
-        items=orders.dealer_catalogue(q, distributor_id, category),
-        distributors=orders.suppliers_for(ROLE_DEALER), categories=categories,
-        q=q, distributor_id=distributor_id, category=category,
+        "orders/catalogue.html", products=keep(orders.customer_catalogue(q, category), filters, free_key="free",
+                      price_key="max_price", low_price_key="min_price"),
+        filters=filters,
+        categories=categories, q=q, category=category,
     )
+
+
+@orders_bp.route("/dealer/products/<int:product_id>")
+@role_required(ROLE_DEALER)
+def dealer_product(product_id):
+    product = orders.customer_product(product_id)
+    if product is None:
+        abort(404)
+    return render_template("orders/product.html", product=product)
+
+
+@orders_bp.route("/dealer/track-orders")
+@role_required(ROLE_DEALER)
+def dealer_tracking():
+    """Orders in progress (and the latest deliveries) with their four tracking steps."""
+    rows = [o for o in orders.list_orders(buyer_id=current_user.id, limit=60)
+            if o["status"] not in (orders.REJECTED, orders.CANCELLED)][:20]
+    for o in rows:
+        o["steps"] = orders.customer_steps(o, orders.history(o["id"]))
+    return render_template("orders/tracking.html", orders_list=rows)
+
+
+@orders_bp.route("/dealer/notifications")
+@role_required(ROLE_DEALER)
+def dealer_notifications():
+    # The customer's Notifications menu item opens the shared notification centre.
+    from modules.notifications import render_centre
+    return render_centre()
+
+
+@orders_bp.route("/distributor/customers")
+@role_required(ROLE_DISTRIBUTOR)
+def distributor_customers():
+    """My Customers (read-only): customers who have ordered from this dealer."""
+    return render_template("orders/customers.html",
+                           customers=orders.dealer_customers(current_user.id))
 
 
 # --- The order page and its actions ---------------------------------------------------------
@@ -212,14 +265,61 @@ def detail(number):
     return render_template(
         "orders/detail.html", order=order, items=orders.order_items(order["id"]),
         allocations=orders.allocations(order["id"]), events=events,
-        steps=orders.tracking_steps(order, events), dispatch=orders.dispatch_for(order["id"]),
+        steps=(orders.customer_steps(order, events) if _customer_view(order)
+               else orders.simple_steps(order, events)),
+        dispatch=orders.dispatch_for(order["id"]), customer=_customer_view(order),
         is_supplier=current_user.id == order["supplier_id"],
         is_buyer=current_user.id == order["buyer_id"],
         back_url=back_url, back_label=back_label,
         status_labels=orders.STATUS_LABELS, dispatch_labels=orders.DISPATCH_LABELS,
         dispatch_flow=orders.DISPATCH_FLOW, cancellable=orders.CANCELLABLE,
+        cancel_requestable=orders.CANCEL_REQUESTABLE,
+        cancel_labels=orders.CANCEL_REQUEST_LABELS,
         rejectable=orders.REJECTABLE, errors={}, status_icons=STATUS_ICONS,
+        payment=payments.paid_payment(order["id"]),
+        pay_problem=payments.payable(order, current_user),
+        payment_labels=payments.ORDER_PAYMENT_LABELS,
     )
+
+
+def _customer_view(order):
+    return current_user.role == ROLE_DEALER and current_user.id == order["buyer_id"]
+
+
+def _own_customer_order(number):
+    order = _order_or_404(number)
+    if not _customer_view(order):
+        abort(404)
+    return order
+
+
+@orders_bp.route("/orders/<number>/reorder")
+@role_required(ROLE_DEALER)
+def reorder(number):
+    """Open a new order pre-filled with an earlier order's products and quantities."""
+    order = _own_customer_order(number)
+    lines = orders.reorder_lines(order)
+    if not any(line["free"] for line in lines):
+        flash(f"The products of order {order['order_number']} are not available from "
+              f"{order['supplier_name']} right now.", "warning")
+        return redirect(url_for("orders.detail", number=order["order_number"]))
+    return redirect(url_for("orders.dealer_new_order", reorder=order["order_number"]))
+
+
+@orders_bp.route("/orders/<number>/invoice.pdf")
+@role_required(ROLE_DEALER)
+def invoice(number):
+    """The customer's PDF invoice for one of its own orders."""
+    order = _own_customer_order(number)
+    if order["status"] in (orders.REJECTED, orders.CANCELLED):
+        flash(f"Order {order['order_number']} was {order['status'].lower()}; it has no invoice.",
+              "warning")
+        return redirect(url_for("orders.detail", number=order["order_number"]))
+    pdf = report_export.invoice_pdf(order, orders.order_items(order["id"]),
+                                     payments.paid_payment(order["id"]))
+    name = report_export.invoice_number(order)
+    return Response(pdf, mimetype="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{name}.pdf"'})
 
 
 def _action(number, run, success, role_check):
@@ -270,6 +370,28 @@ def cancel(number):
     return _action(number, lambda o: orders.cancel_order(current_user.id, current_user.id,
                                                          o["id"], reason or None),
                    "Order {number} has been cancelled.", _buyer)
+
+
+@orders_bp.route("/orders/<number>/cancel-request", methods=["POST"])
+@role_required(*BUYER_ROLES)
+def cancel_request(number):
+    reason = (request.form.get("reason") or "").strip()
+    return _action(number, lambda o: orders.request_cancellation(
+        current_user.id, current_user.id, o["id"], reason),
+        "Your cancellation request for order {number} was sent to the seller.", _buyer)
+
+
+@orders_bp.route("/orders/<number>/cancel-request/<decision>", methods=["POST"])
+@role_required(*SUPPLIER_ROLES)
+def cancel_decide(number, decision):
+    if decision not in ("approve", "reject"):
+        abort(404)
+    response = (request.form.get("response") or "").strip()
+    return _action(number, lambda o: orders.decide_cancellation(
+        current_user.id, current_user.id, o["id"], decision == "approve", response),
+        "Order {number} was cancelled and its reserved stock released."
+        if decision == "approve" else "The cancellation request for order {number} was rejected.",
+        _supplier)
 
 
 @orders_bp.route("/orders/<number>/process", methods=["POST"])
@@ -354,10 +476,22 @@ def distributor_deliveries():
 @role_required(ROLE_DISTRIBUTOR)
 def distributor_inventory():
     mine = current_user.id
+    filters = product_filters(request.args)
+    all_lots = distributor_stock.lots(mine)
+    rows = distributor_stock.summary(mine, search_text(request.args))
+    categories = sorted({r["category"] for r in rows})
+    category = request.args.get("category", "").strip()
+    category = category if category in categories else ""
+    if category:
+        rows = [r for r in rows if r["category"] == category]
     return render_template(
-        "orders/distributor_stock.html", summary=distributor_stock.summary(
-            mine, search_text(request.args)),
-        lots=distributor_stock.lots(mine), movements=distributor_stock.movements(mine, 30),
+        "orders/distributor_stock.html",
+        summary=keep(rows, filters, free_key="available", price_key="selling_price"),
+        filters=filters, categories=categories, category=category,
+        expiry=expiry_filter(request.args),
+        lots=keep_expiry(all_lots, expiry_filter(request.args)),
+        expiry_counts=expiry_counts(all_lots, stock_key="quantity_available"),
+        movements=distributor_stock.movements(mine, 30),
         stats=distributor_stock.stats(mine), q=search_text(request.args),
     )
 
@@ -377,7 +511,7 @@ def distributor_price():
         except CatalogError as exc:
             flash(exc.message, "danger")
         else:
-            flash(f"Dealers now pay {fmt_money(price)} per {pack_size} pack.", "success")
+            flash(f"Customers now pay {fmt_money(price)} per {pack_size} pack.", "success")
     return redirect(url_for("orders.distributor_inventory"))
 
 

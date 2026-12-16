@@ -2,10 +2,18 @@
 {% from "catalog/_macros.html" import page_head, invalid, feedback %}
 {% block title %}{{ title }}{% endblock %}
 {% block content %}
-{% set supplier_word = 'manufacturer' if supplier_role == 'MANUFACTURER' else 'distributor' %}
+{% set supplier_word = 'manufacturer' if supplier_role == 'MANUFACTURER' else 'dealer' %}
 {% call page_head(title, url_for('orders.distributor_orders', view='purchases') if current_user.role == 'DISTRIBUTOR' else url_for('orders.dealer_orders'), 'Orders',
                   'Choose a ' ~ supplier_word ~ ', enter the number of packs you need and send the order. Nothing is reserved until the ' ~ supplier_word ~ ' accepts it.') %}{% endcall %}
 
+{% if reorder %}
+<div class="alert alert-info cw-alert" role="status"><i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>
+    Reorder of {{ reorder.number }}: the packs below are filled in from that order. Change the quantities if you like, then place the order. Stock is checked again when you place it.
+    {% for l in reorder.lines if not l.available %}
+    <br><strong>{{ l.product_name }} {{ l.pack_size }}:</strong> {% if l.free %}only {{ l.free }} pack(s) available now (you ordered {{ l.quantity }} before), so {{ l.free }} is filled in.{% else %}not available from this dealer right now.{% endif %}
+    {% endfor %}
+</div>
+{% endif %}
 {% if errors.get('items') or errors.get('supplier_id') %}
 <div class="alert alert-danger cw-alert" role="alert"><i class="bi bi-exclamation-octagon-fill me-1" aria-hidden="true"></i>{{ errors.get('items') or errors.get('supplier_id') }}</div>
 {% endif %}
@@ -16,7 +24,7 @@
         <select class="form-select" id="supplier_pick" name="supplier_id" data-filter-submit>
             <option value="">Choose a {{ supplier_word }}</option>
             {% for s in suppliers %}
-            <option value="{{ s.id }}" {{ 'selected' if supplier and s.id == supplier.id }}>{{ s.company_name }} ({{ s.items }} item{{ 's' if s.items != 1 }} in stock)</option>
+            <option value="{{ s.id }}" {{ 'selected' if supplier and s.id == supplier.id }}>{{ s.company_name }} ({{ s['items'] }} item{{ 's' if s['items'] != 1 }} in stock)</option>
             {% endfor %}
         </select>
     </div>

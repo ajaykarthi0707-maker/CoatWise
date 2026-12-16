@@ -1,0 +1,30 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% block title %}Paying {{ payment.transaction_id }}{% endblock %}
+{% block content %}
+{{ page_head('Complete your payment', url_for('payments.pay', number=payment.order_number), 'Payment page',
+             'Transaction ' ~ payment.transaction_id ~ ' · ' ~ (payment.amount|money)) }}
+<section class="cw-panel text-center">
+    <p class="mb-3">The Razorpay payment window opens automatically. If it does not, use the button below.</p>
+    <button type="button" class="btn cw-btn-primary" id="cw-pay-open"><i class="bi bi-credit-card" aria-hidden="true"></i> Open payment window</button>
+    <p class="cw-panel-note mt-3">Closing the window leaves the payment <strong>pending</strong>; you can check its status or try again.</p>
+</section>
+
+<div id="cw-pay" hidden
+     data-options="{{ options|tojson|forceescape }}"
+     data-status-url="{{ url_for('payments.status', transaction_id=payment.transaction_id) }}"></div>
+<form id="cw-pay-verify" method="post" action="{{ url_for('payments.verify', transaction_id=payment.transaction_id) }}" hidden>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="razorpay_payment_id">
+    <input type="hidden" name="razorpay_order_id">
+    <input type="hidden" name="razorpay_signature">
+</form>
+<form id="cw-pay-failed" method="post" action="{{ url_for('payments.failed', transaction_id=payment.transaction_id) }}" hidden>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="reason">
+</form>
+{% endblock %}
+{% block scripts %}
+<script src="{{ checkout_js }}"></script>
+<script src="{{ url_for('static', filename='js/payment.js') }}"></script>
+{% endblock %}

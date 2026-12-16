@@ -19,6 +19,7 @@ from flask import g
 from werkzeug.security import generate_password_hash
 
 from database.db import execute, query_all, query_one, transaction
+from modules.role_management import role_label
 
 DEMO_PASSWORD = "Demo@2026"
 DEMO_USERS = {
@@ -28,7 +29,7 @@ DEMO_USERS = {
         "company_address": "Plot 14, MIDC Industrial Area, Chakan, Pune 410501"},
     "DISTRIBUTOR": {
         "email": "demo.distributor@example.com", "full_name": "Arjun Patil",
-        "company_name": "Sahyadri Paint Distributors (Demo)", "phone": "+919000000002",
+        "company_name": "Sahyadri Paint Dealers (Demo)", "phone": "+919000000002",
         "company_address": "22 Market Yard, Gultekdi, Pune 411037"},
     "DEALER": {
         "email": "demo.dealer@example.com", "full_name": "Fatima Shaikh",
@@ -150,7 +151,7 @@ BATCHES = [
     dict(key="WPR", qty=250, days=5, packs={"20 L": 8, "10 L": 8}, quality=None),
     dict(key="EXT", qty=300, status="IN_PROGRESS", progress=60),
     dict(key="PRI", qty=500, status="PLANNED"),
-    dict(key="ENA", qty=150, status="DRAFT"),
+    dict(key="ENA", qty=150, status="PLANNED"),
     dict(key="DIS", qty=200, status="CANCELLED",
          reason="Customer order withdrawn before production began"),
 ]
@@ -330,8 +331,30 @@ def seed(client_factory, log=print):
                                    json={"reason": spec["revoke"]}), "revocation")
     log(f"  {counts['batches']} production batches, {counts['tests']} quality tests, "
         f"{counts['passports']} product passports")
+    counts["purchases"] = seed_purchases(maker_id, materials, log)
     counts["orders"] = seed_orders(client_factory, log)
     return counts
+
+
+# --- Stage 3: raw material purchases (recorded after production, so the movement
+# history stays in date order). The two low-stock materials are left low.
+# code: (quantity, price paid per unit, invoice reference)
+PURCHASES = {
+    "TIO2": (500, "305.00", "KPL/2041"),
+    "BIND": (800, "142.50", "SP-7718"),
+    "CACO3": (1000, None, "DM-0932"),
+}
+
+
+def seed_purchases(maker_id, materials, log=print):
+    from modules.inventory import record_purchase
+
+    for code, (quantity, price, reference) in PURCHASES.items():
+        supplier = MATERIALS[code][6]
+        record_purchase(maker_id, maker_id, materials[code]["id"], Decimal(quantity), supplier,
+                        Decimal(price) if price else None, reference)
+    log(f"  {len(PURCHASES)} raw material purchases")
+    return len(PURCHASES)
 
 
 # --- Phase 6: orders between the demo accounts ---------------------------------------------
@@ -341,7 +364,7 @@ DISTRIBUTOR_ORDERS = [
     ("DISTRIBUTOR", {("PIE", "10 L"): 12, ("EXT", "10 L"): 6}, "DELIVERED", 40, {}),
     ("DISTRIBUTOR", {("EXT", "4 L"): 10}, "REJECTED", 20,
      {"reason": "Credit limit reached for this month"}),
-    ("DISTRIBUTOR", {("WPR", "20 L"): 4, ("PIE", "4 L"): 6}, "IN_TRANSIT", 5, {}),
+    ("DISTRIBUTOR", {("WPR", "20 L"): 4, ("PIE", "4 L"): 6}, "DISPATCHED", 5, {}),
     ("DISTRIBUTOR", {("PRI", "20 L"): 5}, "STOCK_RESERVED", 3, {}),
     ("DISTRIBUTOR", {("WPR", "10 L"): 4}, "PENDING", 1, {}),
 ]
@@ -349,7 +372,7 @@ DEALER_ORDERS = [
     ("DEALER", {("PIE", "20 L"): 3}, "DELIVERED", 50, {}),
     ("DEALER", {("PIE", "10 L"): 4, ("EXT", "20 L"): 2}, "DELIVERED", 25, {}),
     ("DEALER", {("EXT", "20 L"): 1}, "CANCELLED", 10, {"reason": "Customer changed the colour"}),
-    ("DEALER", {("EXT", "10 L"): 3}, "IN_TRANSIT", 4, {}),
+    ("DEALER", {("EXT", "10 L"): 3}, "DISPATCHED", 4, {}),
     ("DEALER", {("PIE", "20 L"): 2}, "PROCESSING", 2, {}),
     ("DEALER", {("PIE", "10 L"): 2}, "PENDING", 1, {}),
 ]
@@ -386,7 +409,7 @@ def _signed_in(client_factory, role):
     response = client.post("/login", data={"email": DEMO_USERS[role]["email"],
                                            "password": DEMO_PASSWORD, "role": role})
     if response.status_code != 302:
-        raise DemoError(f"Could not sign in as the demo {role.lower()}.")
+        raise DemoError(f"Could not sign in as the demo {role_label(role).lower()}.")
     return client
 
 
@@ -435,7 +458,7 @@ def _run_order(clients, ids, products, spec, number_in_run):
         "supplier_id": ids[supplier_role],
         "items": [{"product_id": products[key]["id"], "pack_size": size, "quantity": n}
                   for (key, size), n in lines.items()],
-        "notes": "Demo order"}), f"{buyer_role.lower()} order")
+        "notes": "Demo order"}), f"{role_label(buyer_role).lower()} order")
     path = f"/api/orders/{order['order_number']}"
     if final == "PENDING":
         pass
@@ -444,8 +467,10 @@ def _run_order(clients, ids, products, spec, number_in_run):
     else:
         _check(supplier.post(f"{path}/accept"), "acceptance")
         if final == "CANCELLED":
-            _check(buyer.post(f"{path}/cancel", json={"reason": extra["reason"]}),
-                   "cancellation")
+            # A confirmed order is cancelled on request, approved by the supplier.
+            _check(buyer.post(f"{path}/cancel-request", json={"reason": extra["reason"]}),
+                   "cancellation request")
+            _check(supplier.post(f"{path}/cancel-request/approve"), "cancellation")
         elif final == "PROCESSING":
             _check(supplier.post(f"{path}/process"), "processing")
         elif final != "STOCK_RESERVED":
@@ -455,7 +480,6 @@ def _run_order(clients, ids, products, spec, number_in_run):
                 "vehicle_number": f"MH12AB{4100 + number_in_run}",
                 "tracking_number": f"LR-{80310 + number_in_run}",
                 "status": "DISPATCHED"}), "dispatch")
-            _check(supplier.put(f"{path}/dispatch", json={"status": "IN_TRANSIT"}), "transit")
             if final == "DELIVERED":
                 _check(buyer.post(f"{path}/confirm-delivery"), "delivery")
     _date_order(order["id"], order["order_number"], days)
@@ -480,12 +504,12 @@ def seed_orders(client_factory, log=print):
         _check(clients["DISTRIBUTOR"].put("/api/distributor/stock/price", json={
             "product_id": row["product_id"], "pack_size": row["pack_size"],
             "selling_price": str((row["purchase_price"] * DISTRIBUTOR_MARKUP)
-                                 .quantize(Decimal("1")))}), "distributor price")
+                                 .quantize(Decimal("1")))}), "customer price")
     for n, spec in enumerate(DEALER_ORDERS):
         _run_order(clients, ids, products, spec, n + len(DISTRIBUTOR_ORDERS))
     total = len(DISTRIBUTOR_ORDERS) + len(DEALER_ORDERS)
-    log(f"  {total} orders ({len(DISTRIBUTOR_ORDERS)} distributor, "
-        f"{len(DEALER_ORDERS)} dealer) with dispatches and distributor stock")
+    log(f"  {total} orders ({len(DISTRIBUTOR_ORDERS)} dealer, "
+        f"{len(DEALER_ORDERS)} customer) with dispatches and dealer stock")
     return total
 
 
@@ -541,5 +565,5 @@ def demo_client_factory(app):
 
 
 def sign_in_details():
-    return [(role.title(), u["email"], DEMO_PASSWORD) for role, u in DEMO_USERS.items()]
+    return [(role_label(role), u["email"], DEMO_PASSWORD) for role, u in DEMO_USERS.items()]
 

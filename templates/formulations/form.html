@@ -1,5 +1,5 @@
 {% extends "dashboards/_layout.html" %}
-{% from "catalog/_macros.html" import page_head, text_field, number_field, unit_select, status_select, invalid, feedback %}
+{% from "catalog/_macros.html" import page_head, text_field, number_field, unit_select, invalid, feedback %}
 {% set title = 'Edit Formulation' if formulation else 'Create Formulation' %}
 {% block title %}{{ title }}{% endblock %}
 
@@ -39,7 +39,7 @@
 
 {% block content %}
 {% if formulation %}
-{{ page_head(title, url_for('formulations.detail', formulation_id=formulation.id), formulation.product_name ~ ' · v' ~ formulation.version_number) }}
+{{ page_head(title, url_for('formulations.detail', formulation_id=formulation.id), formulation.product_name) }}
 {% else %}
 {{ page_head(title, url_for('formulations.index'), 'Formulations') }}
 {% endif %}
@@ -62,8 +62,8 @@
 <section class="cw-panel cw-form-panel cw-form-wide">
     {% if formulation %}
     <p class="cw-panel-note cw-note-top">
-        <i class="bi bi-clock-history" aria-hidden="true"></i>
-        Saving creates a <strong>new version</strong> of this product's formulation. Version {{ formulation.version_number }} stays unchanged in the history.
+        <i class="bi bi-info-circle" aria-hidden="true"></i>
+        Saved changes apply to new production. Batches already made keep the recipe they were made with.
     </p>
     {% endif %}
     <form method="post" class="needs-validation" novalidate data-formulation-form>
@@ -77,7 +77,7 @@
                 <select class="form-select {{ invalid(errors, 'product_id') }}" id="product_id" name="product_id" required data-product-select>
                     <option value="">Choose a product</option>
                     {% for p in products %}
-                    <option value="{{ p.id }}" data-kind="{{ unit_kinds[p.unit] }}" {{ 'selected' if form.get('product_id')|string == p.id|string }}>{{ p.product_name }} ({{ p.product_code }}){{ ' — inactive' if p.status == 'INACTIVE' }}</option>
+                    <option value="{{ p.id }}" data-kind="{{ unit_kinds[p.unit] }}" {{ 'selected' if form.get('product_id')|string == p.id|string }}>{{ p.product_name }} ({{ p.product_code }}){{ ' — inactive' if p.status == 'INACTIVE' }}{{ ' — has a formulation (this one replaces it)' if p.has_formulation }}</option>
                     {% endfor %}
                 </select>
                 {{ feedback(errors, 'product_id', 'Choose one of your products.') }}
@@ -87,7 +87,6 @@
             {{ number_field(form, errors, 'batch_quantity', 'Batch Reference Quantity', 'Enter a quantity greater than zero.', min='0.001',
                             help='The ingredient quantities below produce this much paint.') }}
             {{ unit_select(form, errors, 'batch_unit', 'Batch Unit', unit_choices) }}
-            {{ status_select(form, errors) }}
         </div>
 
         <h2 class="cw-form-subhead">Ingredients <span>(quantities for one reference batch)</span></h2>
@@ -111,7 +110,7 @@
         <p class="form-text mt-2">Each ingredient's unit must be the same kind as its raw material's unit (mass, volume or pieces).</p>
 
         <div class="d-flex flex-wrap gap-2 mt-4">
-            <button type="submit" class="btn cw-btn-primary btn-sm" data-loading>{{ 'Save as new version' if formulation else 'Create formulation' }}</button>
+            <button type="submit" class="btn cw-btn-primary btn-sm" data-loading>{{ 'Save changes' if formulation else 'Create formulation' }}</button>
             <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('formulations.detail', formulation_id=formulation.id) if formulation else url_for('formulations.index') }}">Cancel</a>
         </div>
     </form>

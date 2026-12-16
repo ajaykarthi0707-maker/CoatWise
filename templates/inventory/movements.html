@@ -1,9 +1,9 @@
 {% extends "dashboards/_layout.html" %}
 {% from "catalog/_macros.html" import page_head %}
-{% block title %}Stock Movement History{% endblock %}
+{% block title %}Inventory{% endblock %}
 {% block content %}
 {% set filtered = q or item_type or movement_type or material_id or batch_id %}
-{{ page_head('Stock Movement History', url_for('dashboards.my_dashboard'), 'Dashboard', 'Every change to raw material and finished goods stock, with the balance after it, who made it and when.') }}
+{{ page_head('Inventory', url_for('dashboards.my_dashboard'), 'Dashboard', 'Raw material and finished paint stock, with every stock movement.') }}
 {% with active = 'movements' %}{% include "inventory/_nav.html" %}{% endwith %}
 
 <form method="get" action="{{ url_for('inventory.movements_page') }}" class="cw-panel cw-search cw-search-wide" role="search">

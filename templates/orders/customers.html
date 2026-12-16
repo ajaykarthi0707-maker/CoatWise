@@ -1,0 +1,30 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% block title %}My Customers{% endblock %}
+{% block content %}
+{{ page_head('My Customers', url_for('dashboards.my_dashboard'), 'Dashboard', 'Customers who have ordered from you. Read-only: customer accounts are managed by the Admin.') }}
+
+<section class="cw-panel cw-panel-flush">
+    {% if customers %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Customer name</th><th class="text-end">Number of orders</th><th class="text-end">Total purchase value</th><th>Last order date</th></tr></thead>
+            <tbody>
+                {% for c in customers %}
+                <tr>
+                    <td>{{ c.company_name }} <span class="cw-cell-sub">{{ c.full_name }}</span></td>
+                    <td class="text-end">{{ c.orders }}</td>
+                    <td class="text-end text-nowrap">{{ c.purchase_value|money }}</td>
+                    <td class="text-nowrap">{{ c.last_order.strftime('%d %b %Y') }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+            <tfoot><tr><th>{{ customers|length }} customer{{ 's' if customers|length != 1 }}</th><th class="text-end">{{ customers|sum(attribute='orders') }}</th><th class="text-end text-nowrap">{{ customers|sum(attribute='purchase_value')|money }}</th><th></th></tr></tfoot>
+        </table>
+    </div>
+    <p class="cw-panel-note cw-note-pad"><i class="bi bi-info-circle" aria-hidden="true"></i> The purchase value leaves out rejected and cancelled orders.</p>
+    {% else %}
+    <p class="cw-empty"><i class="bi bi-people" aria-hidden="true"></i> No customer has ordered from you yet.</p>
+    {% endif %}
+</section>
+{% endblock %}

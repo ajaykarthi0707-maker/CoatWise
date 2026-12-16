@@ -1,0 +1,36 @@
+{# Status badges for payments and refunds. #}
+{% macro payment_badge(status, labels) %}
+{% set tone = {'PAID': 'approved', 'PENDING': 'pending', 'FAILED': 'rejected'}.get(status, 'inactive') %}
+<span class="cw-status cw-status-{{ tone }}">{{ labels.get(status, status) }}</span>
+{% endmacro %}
+
+{% macro refund_badge(status, labels) %}
+{% if status %}
+{% set tone = {'REQUESTED': 'pending', 'REFUNDED': 'inactive', 'REJECTED': 'rejected'}.get(status, 'inactive') %}
+<span class="cw-status cw-status-{{ tone }}">{{ labels.get(status, status) }}</span>
+{% endif %}
+{% endmacro %}
+
+{% macro amounts_table(items, amounts) %}
+<div class="table-responsive">
+    <table class="table cw-table align-middle mb-0">
+        <thead><tr><th>Product</th><th>Pack size</th><th class="text-end">Quantity</th><th class="text-end">Unit price</th><th class="text-end">Total</th></tr></thead>
+        <tbody>
+            {% for i in items %}
+            <tr>
+                <td>{{ i.product_name }} <span class="cw-cell-sub cw-mono">{{ i.product_code }}</span></td>
+                <td class="text-nowrap">{{ i.pack_size }}</td>
+                <td class="text-end">{{ i.quantity }}</td>
+                <td class="text-end text-nowrap">{{ i.unit_price|money }}</td>
+                <td class="text-end text-nowrap">{{ i.line_total|money }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+        <tfoot>
+            <tr><th colspan="4" class="text-end">Subtotal</th><th class="text-end text-nowrap">{{ amounts.subtotal|money }}</th></tr>
+            <tr><th colspan="4" class="text-end">GST ({{ '%g'|format(amounts.tax_percent|float) }}%)</th><th class="text-end text-nowrap">{{ amounts.tax_amount|money }}</th></tr>
+            <tr class="cw-total-row"><th colspan="4" class="text-end">Amount payable</th><th class="text-end text-nowrap">{{ amounts.total|money }}</th></tr>
+        </tfoot>
+    </table>
+</div>
+{% endmacro %}

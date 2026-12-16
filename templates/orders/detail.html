@@ -3,10 +3,17 @@
 {% from "orders/_macros.html" import order_status, dispatch_status, tracking %}
 {% block title %}Order {{ order.order_number }}{% endblock %}
 {% block content %}
-{% set supplier_word = 'manufacturer' if order.supplier_role == 'MANUFACTURER' else 'distributor' %}
+{% set supplier_word = 'manufacturer' if order.supplier_role == 'MANUFACTURER' else 'dealer' %}
 {% call page_head('Order ' ~ order.order_number, back_url, back_label,
                   order.buyer_name ~ ' → ' ~ order.supplier_name ~ ' · placed ' ~ order.created_at.strftime('%d %b %Y, %H:%M')) %}
-    {{ order_status(order.status) }}
+    {{ order_status(order.status, customer) }}
+    {% if is_buyer and not pay_problem %}
+    <a class="btn btn-sm cw-btn-primary" href="{{ url_for('payments.pay', number=order.order_number) }}"><i class="bi bi-credit-card" aria-hidden="true"></i> Proceed to Payment</a>
+    {% endif %}
+    {% if customer %}
+    <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('orders.reorder', number=order.order_number) }}"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> Reorder</a>
+    {% if order.status not in ('REJECTED', 'CANCELLED') %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('orders.invoice', number=order.order_number) }}"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Download invoice</a>{% endif %}
+    {% endif %}
 {% endcall %}
 
 <section class="cw-panel">
@@ -40,7 +47,10 @@
                     <tbody>
                         {% for item in items %}
                         <tr>
-                            <td>{{ item.product_name }} <span class="cw-cell-sub">{{ item.product_code }}</span></td>
+                            <td>{{ item.product_name }} <span class="cw-cell-sub">{{ item.product_code }}</span>
+                                {% if current_user.role == 'DEALER' and order.status == 'DELIVERED' and order.order_type == 'DEALER_PURCHASE' %}
+                                <a class="btn btn-sm btn-outline-primary mt-1" href="{{ url_for('reviews.write', number=order.order_number, product_id=item.product_id) }}"><i class="bi bi-star" aria-hidden="true"></i> {{ 'Edit your review' if item.product_id in reviewed_products(order.id) else 'Rate this product' }}</a>
+                                {% endif %}</td>
                             <td>{{ item.pack_size }}</td>
                             <td class="text-end">{{ item.quantity }}</td>
                             <td class="text-end text-nowrap">{{ item.unit_price|money }}</td>
@@ -81,10 +91,26 @@
     </div>
 
     <div class="col-xl-4">
+        {% if order.order_type and (is_buyer or is_supplier) %}
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Payment</h2>
+                <span class="cw-status cw-status-{{ {'PAID': 'approved', 'REFUND_REQUESTED': 'pending', 'REFUNDED': 'inactive'}.get(order.payment_status, 'pending') }}">{{ payment_labels[order.payment_status] }}</span></div>
+            {% if payment %}
+            <p class="mb-2">{{ payment.amount|money }} paid on {{ payment.paid_at.strftime('%d %b %Y') }}.</p>
+            <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('payments.status', transaction_id=payment.transaction_id) }}">{{ 'Review refund request' if is_supplier and payment.refund_status == 'REQUESTED' else 'Payment details' }}</a>
+            {% elif is_buyer and not pay_problem %}
+            <a class="btn btn-sm cw-btn-primary" href="{{ url_for('payments.pay', number=order.order_number) }}"><i class="bi bi-credit-card" aria-hidden="true"></i> Proceed to Payment</a>
+            {% elif is_buyer %}
+            <p class="cw-panel-note mb-0">{{ pay_problem }}</p>
+            {% else %}
+            <p class="cw-panel-note mb-0">Not paid online yet.</p>
+            {% endif %}
+        </section>
+        {% endif %}
         <section class="cw-panel">
             <div class="cw-panel-head"><h2>Supplier</h2></div>
             <dl class="row cw-details mb-0">
-                <dt class="col-4">Company</dt><dd class="col-8">{{ order.supplier_name }} <span class="cw-cell-sub">{{ order.supplier_role|title }}</span></dd>
+                <dt class="col-4">Company</dt><dd class="col-8">{{ order.supplier_name }} <span class="cw-cell-sub">{{ order.supplier_role|role_label }}</span></dd>
                 <dt class="col-4">Contact</dt><dd class="col-8">{{ order.supplier_contact }}</dd>
                 <dt class="col-4">Phone</dt><dd class="col-8">{{ order.supplier_phone }}</dd>
                 <dt class="col-4">Email</dt><dd class="col-8">{{ order.supplier_email }}</dd>
@@ -93,7 +119,7 @@
         <section class="cw-panel">
             <div class="cw-panel-head"><h2>Buyer and delivery</h2></div>
             <dl class="row cw-details mb-0">
-                <dt class="col-4">Company</dt><dd class="col-8">{{ order.buyer_name }} <span class="cw-cell-sub">{{ order.buyer_role|title }}</span></dd>
+                <dt class="col-4">Company</dt><dd class="col-8">{{ order.buyer_name }} <span class="cw-cell-sub">{{ order.buyer_role|role_label }}</span></dd>
                 <dt class="col-4">Contact</dt><dd class="col-8">{{ order.buyer_contact }} &middot; {{ order.buyer_phone }}</dd>
                 <dt class="col-4">Deliver to</dt><dd class="col-8">{{ order.delivery_address }}</dd>
                 <dt class="col-4">Requested by</dt><dd class="col-8">{{ order.requested_delivery_date.strftime('%d %b %Y') if order.requested_delivery_date else 'No date requested' }}</dd>
@@ -113,6 +139,55 @@
                             data-confirm="Cancel order {{ order.order_number }}?{{ ' Its reserved stock is released.' if order.status != 'PENDING' }}"><i class="bi bi-x-circle" aria-hidden="true"></i> Cancel order</button>
                 </div>
             </form>
+        </section>
+        {% endif %}
+
+        {% if order.cancel_request_status or (is_buyer and order.status in cancel_requestable) %}
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Cancellation request</h2>
+                {% if order.cancel_request_status %}<span class="cw-status cw-status-{{ {'PENDING': 'pending', 'APPROVED': 'approved', 'REJECTED': 'rejected'}[order.cancel_request_status] }}">{{ {'PENDING': 'Pending', 'APPROVED': 'Approved', 'REJECTED': 'Rejected'}[order.cancel_request_status] }}</span>{% endif %}</div>
+            {% if order.cancel_request_status %}
+            <dl class="row cw-details">
+                <dt class="col-4">Reason</dt><dd class="col-8">{{ order.cancel_request_reason }}</dd>
+                <dt class="col-4">Requested</dt><dd class="col-8">{{ order.cancel_requested_at.strftime('%d %b %Y, %H:%M') }}</dd>
+                {% if order.cancel_decided_at %}<dt class="col-4">Decided</dt><dd class="col-8">{{ order.cancel_decided_at.strftime('%d %b %Y, %H:%M') }}</dd>{% endif %}
+                {% if order.cancel_request_response %}<dt class="col-4">Response</dt><dd class="col-8">{{ order.cancel_request_response }}</dd>{% endif %}
+            </dl>
+            {% if is_supplier and order.cancel_request_status == 'PENDING' %}
+            <p class="cw-panel-note">Approving cancels the order and releases its reserved stock{{ '; a paid order gets a refund request' if order.payment_status == 'PAID' }}.</p>
+            <div class="d-flex flex-wrap gap-3 align-items-start">
+                <form method="post" action="{{ url_for('orders.cancel_decide', number=order.order_number, decision='approve') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="btn btn-sm cw-btn-action cw-btn-approve" data-loading
+                            data-confirm="Cancel order {{ order.order_number }} and release its reserved stock?"><i class="bi bi-check2-circle" aria-hidden="true"></i> Approve cancellation</button>
+                </form>
+                <form method="post" action="{{ url_for('orders.cancel_decide', number=order.order_number, decision='reject') }}" class="flex-grow-1">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="text" class="form-control form-control-sm mb-2" name="response" maxlength="500" required placeholder="Reason for rejecting" aria-label="Reason for rejecting the cancellation">
+                    <button type="submit" class="btn btn-sm cw-btn-action cw-btn-reject" data-loading><i class="bi bi-x-circle" aria-hidden="true"></i> Reject</button>
+                </form>
+            </div>
+            {% endif %}
+            {% else %}
+            <p class="cw-panel-note">The seller has confirmed this order, so cancelling needs their approval. Nothing changes until they approve.</p>
+            <form method="post" action="{{ url_for('orders.cancel_request', number=order.order_number) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <label for="cancel_request_reason" class="form-label">Reason</label>
+                <input type="text" class="form-control" id="cancel_request_reason" name="reason" maxlength="500" required>
+                <div class="cw-form-actions">
+                    <button type="submit" class="btn btn-sm cw-btn-action cw-btn-reject" data-loading
+                            data-confirm="Ask the seller to cancel order {{ order.order_number }}?"><i class="bi bi-x-circle" aria-hidden="true"></i> Request cancellation</button>
+                </div>
+            </form>
+            {% endif %}
+        </section>
+        {% endif %}
+
+        {% if is_buyer and order.status == 'DELIVERED' %}
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Return or damage</h2></div>
+            <p class="cw-panel-note">Unwanted or damaged packs? Ask the seller to take them back.</p>
+            <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('returns.new') }}"><i class="bi bi-arrow-return-left" aria-hidden="true"></i> Request a return</a>
         </section>
         {% endif %}
 

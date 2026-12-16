@@ -1,8 +1,16 @@
 {% extends "dashboards/_layout.html" %}
 {% from "catalog/_macros.html" import page_head, record_status, status_toggle, delete_button %}
-{% block title %}{{ material.material_name }}{% endblock %}
+{% block title %}{{ material.material_name }}
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Recent stock movements</h2>
+        <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('inventory.movements_page', material_id=material.id) }}">All movements</a></div>
+    {% with rows = history %}{% include "inventory/_movement_table.html" %}{% endwith %}
+</section>
+{% endblock %}
 {% block content %}
 {% call page_head(material.material_name, url_for('raw_materials.index'), 'Raw materials', material.material_code) %}
+    {% if material.status == 'ACTIVE' %}<a class="btn btn-sm cw-btn-primary" href="{{ url_for('inventory.purchase', material_id=material.id) }}"><i class="bi bi-cart-plus" aria-hidden="true"></i> Record purchase</a>{% endif %}
+    <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('inventory.adjust', material_id=material.id) }}"><i class="bi bi-sliders" aria-hidden="true"></i> Adjust stock</a>
     <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('raw_materials.edit', material_id=material.id) }}"><i class="bi bi-pencil" aria-hidden="true"></i> Edit</a>
     {{ status_toggle(url_for('raw_materials.change_status', material_id=material.id), material.status, material.material_name) }}
     {{ delete_button(url_for('raw_materials.delete', material_id=material.id), material.material_name,
@@ -23,11 +31,6 @@
             <span class="cw-tile-value">{{ material.current_stock|qty }} <small>{{ material.unit }}</small></span></span>
     </div>
     <div class="cw-tile">
-        <span class="cw-tile-icon"><i class="bi bi-flag" aria-hidden="true"></i></span>
-        <span class="cw-tile-body"><span class="cw-tile-label">Opening stock</span>
-            <span class="cw-tile-value">{{ material.opening_stock|qty }} <small>{{ material.unit }}</small></span></span>
-    </div>
-    <div class="cw-tile">
         <span class="cw-tile-icon"><i class="bi bi-arrow-down-circle" aria-hidden="true"></i></span>
         <span class="cw-tile-body"><span class="cw-tile-label">Minimum stock level</span>
             <span class="cw-tile-value">{{ material.minimum_stock|qty }} <small>{{ material.unit }}</small></span></span>
@@ -39,7 +42,6 @@
         <section class="cw-panel h-100">
             <div class="cw-panel-head"><h2>Material details</h2>{{ record_status(material.status) }}</div>
             <dl class="row cw-details mb-0">
-                <dt class="col-sm-4">Raw Material ID</dt><dd class="col-sm-8 cw-mono">#{{ material.id }}</dd>
                 <dt class="col-sm-4">Material Name</dt><dd class="col-sm-8">{{ material.material_name }}</dd>
                 <dt class="col-sm-4">Material Code</dt><dd class="col-sm-8 cw-mono">{{ material.material_code }}</dd>
                 <dt class="col-sm-4">Category</dt><dd class="col-sm-8">{{ material.category }}</dd>
@@ -48,6 +50,7 @@
                 <dt class="col-sm-4">Supplier Name</dt><dd class="col-sm-8">{{ material.supplier_name }}</dd>
                 <dt class="col-sm-4">Supplier Contact</dt><dd class="col-sm-8">{{ material.supplier_contact or '—' }}</dd>
                 <dt class="col-sm-4">Storage Location</dt><dd class="col-sm-8">{{ material.storage_location or '—' }}</dd>
+                <dt class="col-sm-4">Opening Stock</dt><dd class="col-sm-8">{{ material.opening_stock|qty }} {{ material.unit }}</dd>
                 <dt class="col-sm-4">Description</dt><dd class="col-sm-8 cw-prewrap">{{ material.description or '—' }}</dd>
                 <dt class="col-sm-4">Created</dt><dd class="col-sm-8">{{ material.created_at.strftime('%d %b %Y, %H:%M') }}</dd>
                 <dt class="col-sm-4">Last Updated</dt><dd class="col-sm-8">{{ material.updated_at.strftime('%d %b %Y, %H:%M') }}</dd>
@@ -61,7 +64,7 @@
             <ul class="cw-list">
                 {% for f in used_in %}
                 <li>
-                    <a class="cw-link" href="{{ url_for('formulations.detail', formulation_id=f.id) }}">{{ f.product_name }} &middot; v{{ f.version_number }}</a>
+                    <a class="cw-link" href="{{ url_for('formulations.detail', formulation_id=f.id) }}">{{ f.formulation_name }}</a>
                     <span class="cw-cell-sub">{{ f.quantity|qty }} {{ f.unit }} per {{ f.batch_quantity|qty }} {{ f.batch_unit }} batch</span>
                     {{ record_status(f.status) }}
                 </li>
@@ -73,4 +76,10 @@
         </section>
     </div>
 </div>
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Recent stock movements</h2>
+        <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('inventory.movements_page', material_id=material.id) }}">All movements</a></div>
+    {% with rows = history %}{% include "inventory/_movement_table.html" %}{% endwith %}
+</section>
 {% endblock %}

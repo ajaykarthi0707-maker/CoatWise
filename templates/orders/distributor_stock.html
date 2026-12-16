@@ -1,14 +1,16 @@
 {% extends "dashboards/_layout.html" %}
 {% from "catalog/_macros.html" import page_head %}
+{% from "catalog/_filters.html" import filter_fields, filter_problems, expiry_badge, expiry_tabs %}
+{% from "reviews/_macros.html" import stars %}
 {% block title %}Inventory{% endblock %}
 {% block content %}
-{% call page_head('Inventory', url_for('dashboards.my_dashboard'), 'Dashboard', 'Paint received from manufacturers. Free stock can be ordered by dealers; committed stock is reserved for accepted dealer orders until it is dispatched.') %}
+{% call page_head('Inventory', url_for('dashboards.my_dashboard'), 'Dashboard', 'Paint received from manufacturers. Free stock can be ordered by customers; committed stock is reserved for accepted customer orders until it is dispatched.') %}
     <a class="btn cw-btn-primary btn-sm" href="{{ url_for('orders.distributor_new_order') }}"><i class="bi bi-cart-plus me-1" aria-hidden="true"></i>Order from a manufacturer</a>
 {% endcall %}
 
 <section class="cw-tiles cw-tiles-compact" aria-label="Stock summary">
     <div class="cw-tile"><span class="cw-tile-body"><span class="cw-tile-label">Stock on hand</span><span class="cw-tile-value">{{ stats.on_hand }}</span><span class="cw-tile-note">packs</span></span></div>
-    <div class="cw-tile"><span class="cw-tile-body"><span class="cw-tile-label">Committed</span><span class="cw-tile-value">{{ stats.committed }}</span><span class="cw-tile-note">reserved for dealer orders</span></span></div>
+    <div class="cw-tile"><span class="cw-tile-body"><span class="cw-tile-label">Committed</span><span class="cw-tile-value">{{ stats.committed }}</span><span class="cw-tile-note">reserved for customer orders</span></span></div>
     <div class="cw-tile"><span class="cw-tile-body"><span class="cw-tile-label">Free stock</span><span class="cw-tile-value">{{ stats.free }}</span><span class="cw-tile-note">on hand minus committed</span></span></div>
     <div class="cw-tile"><span class="cw-tile-body"><span class="cw-tile-label">Products and sizes</span><span class="cw-tile-value">{{ stats['items'] }}</span></span></div>
 </section>
@@ -21,22 +23,33 @@
             <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="100" placeholder="Product, code or manufacturer">
         </div>
     </div>
+    <div class="cw-search-role">
+        <label for="category" class="form-label">Category</label>
+        <select class="form-select" id="category" name="category" data-filter-submit>
+            <option value="">All categories</option>
+            {% for c in categories %}<option value="{{ c }}" {{ 'selected' if c == category }}>{{ c }}</option>{% endfor %}
+        </select>
+    </div>
+    {{ filter_fields(filters, 'Selling price') }}
     <div class="cw-search-buttons">
         <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-search me-1" aria-hidden="true"></i>Search</button>
-        {% if q %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('orders.distributor_inventory') }}">Clear</a>{% endif %}
+        {% if q or category or filters.active %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('orders.distributor_inventory') }}">Clear filters</a>{% endif %}
     </div>
 </form>
+{{ filter_problems(filters) }}
 
 <section class="cw-panel cw-panel-flush">
     <div class="cw-panel-head cw-panel-head-pad"><h2>Stock by product</h2></div>
     {% if summary %}
     <div class="table-responsive">
         <table class="table cw-table align-middle mb-0">
-            <thead><tr><th>Product</th><th>Pack size</th><th class="text-end">Received</th><th class="text-end">On hand</th><th class="text-end">Committed</th><th class="text-end">Free</th><th class="text-end">Dispatched</th><th>Price dealers pay</th></tr></thead>
+            <thead><tr><th>Product</th><th>Pack size</th><th class="text-end">Received</th><th class="text-end">On hand</th><th class="text-end">Committed</th><th class="text-end">Free</th><th class="text-end">Dispatched</th><th>Price customers pay</th></tr></thead>
             <tbody>
+                {% set ratings = ratings_for(summary|map(attribute='product_id')) %}
                 {% for s in summary %}
                 <tr>
-                    <td>{{ s.product_name }} <span class="cw-cell-sub">{{ s.product_code }} &middot; {{ s.manufacturer_name }}</span></td>
+                    <td>{{ s.product_name }} <span class="cw-cell-sub">{{ s.product_code }} &middot; {{ s.manufacturer_name }}</span>
+                        {% set r = ratings.get(s.product_id) %}<a class="text-decoration-none small" href="{{ url_for('reviews.product', product_id=s.product_id) }}">{{ stars(r.avg, r.count) if r else stars(None) }}</a></td>
                     <td class="text-nowrap">{{ s.pack_size }}</td>
                     <td class="text-end">{{ s.received }}</td>
                     <td class="text-end">{{ s.on_hand }}</td>
@@ -60,20 +73,23 @@
             </tbody>
         </table>
     </div>
-    {% elif q %}
-    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No stock matches your search.</p>
+    {% elif q or category or filters.active %}
+    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No stock matches your search or filters. <span class="cw-empty-action"><a class="btn btn-sm btn-outline-secondary" href="{{ request.path }}"><i class="bi bi-x-circle" aria-hidden="true"></i> Clear filters</a></span></p>
     {% else %}
     <div class="cw-empty"><i class="bi bi-box-seam" aria-hidden="true"></i> No stock yet. Packs appear here when an order from a manufacturer is delivered.
         <div class="mt-3"><a class="btn cw-btn-primary btn-sm" href="{{ url_for('orders.distributor_new_order') }}">Order from a manufacturer</a></div></div>
     {% endif %}
 </section>
 
-{% if lots %}
+{% if lots or expiry %}
 <section class="cw-panel cw-panel-flush">
-    <div class="cw-panel-head cw-panel-head-pad"><h2>Stock by production batch</h2></div>
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Stock by production batch</h2>
+        <span class="cw-panel-hint">Expiring soon = within {{ config.EXPIRY_WARNING_DAYS }} days. Expired batches cannot be sold or dispatched.</span></div>
+    <div class="cw-panel-head-pad pt-0">{{ expiry_tabs('orders.distributor_inventory', expiry, expiry_counts) }}</div>
+    {% if not lots %}<p class="cw-empty"><i class="bi bi-calendar-check" aria-hidden="true"></i> No batches {{ 'expiring soon' if expiry == 'soon' else 'past their expiry date' }}.</p>{% else %}
     <div class="table-responsive">
         <table class="table cw-table align-middle mb-0">
-            <thead><tr><th>Product</th><th>Batch</th><th>Passport</th><th class="text-end">Received</th><th class="text-end">Free</th><th class="text-end">Committed</th><th class="text-end">Dispatched</th><th>First received</th></tr></thead>
+            <thead><tr><th>Product</th><th>Batch</th><th>Passport</th><th class="text-end">Received</th><th class="text-end">Free</th><th class="text-end">Committed</th><th class="text-end">Dispatched</th><th>First received</th><th>Expiry</th></tr></thead>
             <tbody>
                 {% for l in lots %}
                 <tr>
@@ -85,11 +101,13 @@
                     <td class="text-end">{{ l.quantity_reserved }}</td>
                     <td class="text-end">{{ l.quantity_dispatched }}</td>
                     <td class="cw-cell-small text-nowrap">{{ l.first_received_at.strftime('%d %b %Y') }}</td>
+                    <td class="text-nowrap">{{ expiry_badge(l.expiry_date) }}</td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
     </div>
+    {% endif %}
 </section>
 
 <section class="cw-panel cw-panel-flush">

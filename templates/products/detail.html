@@ -1,5 +1,6 @@
 {% extends "dashboards/_layout.html" %}
 {% from "catalog/_macros.html" import page_head, record_status, status_toggle, delete_button %}
+{% from "reviews/_macros.html" import stars, summary %}
 {% block title %}{{ product.product_name }}{% endblock %}
 {% block content %}
 {% call page_head(product.product_name, url_for('products.index'), 'Products', product.product_code) %}
@@ -14,7 +15,6 @@
         <section class="cw-panel h-100">
             <div class="cw-panel-head"><h2>Product details</h2>{{ record_status(product.status) }}</div>
             <dl class="row cw-details mb-0">
-                <dt class="col-sm-4">Product ID</dt><dd class="col-sm-8 cw-mono">#{{ product.id }}</dd>
                 <dt class="col-sm-4">Product Name</dt><dd class="col-sm-8">{{ product.product_name }}</dd>
                 <dt class="col-sm-4">Product Code</dt><dd class="col-sm-8 cw-mono">{{ product.product_code }}</dd>
                 <dt class="col-sm-4">Category</dt><dd class="col-sm-8">{{ product.category }}</dd>
@@ -23,6 +23,7 @@
                 <dd class="col-sm-8">{% for size in product.packaging_sizes.split(', ') %}<span class="cw-chip">{{ size }}</span>{% endfor %}</dd>
                 <dt class="col-sm-4">Unit of Measurement</dt><dd class="col-sm-8">{{ product.unit }}</dd>
                 <dt class="col-sm-4">Base Selling Price</dt><dd class="col-sm-8">{{ product.base_price|money }} per {{ product.unit }}</dd>
+                <dt class="col-sm-4">Customer Rating</dt><dd class="col-sm-8">{{ summary(product.id, rating_of(product.id)) }}</dd>
                 <dt class="col-sm-4">Description</dt><dd class="col-sm-8 cw-prewrap">{{ product.description or '—' }}</dd>
                 <dt class="col-sm-4">Created</dt><dd class="col-sm-8">{{ product.created_at.strftime('%d %b %Y, %H:%M') }}</dd>
                 <dt class="col-sm-4">Last Updated</dt><dd class="col-sm-8">{{ product.updated_at.strftime('%d %b %Y, %H:%M') }}</dd>
@@ -31,22 +32,24 @@
     </div>
     <div class="col-xl-5">
         <section class="cw-panel h-100">
-            <div class="cw-panel-head">
-                <h2>Formulations</h2>
-                <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('formulations.create', product_id=product.id) }}"><i class="bi bi-plus-lg" aria-hidden="true"></i> New</a>
-            </div>
-            {% if formulations %}
+            <div class="cw-panel-head"><h2>Formulation</h2></div>
+            {% if formulation %}
             <ul class="cw-list">
-                {% for f in formulations %}
                 <li>
-                    <a class="cw-link" href="{{ url_for('formulations.detail', formulation_id=f.id) }}">v{{ f.version_number }} &middot; {{ f.formulation_name }}</a>
-                    <span class="cw-cell-sub">{{ f.item_count }} ingredient{{ 's' if f.item_count != 1 }} &middot; batch {{ f.batch_quantity|qty }} {{ f.batch_unit }}</span>
-                    {{ record_status(f.status) }}
+                    <a class="cw-link" href="{{ url_for('formulations.detail', formulation_id=formulation.id) }}">{{ formulation.formulation_name }}</a>
+                    <span class="cw-cell-sub">{{ formulation.item_count }} ingredient{{ 's' if formulation.item_count != 1 }} &middot; recipe for {{ formulation.batch_quantity|qty }} {{ formulation.batch_unit }}</span>
+                    {{ record_status(formulation.status) }}
                 </li>
-                {% endfor %}
             </ul>
+            <div class="d-flex flex-wrap gap-2 mt-3">
+                <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('formulations.edit', formulation_id=formulation.id) }}"><i class="bi bi-pencil" aria-hidden="true"></i> Edit recipe</a>
+                {% if formulation.status == 'ACTIVE' and product.status == 'ACTIVE' %}
+                <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('formulations.detail', formulation_id=formulation.id) }}#calculate"><i class="bi bi-calculator" aria-hidden="true"></i> Materials for a batch</a>
+                {% endif %}
+            </div>
             {% else %}
             <p class="cw-empty cw-empty-sm"><i class="bi bi-eyedropper" aria-hidden="true"></i> No formulation has been defined for this product yet.</p>
+            <a class="btn btn-sm cw-btn-primary" href="{{ url_for('formulations.create', product_id=product.id) }}"><i class="bi bi-plus-lg" aria-hidden="true"></i> Create formulation</a>
             {% endif %}
         </section>
     </div>

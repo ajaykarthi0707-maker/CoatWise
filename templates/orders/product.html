@@ -1,0 +1,65 @@
+{% extends "dashboards/_layout.html" %}
+{% from "reviews/_macros.html" import stars, summary %}
+{% from "catalog/_macros.html" import page_head %}
+{% block title %}{{ product.product_name }}{% endblock %}
+{% block content %}
+{{ page_head(product.product_name, url_for('orders.dealer_products'), 'Browse Products', product.product_code ~ ' · ' ~ product.category) }}
+
+<div class="row g-3">
+    <div class="col-xl-4">
+        <section class="cw-panel h-100">
+            <div class="cw-panel-head"><h2>Product details</h2>
+                {% if product.offers %}<span class="cw-status cw-status-active">In stock</span>{% else %}<span class="cw-status cw-status-rejected">Out of stock</span>{% endif %}</div>
+            <dl class="row cw-details mb-0">
+                <dt class="col-5">Product name</dt><dd class="col-7">{{ product.product_name }}</dd>
+                <dt class="col-5">Product code</dt><dd class="col-7 cw-mono">{{ product.product_code }}</dd>
+                <dt class="col-5">Category</dt><dd class="col-7">{{ product.category }}</dd>
+                <dt class="col-5">Paint type</dt><dd class="col-7">{{ product.paint_type }}</dd>
+                <dt class="col-5">Pack sizes</dt><dd class="col-7">{{ product.packaging_sizes }}</dd>
+                <dt class="col-5">Rating</dt><dd class="col-7">{{ summary(product.id, rating_of(product.id)) }}</dd>
+                <dt class="col-5">Stock</dt><dd class="col-7">{{ product.free }} packs at {{ product.offers|map(attribute='supplier_name')|unique|list|length }} dealer(s)</dd>
+                {% if product.description %}<dt class="col-12">Description</dt><dd class="col-12">{{ product.description }}</dd>{% endif %}
+            </dl>
+        </section>
+    </div>
+    <div class="col-xl-8">
+        <section class="cw-panel cw-panel-flush h-100">
+            <div class="cw-panel-head cw-panel-head-pad"><h2>Available dealers</h2></div>
+            {% if product.offers %}
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead><tr><th>Dealer</th><th>Pack size</th><th class="text-end">Price per pack</th><th class="text-end">Available</th><th></th></tr></thead>
+                    <tbody>
+                        {% for o in product.offers %}
+                        <tr>
+                            <td>{{ o.supplier_name }}</td>
+                            <td class="text-nowrap">{{ o.pack_size }}</td>
+                            <td class="text-end text-nowrap">{{ o.price|money }}</td>
+                            <td class="text-end">{{ o.free }} <span class="cw-cell-sub">packs</span></td>
+                            <td class="text-end"><a class="btn btn-sm cw-btn-primary" href="{{ url_for('orders.dealer_new_order', supplier_id=o.supplier_id) }}"><i class="bi bi-cart-plus" aria-hidden="true"></i> Order</a></td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="cw-empty"><i class="bi bi-box" aria-hidden="true"></i> No dealer has this product in stock right now.</p>
+            {% endif %}
+        </section>
+    </div>
+</div>
+
+{% set product_reviews = reviews_of(product.id, current_user.id) %}
+<section class="cw-panel mt-3">
+    <div class="cw-panel-head"><h2>Customer reviews</h2>
+        <a class="btn btn-sm btn-outline-primary" href="{{ url_for('reviews.product', product_id=product.id) }}">All reviews &amp; write yours</a></div>
+    {% for r in product_reviews[:5] %}
+    <article class="cw-review">
+        <div class="cw-review-meta">{{ stars(r.rating, show_text=False) }} <strong>{{ r.customer_name }}</strong> <span>Verified purchase &middot; {{ r.updated_at.strftime('%d %b %Y') }}</span></div>
+        {% if r.review_text %}<p class="mb-0 mt-1">{{ r.review_text }}</p>{% endif %}
+    </article>
+    {% else %}
+    <p class="cw-empty"><i class="bi bi-star" aria-hidden="true"></i> No reviews yet. Customers who receive this product can rate it.</p>
+    {% endfor %}
+</section>
+{% endblock %}

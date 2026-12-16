@@ -1,0 +1,100 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "payments/_macros.html" import payment_badge, refund_badge %}
+{% block title %}Payment {{ payment.transaction_id }}{% endblock %}
+{% block content %}
+{% set state = payment.status %}
+{% call page_head({'PAID': 'Payment successful', 'FAILED': 'Payment failed', 'PENDING': 'Payment pending'}[state],
+                  url_for('payments.history'), 'Payment history',
+                  flow_label ~ ' · order ' ~ payment.order_number) %}
+    {{ payment_badge(state, labels) }} {{ refund_badge(payment.refund_status, refund_labels) }}
+{% endcall %}
+
+<section class="cw-panel cw-pay-result cw-pay-{{ state|lower }}">
+    {% if state == 'PAID' %}
+    <p class="cw-pay-icon"><i class="bi bi-check-circle" aria-hidden="true"></i></p>
+    <p>{{ payment.amount|money }} was paid and verified with Razorpay{% if payment.method %} by {{ payment.method|upper }}{% endif %}. The order is marked as paid.</p>
+    {% elif state == 'FAILED' %}
+    <p class="cw-pay-icon"><i class="bi bi-x-circle" aria-hidden="true"></i></p>
+    <p>The payment did not go through{% if payment.failure_reason %}: {{ payment.failure_reason }}{% else %}.{% endif %} No money was taken and the order is still unpaid.</p>
+    {% else %}
+    <p class="cw-pay-icon"><i class="bi bi-hourglass-split" aria-hidden="true"></i></p>
+    <p>This payment is not confirmed yet. If you finished paying, check the status; otherwise you can pay again.</p>
+    {% endif %}
+    <div class="d-flex flex-wrap gap-2 justify-content-center">
+        {% if is_payer and state == 'PENDING' %}
+        <form method="post" action="{{ url_for('payments.check', transaction_id=payment.transaction_id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn btn-sm cw-btn-action cw-btn-neutral" data-loading><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Check status</button>
+        </form>
+        {% endif %}
+        {% if is_payer and state != 'PAID' and payment.order_payment_status == 'UNPAID' %}
+        <a class="btn btn-sm cw-btn-primary" href="{{ url_for('payments.pay', number=payment.order_number) }}"><i class="bi bi-credit-card" aria-hidden="true"></i> Try again</a>
+        {% endif %}
+        {% if state == 'PAID' %}
+        <a class="btn btn-sm cw-btn-primary" href="{{ url_for('payments.receipt', transaction_id=payment.transaction_id) }}"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Download receipt</a>
+        {% endif %}
+        <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('orders.detail', number=payment.order_number) }}">View order</a>
+    </div>
+</section>
+
+<div class="row g-3">
+    <div class="col-lg-6">
+        <section class="cw-panel h-100">
+            <div class="cw-panel-head"><h2>Payment details</h2></div>
+            <dl class="row cw-details mb-0">
+                <dt class="col-5">Transaction ID</dt><dd class="col-7 cw-mono">{{ payment.transaction_id }}</dd>
+                <dt class="col-5">Order ID</dt><dd class="col-7 cw-mono">{{ payment.order_number }}</dd>
+                <dt class="col-5">Flow</dt><dd class="col-7">{{ flow_label }}</dd>
+                <dt class="col-5">Paid by</dt><dd class="col-7">{{ payment.payer_company }}</dd>
+                <dt class="col-5">Paid to</dt><dd class="col-7">{{ payment.payee_company }}</dd>
+                <dt class="col-5">Subtotal</dt><dd class="col-7">{{ payment.subtotal|money }}</dd>
+                <dt class="col-5">GST ({{ '%g'|format(payment.tax_percent|float) }}%)</dt><dd class="col-7">{{ payment.tax_amount|money }}</dd>
+                <dt class="col-5">Amount</dt><dd class="col-7"><strong>{{ payment.amount|money }}</strong></dd>
+                <dt class="col-5">Started</dt><dd class="col-7">{{ payment.created_at.strftime('%d %b %Y, %H:%M') }}</dd>
+                {% if payment.paid_at %}<dt class="col-5">Paid</dt><dd class="col-7">{{ payment.paid_at.strftime('%d %b %Y, %H:%M') }}</dd>{% endif %}
+            </dl>
+        </section>
+    </div>
+    {% if state == 'PAID' %}
+    <div class="col-lg-6">
+        <section class="cw-panel h-100">
+            <div class="cw-panel-head"><h2>Refund</h2>{{ refund_badge(payment.refund_status, refund_labels) }}</div>
+            {% if payment.refund_status %}
+            <dl class="row cw-details">
+                <dt class="col-5">Reason</dt><dd class="col-7">{{ payment.refund_reason }}</dd>
+                <dt class="col-5">Requested</dt><dd class="col-7">{{ payment.refund_requested_at.strftime('%d %b %Y, %H:%M') }}</dd>
+                {% if payment.refund_decided_at %}<dt class="col-5">Decided</dt><dd class="col-7">{{ payment.refund_decided_at.strftime('%d %b %Y, %H:%M') }}</dd>{% endif %}
+                {% if payment.refund_response %}<dt class="col-5">Response</dt><dd class="col-7">{{ payment.refund_response }}</dd>{% endif %}
+            </dl>
+            {% endif %}
+            {% if is_payer and not payment.refund_status %}
+            <form method="post" action="{{ url_for('payments.refund_request', transaction_id=payment.transaction_id) }}" class="cw-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <label for="reason" class="form-label">Reason for the refund</label>
+                <textarea class="form-control mb-2" id="reason" name="reason" rows="2" maxlength="500" required></textarea>
+                <button type="submit" class="btn btn-sm cw-btn-action cw-btn-neutral" data-loading
+                        data-confirm="Ask {{ payment.payee_company }} to refund {{ payment.amount|money }}?"><i class="bi bi-arrow-return-left" aria-hidden="true"></i> Request refund</button>
+            </form>
+            {% elif not is_payer and payment.refund_status == 'REQUESTED' %}
+            <div class="d-flex flex-wrap gap-3 align-items-start">
+                <form method="post" action="{{ url_for('payments.refund_decide', transaction_id=payment.transaction_id, decision='approve') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="btn btn-sm cw-btn-action cw-btn-approve" data-loading
+                            data-confirm="Refund {{ payment.amount|money }} to {{ payment.payer_company }}?"><i class="bi bi-check2-circle" aria-hidden="true"></i> Approve refund</button>
+                </form>
+                <form method="post" action="{{ url_for('payments.refund_decide', transaction_id=payment.transaction_id, decision='reject') }}" class="flex-grow-1">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="text" class="form-control form-control-sm mb-2" name="response" maxlength="500" required placeholder="Reason for rejecting" aria-label="Reason for rejecting">
+                    <button type="submit" class="btn btn-sm cw-btn-action cw-btn-reject" data-loading><i class="bi bi-x-circle" aria-hidden="true"></i> Reject refund</button>
+                </form>
+            </div>
+            {% elif not payment.refund_status %}
+            <p class="cw-panel-note mb-0">No refund has been requested.</p>
+            {% endif %}
+        </section>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

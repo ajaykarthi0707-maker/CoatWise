@@ -1,0 +1,44 @@
+{# Stock status and price range fields, shared by the product search forms. #}
+{% macro filter_fields(f, price_label='Price') %}
+<div class="cw-search-role">
+    <label for="stock" class="form-label">Stock</label>
+    <select class="form-select" id="stock" name="stock" data-filter-submit>
+        <option value="">Any stock</option>
+        {% for key, label in f.options.items() %}<option value="{{ key }}" {{ 'selected' if key == f.stock }}>{{ label }}</option>{% endfor %}
+    </select>
+</div>
+<div class="cw-search-price">
+    <span class="form-label d-block">{{ price_label }} (₹)</span>
+    <div class="d-flex gap-1">
+        <input type="number" class="form-control" name="min_price" min="0" step="0.01" inputmode="decimal" placeholder="Min" aria-label="Minimum price"
+               value="{{ f.min_price if f.min_price is not none else '' }}">
+        <input type="number" class="form-control" name="max_price" min="0" step="0.01" inputmode="decimal" placeholder="Max" aria-label="Maximum price"
+               value="{{ f.max_price if f.max_price is not none else '' }}">
+    </div>
+</div>
+{% endmacro %}
+
+{% macro filter_problems(f) %}
+{% if f.problems %}<div class="alert alert-warning cw-alert" role="alert"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ f.problems|join(' ') }} That filter was not applied.</div>{% endif %}
+{% endmacro %}
+
+{% macro stock_badge(state, free) %}
+{% set tone = {'in': 'active', 'low': 'pending', 'out': 'rejected'}[state] %}
+<span class="cw-status cw-status-{{ tone }}">{{ {'in': 'In stock', 'low': 'Low stock', 'out': 'Out of stock'}[state] }}</span><span class="cw-cell-sub">{{ free }} packs free</span>
+{% endmacro %}
+
+{% macro expiry_badge(expiry_date) %}
+{% set state = expiry_state(expiry_date) %}
+{% if state %}
+<span class="cw-status cw-status-{{ {'normal': 'active', 'soon': 'pending', 'expired': 'rejected'}[state] }}">{{ {'normal': 'Normal', 'soon': 'Expiring soon', 'expired': 'Expired'}[state] }}</span><span class="cw-cell-sub">{{ expiry_date.strftime('%d %b %Y') }}</span>
+{% else %}<span class="cw-cell-sub">Not set</span>{% endif %}
+{% endmacro %}
+
+{# Expiry filter tabs for a batch-wise stock table; counts = {'soon': n, 'expired': n}. #}
+{% macro expiry_tabs(endpoint, current, counts, args={}) %}
+<ul class="nav cw-filter" aria-label="Filter by expiry">
+    <li><a class="{{ 'active' if not current }}" href="{{ url_for(endpoint, **args) }}">All batches</a></li>
+    <li><a class="{{ 'active' if current == 'soon' }}" href="{{ url_for(endpoint, expiry='soon', **args) }}">Expiring soon <span>{{ counts.soon }}</span></a></li>
+    <li><a class="{{ 'active' if current == 'expired' }}" href="{{ url_for(endpoint, expiry='expired', **args) }}">Expired <span>{{ counts.expired }}</span></a></li>
+</ul>
+{% endmacro %}

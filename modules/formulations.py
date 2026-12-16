@@ -4,8 +4,11 @@ A formulation is the recipe for one product: the raw materials and quantities
 needed for a reference batch (for example 100 L of paint).
 
 Versions: every saved recipe is kept. Editing a formulation saves the changes
-as a new version of the same product; earlier versions stay unchanged as
-history. At most one version of a product is ACTIVE at any time.
+as a new version of the same product; earlier versions stay unchanged because
+past production batches refer to them. At most one version of a product is
+ACTIVE at any time. The screens show one *current* formulation per product
+(the active version, or the latest one if none is active); older versions
+stay reachable from the batches that used them and through the REST API.
 
 Units: each ingredient is measured in a unit of the same kind (mass, volume or
 count) as its raw material, and the batch in a unit of the same kind as the
@@ -177,7 +180,14 @@ def _validate_items(v, items, manufacturer_id):
 
 
 # --- Data access -------------------------------------------------------------------
-def list_formulations(manufacturer_id, product_id=None, q="", status=""):
+# SQL condition (on alias f): f is its product's current formulation.
+CURRENT_SQL = (
+    "f.id = (SELECT f2.id FROM formulations f2 WHERE f2.product_id = f.product_id "
+    "ORDER BY f2.status = 'ACTIVE' DESC, f2.version_number DESC LIMIT 1)"
+)
+
+
+def list_formulations(manufacturer_id, product_id=None, q="", status="", current_only=False):
     sql = (
         f"SELECT {COLUMNS}, "
         "(SELECT COUNT(*) FROM formulation_items i WHERE i.formulation_id = f.id) AS item_count, "
@@ -195,14 +205,25 @@ def list_formulations(manufacturer_id, product_id=None, q="", status=""):
     if status:
         sql += " AND f.status = %s"
         params.append(status)
+    if current_only:
+        sql += f" AND {CURRENT_SQL}"
     sql += " ORDER BY p.product_name, f.product_id, f.version_number DESC"
     return query_all(sql, params)
 
 
 def get_formulation(manufacturer_id, formulation_id):
     return query_one(
-        f"SELECT {COLUMNS} {_FROM} WHERE f.id = %s AND f.manufacturer_id = %s",
+        f"SELECT {COLUMNS}, {CURRENT_SQL} AS is_current {_FROM} "
+        "WHERE f.id = %s AND f.manufacturer_id = %s",
         (formulation_id, manufacturer_id),
+    )
+
+
+def current_formulation(manufacturer_id, product_id):
+    """The product's current formulation (see CURRENT_SQL), or None."""
+    return query_one(
+        f"SELECT {COLUMNS} {_FROM} WHERE f.manufacturer_id = %s AND f.product_id = %s "
+        f"AND {CURRENT_SQL}", (manufacturer_id, product_id),
     )
 
 
@@ -229,10 +250,11 @@ def versions(manufacturer_id, product_id):
 
 
 def formulations_using_material(manufacturer_id, material_id):
+    """Current formulations that use the material."""
     return query_all(
         f"SELECT {COLUMNS}, i.quantity, i.unit {_FROM} "
         "JOIN formulation_items i ON i.formulation_id = f.id "
-        "WHERE f.manufacturer_id = %s AND i.raw_material_id = %s "
+        f"WHERE f.manufacturer_id = %s AND i.raw_material_id = %s AND {CURRENT_SQL} "
         "ORDER BY p.product_name, f.version_number DESC",
         (manufacturer_id, material_id),
     )
@@ -310,11 +332,12 @@ def set_status(manufacturer_id, formulation, status):
         )
 
 
-def stats(manufacturer_id):
+def stats(manufacturer_id, current_only=False):
     row = query_one(
         "SELECT COUNT(*) AS total, COALESCE(SUM(status = %s), 0) AS active, "
         "COUNT(DISTINCT product_id) AS products "
-        "FROM formulations WHERE manufacturer_id = %s",
+        "FROM formulations f WHERE manufacturer_id = %s"
+        + (f" AND {CURRENT_SQL}" if current_only else ""),
         (STATUS_ACTIVE, manufacturer_id),
     )
     return {
@@ -412,8 +435,9 @@ def _form_context(form, items, errors, formulation=None):
         "unit_choices": UNIT_CHOICES,
         "unit_kinds": {code: kind for code, (kind, _, _) in UNITS.items()},
         "products": query_all(
-            "SELECT id, product_name, product_code, unit, status FROM products "
-            "WHERE manufacturer_id = %s ORDER BY product_name",
+            "SELECT id, product_name, product_code, unit, status, "
+            "EXISTS (SELECT 1 FROM formulations f WHERE f.product_id = products.id) "
+            "AS has_formulation FROM products WHERE manufacturer_id = %s ORDER BY product_name",
             (mine,),
         ),
         "materials": query_all(
@@ -433,7 +457,7 @@ def index():
     product_id = _as_int(request.args.get("product_id"))
     return render_template(
         "formulations/list.html",
-        formulations=list_formulations(mine, product_id, q, status),
+        formulations=list_formulations(mine, product_id, q, status, current_only=True),
         products=query_all(
             "SELECT id, product_name, product_code FROM products "
             "WHERE manufacturer_id = %s ORDER BY product_name",
@@ -442,7 +466,7 @@ def index():
         q=q,
         status=status,
         product_id=product_id,
-        counts=stats(mine),
+        counts=stats(mine, current_only=True),
     )
 
 
@@ -458,8 +482,11 @@ def create():
         v = validate(request.form, items, owner_id())
         errors = v.errors
         if not errors:
+            replaces = current_formulation(owner_id(), v.data["product_id"])
             new_id = create_formulation(owner_id(), v.data)
-            flash(f"Formulation {v.data['formulation_name']} has been created.", "success")
+            flash(f"Formulation {v.data['formulation_name']} has been created"
+                  + (f" and replaces {replaces['formulation_name']} as the recipe of "
+                     f"{replaces['product_name']}." if replaces else "."), "success")
             return redirect(url_for("formulations.detail", formulation_id=new_id))
         flash("Please correct the highlighted fields and try again.", "danger")
     return (
@@ -471,6 +498,9 @@ def create():
 @formulations_bp.route("/<int:formulation_id>")
 @role_required(ROLE_MANUFACTURER)
 def detail(formulation_id):
+    from modules.production import requirements
+
+    mine = owner_id()
     formulation = _get_or_404(formulation_id)
     items = get_items(formulation_id)
     result, calc_errors = None, {}
@@ -478,13 +508,15 @@ def detail(formulation_id):
     if calc["quantity"]:
         quantity, unit, calc_errors = parse_requirement_request(request.args, formulation)
         if not calc_errors:
-            result = scale(formulation, items, quantity, unit)
+            # The same check production makes before a batch starts: free stock only.
+            result = requirements(mine, formulation, quantity, unit)
     return render_template(
         "formulations/detail.html",
         formulation=formulation,
         items=items,
         totals=base_totals(items),
-        history=versions(owner_id(), formulation["product_id"]),
+        current=None if formulation["is_current"]
+        else current_formulation(mine, formulation["product_id"]),
         calc=calc,
         calc_errors=calc_errors,
         result=result,
@@ -523,13 +555,8 @@ def edit(formulation_id):
         errors = v.errors
         if not errors:
             new_id = save_new_version(owner_id(), formulation, v.data)
-            saved = get_formulation(owner_id(), new_id)
-            flash(
-                f"Changes saved as version {saved['version_number']} of "
-                f"{formulation['product_name']}. Version "
-                f"{formulation['version_number']} is kept in the history.",
-                "success",
-            )
+            flash(f"Formulation {v.data['formulation_name']} has been updated. Batches "
+                  "already produced keep the recipe they were made with.", "success")
             return redirect(url_for("formulations.detail", formulation_id=new_id))
         flash("Please correct the highlighted fields and try again.", "danger")
     return (
@@ -549,11 +576,9 @@ def change_status(formulation_id):
         abort(400)
     set_status(owner_id(), formulation, new_status)
     if new_status == STATUS_ACTIVE:
-        flash(
-            f"Version {formulation['version_number']} is now the active formulation "
-            f"of {formulation['product_name']}.",
-            "success",
-        )
+        flash(f"{formulation['formulation_name']} is now the active formulation of "
+              f"{formulation['product_name']}.", "success")
     else:
-        flash(f"Version {formulation['version_number']} has been deactivated.", "success")
+        flash(f"{formulation['formulation_name']} has been deactivated. It cannot be used "
+              "for new production until it is activated again.", "success")
     return redirect(url_for("formulations.detail", formulation_id=formulation_id))

@@ -28,24 +28,30 @@
 
 <section class="cw-tiles cw-tiles-compact" aria-label="Orders by status">
     <a class="cw-tile cw-tile-link {{ 'cw-tile-current' if not group }}" href="{{ url_for(list_endpoint, view=view) }}">
-        <span class="cw-tile-body"><span class="cw-tile-label">All orders</span><span class="cw-tile-value">{{ stats.total }}</span></span>
+        <span class="cw-tile-body"><span class="cw-tile-label">Total orders</span><span class="cw-tile-value">{{ stats.total }}</span></span>
     </a>
-    {% for key, label in groups.items() %}
+    {% for key in tile_keys %}
     <a class="cw-tile cw-tile-link {{ 'cw-tile-current' if group == key }}" href="{{ url_for(list_endpoint, view=view, status=key) }}">
-        <span class="cw-tile-body"><span class="cw-tile-label">{{ label }}</span><span class="cw-tile-value">{{ stats[key|lower] }}</span></span>
+        <span class="cw-tile-body"><span class="cw-tile-label">{{ groups[key] }}</span><span class="cw-tile-value">{{ stats[key|lower] }}</span></span>
     </a>
     {% endfor %}
 </section>
 
 <form method="get" action="{{ url_for(list_endpoint) }}" class="cw-panel cw-search" role="search">
     {% if view %}<input type="hidden" name="view" value="{{ view }}">{% endif %}
-    {% if group %}<input type="hidden" name="status" value="{{ group }}">{% endif %}
     <div class="cw-search-field">
         <label for="q" class="form-label">Search</label>
         <div class="input-group cw-input">
             <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
             <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="100" placeholder="Order ID, dispatch ID, company or product">
         </div>
+    </div>
+    <div class="cw-search-role">
+        <label for="status" class="form-label">Status</label>
+        <select class="form-select" id="status" name="status" data-filter-submit>
+            <option value="">All statuses</option>
+            {% for key, label in groups.items() %}<option value="{{ key }}" {{ 'selected' if group == key }}>{{ label }} ({{ stats[key|lower] }})</option>{% endfor %}
+        </select>
     </div>
     <div class="cw-search-buttons">
         <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-search me-1" aria-hidden="true"></i>Search</button>
@@ -54,14 +60,14 @@
 </form>
 
 {% if filtered %}
-<p class="cw-result-count" aria-live="polite">{{ orders_list|length }} order{{ 's' if orders_list|length != 1 }} found{% if group %} &middot; {{ groups[group] }}{% endif %}.</p>
+<p class="cw-result-count" aria-live="polite">{{ orders_list|length }} order{{ 's' if orders_list|length != 1 }} found{% if group %} &middot; {{ groups.get(group, group|title) }}{% endif %}.</p>
 {% endif %}
 
 <section class="cw-panel cw-panel-flush">
     {% if orders_list %}
-    {{ order_table(orders_list, perspective) }}
+    {{ order_table(orders_list, perspective, customer) }}
     {% elif filtered %}
-    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No orders match these filters.</p>
+    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No orders match these filters. <span class="cw-empty-action"><a class="btn btn-sm btn-outline-secondary" href="{{ request.path }}"><i class="bi bi-x-circle" aria-hidden="true"></i> Clear filters</a></span></p>
     {% else %}
     <div class="cw-empty">
         <i class="bi bi-receipt" aria-hidden="true"></i>

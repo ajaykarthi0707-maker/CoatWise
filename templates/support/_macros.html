@@ -1,0 +1,4 @@
+{% macro ticket_status(status, statuses) %}
+{% set css = {'OPEN': 'pending', 'IN_PROGRESS': 'progress', 'RESOLVED': 'active', 'CLOSED': 'inactive'} %}
+<span class="cw-status cw-status-{{ css.get(status, 'inactive') }}">{{ statuses.get(status, status) }}</span>
+{% endmacro %}

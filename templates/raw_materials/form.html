@@ -21,20 +21,25 @@
             {{ unit_select(form, errors, 'unit', 'Unit of Measurement', unit_choices, col='col-md-6') }}
         </div>
 
-        <h2 class="cw-form-subhead">Stock <span>(maintained by hand until production is introduced)</span></h2>
+        <h2 class="cw-form-subhead">Stock</h2>
         <div class="row g-3">
-            {{ number_field(form, errors, 'opening_stock', 'Opening Stock', 'Enter 0 or more.') }}
-            {% if material %}
-            {{ number_field(form, errors, 'current_stock', 'Current Available Stock', 'Enter 0 or more.') }}
-            {% else %}
-            {{ number_field(form, errors, 'current_stock', 'Current Available Stock', 'Enter 0 or more.', required=False,
-                            help='Leave empty to start with the opening stock.') }}
+            {% if not material %}
+            {{ number_field(form, errors, 'opening_stock', 'Opening Stock', 'Enter 0 or more.',
+                            help='The quantity you have now. Later deliveries are added with Record purchase.') }}
             {% endif %}
             {{ number_field(form, errors, 'minimum_stock', 'Minimum Stock Level', 'Enter 0 or more.', required=False,
                             help='You are warned when stock falls to this level. 0 turns the warning off.') }}
+            {% if material %}
+            <div class="col-md-6">
+                <p class="cw-panel-note mb-0"><i class="bi bi-info-circle" aria-hidden="true"></i>
+                    Current stock: <strong>{{ material.current_stock|qty }} {{ material.unit }}</strong>.
+                    Change it with <a class="cw-link" href="{{ url_for('inventory.purchase', material_id=material.id) }}">Record purchase</a>
+                    or <a class="cw-link" href="{{ url_for('inventory.adjust', material_id=material.id) }}">Adjust stock</a>, so every change is recorded.</p>
+            </div>
+            {% endif %}
         </div>
 
-        <h2 class="cw-form-subhead">Purchasing &amp; storage</h2>
+        <h2 class="cw-form-subhead">Supplier &amp; price</h2>
         <div class="row g-3">
             {{ number_field(form, errors, 'unit_price', 'Unit Purchase Price (₹ per unit)', 'Enter a price of 0 or more.', step='0.01') }}
             {{ text_field(form, errors, 'supplier_name', 'Supplier Name', 'Supplier name is required.', maxlength=150, col='col-md-4') }}

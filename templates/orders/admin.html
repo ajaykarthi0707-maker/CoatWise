@@ -4,7 +4,7 @@
 {% block title %}Orders &amp; Dispatch{% endblock %}
 {% block content %}
 {% set filtered = q or group or order_type %}
-{{ page_head('Orders & Dispatch', url_for('dashboards.admin_dashboard'), 'Dashboard', 'Every order between manufacturers, distributors and dealers. Read-only: the suppliers and buyers act on their own orders.') }}
+{{ page_head('Orders & Dispatch', url_for('dashboards.admin_dashboard'), 'Dashboard', 'Every order between manufacturers, dealers and customers. Read-only: the suppliers and buyers act on their own orders.') }}
 
 <section class="cw-tiles cw-tiles-compact" aria-label="Orders by status">
     <a class="cw-tile cw-tile-link {{ 'cw-tile-current' if not group }}" href="{{ url_for('orders.admin_orders', type=order_type or None) }}">

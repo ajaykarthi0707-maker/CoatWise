@@ -35,6 +35,8 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from database.db import execute, query_all, query_one, transaction
 from modules import distributor_stock, inventory
+from modules.catalog_common import fmt_money
+from modules.notifications import notify
 from modules.catalog_common import (
     PRICE_PLACES,
     CatalogError,
@@ -49,6 +51,7 @@ from modules.role_management import (
     ROLE_DISTRIBUTOR,
     ROLE_MANUFACTURER,
     STATUS_APPROVED,
+    role_label,
 )
 
 DISTRIBUTOR_PURCHASE, DEALER_PURCHASE = "DISTRIBUTOR_PURCHASE", "DEALER_PURCHASE"
@@ -59,8 +62,8 @@ ORDER_PARTIES = {
 }
 BUYER_ORDER_TYPE = {ROLE_DISTRIBUTOR: DISTRIBUTOR_PURCHASE, ROLE_DEALER: DEALER_PURCHASE}
 SUPPLIER_ORDER_TYPE = {ROLE_MANUFACTURER: DISTRIBUTOR_PURCHASE, ROLE_DISTRIBUTOR: DEALER_PURCHASE}
-ORDER_TYPE_LABELS = {DISTRIBUTOR_PURCHASE: "Distributor → Manufacturer",
-                     DEALER_PURCHASE: "Dealer → Distributor"}
+ORDER_TYPE_LABELS = {DISTRIBUTOR_PURCHASE: "Dealer → Manufacturer",
+                     DEALER_PURCHASE: "Customer → Dealer"}
 
 (PENDING, ACCEPTED, STOCK_RESERVED, PROCESSING, READY_FOR_DISPATCH, DISPATCHED, IN_TRANSIT,
  DELIVERED, REJECTED, CANCELLED) = (
@@ -77,7 +80,13 @@ STATUS_LABELS = {
 CLOSED = (DELIVERED, REJECTED, CANCELLED)
 # Buyers may cancel before the supplier starts processing; suppliers may
 # reject until the goods leave (reserved stock is released either way).
-CANCELLABLE = (PENDING, STOCK_RESERVED)
+# The buyer cancels at once only before the supplier confirms; a confirmed order
+# that is not yet dispatched needs a cancellation request the supplier approves.
+CANCELLABLE = (PENDING,)
+CANCEL_REQUESTABLE = (ACCEPTED, STOCK_RESERVED, PROCESSING, READY_FOR_DISPATCH)
+CANCEL_REQUEST_LABELS = {"PENDING": "Cancellation requested",
+                         "APPROVED": "Cancellation approved",
+                         "REJECTED": "Cancellation rejected"}
 REJECTABLE = (PENDING, STOCK_RESERVED, PROCESSING, READY_FOR_DISPATCH)
 # Filters used by the order lists.
 STATUS_GROUPS = {
@@ -89,6 +98,28 @@ STATUS_GROUPS = {
 }
 STATUS_GROUP_LABELS = {"PENDING": "Pending", "ACTIVE": "In progress", "DELIVERED": "Delivered",
                        "REJECTED": "Rejected", "CANCELLED": "Cancelled"}
+
+# What the screens show. The stored workflow keeps its detailed steps; on screen
+# they collapse into seven simple statuses.
+DISPLAY_STATUS = {
+    PENDING: "PENDING", ACCEPTED: "ACCEPTED", STOCK_RESERVED: "ACCEPTED",
+    PROCESSING: "PROCESSING", READY_FOR_DISPATCH: "PROCESSING",
+    DISPATCHED: "DISPATCHED", IN_TRANSIT: "DISPATCHED", DELIVERED: "DELIVERED",
+    REJECTED: "REJECTED", CANCELLED: "CANCELLED",
+}
+DISPLAY_LABELS = {"PENDING": "Pending", "ACCEPTED": "Accepted", "PROCESSING": "Processing",
+                  "DISPATCHED": "Dispatched", "DELIVERED": "Delivered", "REJECTED": "Rejected",
+                  "CANCELLED": "Cancelled"}
+DISPLAY_GROUPS = {key: tuple(s for s, k in DISPLAY_STATUS.items() if k == key)
+                  for key in DISPLAY_LABELS}
+# Every status filter a list accepts (the sets agree on their shared keys); customers
+# see "Confirmed" for an order that is accepted or being processed.
+FILTER_GROUPS = {**STATUS_GROUPS, **DISPLAY_GROUPS,
+                 "CONFIRMED": DISPLAY_GROUPS["ACCEPTED"] + DISPLAY_GROUPS["PROCESSING"]}
+SIMPLE_STEPS = ("PENDING", "ACCEPTED", "PROCESSING", "DISPATCHED", "DELIVERED")
+SIMPLE_STEP_LABELS = {"PENDING": "Order placed", "ACCEPTED": "Accepted",
+                      "PROCESSING": "Processing", "DISPATCHED": "Dispatched",
+                      "DELIVERED": "Delivered"}
 
 # Dispatch status -> the order status it puts the order in.
 DISPATCH_FLOW = ("PENDING", READY_FOR_DISPATCH, DISPATCHED, IN_TRANSIT, DELIVERED)
@@ -239,6 +270,34 @@ def dealer_catalogue(q="", distributor_id=None, category=""):
     return rows
 
 
+def customer_catalogue(q="", category=""):
+    """Browse Products for customers: one row per product (all dealers together)."""
+    products = {}
+    for row in dealer_catalogue(q, None, category):
+        item = products.setdefault(row["product_id"], {
+            "product_id": row["product_id"], "product_name": row["product_name"],
+            "product_code": row["product_code"], "category": row["category"],
+            "dealers": set(), "free": 0, "min_price": row["price"], "max_price": row["price"]})
+        item["dealers"].add(row["supplier_name"])
+        item["free"] += row["free"]
+        item["min_price"] = min(item["min_price"], row["price"])
+        item["max_price"] = max(item["max_price"], row["price"])
+    for item in products.values():
+        item["dealers"] = sorted(item["dealers"])
+    return sorted(products.values(), key=lambda p: p["product_name"])
+
+
+def customer_product(product_id):
+    """A product's details and every dealer offer of it (None if not on sale)."""
+    product = query_one("SELECT id, product_name, product_code, category, paint_type, description, "
+                        "packaging_sizes FROM products WHERE id = %s AND status = 'ACTIVE'",
+                        (product_id,))
+    if product is None:
+        return None
+    offers = [row for row in dealer_catalogue() if row["product_id"] == product_id]
+    return {**product, "offers": offers, "free": sum(o["free"] for o in offers)}
+
+
 # --- Placing an order ---------------------------------------------------------------------
 def _whole_number(value):
     if isinstance(value, bool):
@@ -321,11 +380,11 @@ def place_order(buyer, data):
     """
     order_type = BUYER_ORDER_TYPE.get(buyer["role"])
     if order_type is None:
-        raise CatalogError("Only distributors and dealers place orders.", http_status=403)
+        raise CatalogError("Only dealers and customers place orders.", http_status=403)
     supplier_role = ORDER_PARTIES[order_type][1]
     supplier = _approved_user(data["supplier_id"], supplier_role)
     if supplier is None:
-        raise CatalogError(f"Choose an approved {supplier_role.lower()} to order from.",
+        raise CatalogError(f"Choose an approved {role_label(supplier_role).lower()} to order from.",
                            field="supplier_id", http_status=400)
     with transaction():
         # Serialise order numbering per supplier.
@@ -378,6 +437,39 @@ def _history(order_id, status, user_id, note=None):
     execute("INSERT INTO order_status_history (order_id, status, note, performed_by) "
             "VALUES (%s, %s, %s, %s)", (order_id, status, (note or None) and note[:NOTE_MAX],
                                          user_id))
+    _notify_status(order_id, status, user_id)
+
+
+# status -> (kind, title, who is told: "buyer", "supplier", "both" or "other")
+STATUS_NOTICES = {
+    PENDING: ("ORDER_NEW", "New order received", "supplier"),
+    ACCEPTED: ("ORDER_CONFIRMED", "Order confirmed", "buyer"),
+    REJECTED: ("ORDER_REJECTED", "Order rejected", "buyer"),
+    DISPATCHED: ("ORDER_DISPATCHED", "Order dispatched", "buyer"),
+    DELIVERED: ("ORDER_DELIVERED", "Order delivered", "both"),
+    CANCELLED: ("ORDER_CANCELLED", "Order cancelled", "other"),
+}
+
+
+def _notify_status(order_id, status, user_id):
+    """Tell the right party about an order event (same transaction as the event)."""
+    if status not in STATUS_NOTICES:
+        return
+    kind, title, audience = STATUS_NOTICES[status]
+    order = query_one(
+        "SELECT o.order_number, o.buyer_id, o.supplier_id, o.total_amount, "
+        "b.company_name AS buyer_name, s.company_name AS supplier_name FROM orders o "
+        "JOIN users b ON b.id = o.buyer_id JOIN users s ON s.id = o.supplier_id "
+        "WHERE o.id = %s", (order_id,))
+    number, link = order["order_number"], f"/orders/{order['order_number']}"
+    if audience in ("supplier", "both") or (audience == "other"
+                                            and user_id != order["supplier_id"]):
+        notify(order["supplier_id"], kind, title,
+               f"{order['buyer_name']}: order {number} ({fmt_money(order['total_amount'])}).",
+               link)
+    if audience in ("buyer", "both") or (audience == "other" and user_id == order["supplier_id"]):
+        notify(order["buyer_id"], kind, title,
+               f"{order['supplier_name']}: order {number}.", link)
 
 
 def _set_status(order, status, user_id, note=None, extra_sql="", extra_params=()):
@@ -514,6 +606,62 @@ def cancel_order(buyer_id, user_id, order_id, reason=None):
         _close(order, CANCELLED, user_id, reason or "Cancelled by the buyer")
 
 
+def request_cancellation(buyer_id, user_id, order_id, reason):
+    """Ask the supplier to cancel a confirmed order. Nothing changes until approved."""
+    reason = (reason or "").strip()
+    if not reason:
+        raise CatalogError("Please give a reason for the cancellation request.")
+    with transaction():
+        order = _lock_order(order_id)
+        _as_buyer(order, buyer_id)
+        if order["status"] not in CANCEL_REQUESTABLE:
+            raise CatalogError(f"Order {order['order_number']} is "
+                               f"{STATUS_LABELS[order['status']].lower()}; a cancellation "
+                               "can be requested only before it is dispatched.")
+        if order["cancel_request_status"] in ("PENDING", "REJECTED"):
+            raise CatalogError("A cancellation was already requested for this order.")
+        execute("UPDATE orders SET cancel_request_status = 'PENDING', "
+                "cancel_request_reason = %s, cancel_request_response = NULL, "
+                "cancel_requested_at = NOW(), cancel_decided_at = NULL WHERE id = %s",
+                (reason[:500], order["id"]))
+        notify(order["supplier_id"], "CANCEL_REQUEST", "Cancellation request received",
+               f"Order {order['order_number']}: {reason[:200]}",
+               f"/orders/{order['order_number']}")
+
+
+def decide_cancellation(supplier_id, user_id, order_id, approve, response=""):
+    """Approve (cancel the order, release its stock) or reject a cancellation request."""
+    response = (response or "").strip()
+    if not approve and not response:
+        raise CatalogError("Please give a reason for rejecting the cancellation.")
+    with transaction():
+        order = _lock_order(order_id)
+        _as_supplier(order, supplier_id)
+        if order["cancel_request_status"] != "PENDING":
+            raise CatalogError("There is no open cancellation request for this order.")
+        if approve:
+            if order["status"] not in CANCEL_REQUESTABLE:
+                raise CatalogError(f"Order {order['order_number']} is "
+                                   f"{STATUS_LABELS[order['status']].lower()}; "
+                                   "it can no longer be cancelled.")
+            _close(order, CANCELLED, user_id,
+                   f"Cancelled on request: {order['cancel_request_reason']}")
+            # A paid order: open a refund request for the supplier to process.
+            execute("UPDATE payments SET refund_status = 'REQUESTED', refund_reason = %s, "
+                    "refund_requested_at = NOW() WHERE order_id = %s AND status = 'PAID' "
+                    "AND refund_status IS NULL",
+                    (f"Order cancelled: {order['cancel_request_reason']}"[:500], order["id"]))
+            execute("UPDATE orders SET payment_status = 'REFUND_REQUESTED' "
+                    "WHERE id = %s AND payment_status = 'PAID'", (order["id"],))
+        execute("UPDATE orders SET cancel_request_status = %s, cancel_request_response = %s, "
+                "cancel_decided_at = NOW() WHERE id = %s",
+                ("APPROVED" if approve else "REJECTED", response[:500] or None, order["id"]))
+        if not approve:
+            notify(order["buyer_id"], "CANCEL_DECISION", "Cancellation request rejected",
+                   f"Order {order['order_number']}: {response[:200]}",
+                   f"/orders/{order['order_number']}")
+
+
 def start_processing(supplier_id, user_id, order_id):
     with transaction():
         order = _lock_order(order_id)
@@ -596,6 +744,17 @@ def _ship(order, user_id):
         "ORDER BY id FOR UPDATE", (order["id"],))
     if not allocations:
         raise CatalogError("This order has no reserved stock left to dispatch.")
+    expired = query_all(
+        "SELECT DISTINCT b.batch_code FROM order_allocations a "
+        "LEFT JOIN finished_goods_inventory g ON g.id = a.finished_good_id "
+        "LEFT JOIN distributor_stock s ON s.id = a.distributor_stock_id "
+        "JOIN production_batches b ON b.id = COALESCE(g.batch_id, s.batch_id) "
+        "WHERE a.order_id = %s AND a.status = 'RESERVED' AND b.expiry_date < CURDATE()",
+        (order["id"],))
+    if expired:
+        raise CatalogError("Expired stock cannot be dispatched: batch "
+                           f"{', '.join(r['batch_code'] for r in expired)} has passed its "
+                           "expiry date. Reject the order or ask the buyer to cancel it.")
     for a in allocations:
         if a["finished_good_id"]:
             inventory.dispatch_finished_goods(order["supplier_id"], user_id,
@@ -733,8 +892,8 @@ def list_orders(*, buyer_id=None, supplier_id=None, order_type=None, group="", q
     if order_type in ORDER_PARTIES:
         where.append("o.order_type = %s")
         params.append(order_type)
-    if group in STATUS_GROUPS:
-        statuses = STATUS_GROUPS[group]
+    if group in FILTER_GROUPS:
+        statuses = FILTER_GROUPS[group]
         where.append(f"o.status IN ({', '.join(['%s'] * len(statuses))})")
         params.extend(statuses)
     if q:
@@ -808,6 +967,26 @@ def tracking_steps(order, events):
     return steps
 
 
+def simple_steps(order, events):
+    """The five on-screen steps (Order placed ... Delivered) and when each was reached."""
+    reached = {}
+    for event in events:
+        reached.setdefault(DISPLAY_STATUS.get(event["status"]), event["created_at"])
+    current = DISPLAY_STATUS[order["status"]]
+    position = SIMPLE_STEPS.index(current) if current in SIMPLE_STEPS else None
+    steps = []
+    for index, key in enumerate(SIMPLE_STEPS):
+        if position is None:  # rejected or cancelled: show only what was reached
+            state = "done" if key in reached else "todo"
+        elif index < position or current == "DELIVERED":
+            state = "done"
+        else:
+            state = "current" if index == position else "todo"
+        steps.append({"status": key, "label": SIMPLE_STEP_LABELS[key],
+                      "at": reached.get(key), "state": state})
+    return steps
+
+
 def list_dispatches(supplier_id=None, status="", q=""):
     sql = ("SELECT d.*, o.order_number, o.status AS order_status, o.order_type, "
            "b.company_name AS buyer_name, "
@@ -838,6 +1017,60 @@ def incoming_shipments(buyer_id):
             if o["status"] in (DISPATCHED, IN_TRANSIT)]
 
 
+# --- Customers ------------------------------------------------------------------------------
+# A customer sees four tracking steps: Pending -> Confirmed -> Dispatched -> Delivered.
+CUSTOMER_STATUS = {**DISPLAY_STATUS, ACCEPTED: "CONFIRMED", STOCK_RESERVED: "CONFIRMED",
+                   PROCESSING: "CONFIRMED", READY_FOR_DISPATCH: "CONFIRMED"}
+CUSTOMER_LABELS = {"PENDING": "Pending", "CONFIRMED": "Confirmed", "DISPATCHED": "Dispatched",
+                   "DELIVERED": "Delivered", "REJECTED": "Rejected", "CANCELLED": "Cancelled"}
+CUSTOMER_STEPS = ("PENDING", "CONFIRMED", "DISPATCHED", "DELIVERED")
+# The order events a customer is told about.
+def customer_steps(order, events):
+    """The four customer tracking steps and when each was reached."""
+    reached = {}
+    for event in events:
+        reached.setdefault(CUSTOMER_STATUS.get(event["status"]), event["created_at"])
+    current = CUSTOMER_STATUS[order["status"]]
+    position = CUSTOMER_STEPS.index(current) if current in CUSTOMER_STEPS else None
+    steps = []
+    for index, key in enumerate(CUSTOMER_STEPS):
+        if position is None:
+            state = "done" if key in reached else "todo"
+        elif index < position or current == "DELIVERED":
+            state = "done"
+        else:
+            state = "current" if index == position else "todo"
+        steps.append({"status": key, "label": CUSTOMER_LABELS[key], "at": reached.get(key),
+                      "state": state})
+    return steps
+
+
+def dealer_customers(dealer_id):
+    """Customers who ordered from a dealer: orders, purchase value and last order date.
+    The value leaves out rejected and cancelled orders."""
+    return query_all(
+        "SELECT b.id, b.full_name, b.company_name, COUNT(*) AS orders, "
+        "COALESCE(SUM(CASE WHEN o.status NOT IN ('REJECTED', 'CANCELLED') "
+        "THEN o.total_amount END), 0) AS purchase_value, MAX(o.created_at) AS last_order "
+        "FROM orders o JOIN users b ON b.id = o.buyer_id "
+        "WHERE o.supplier_id = %s AND o.order_type = %s "
+        "GROUP BY b.id, b.full_name, b.company_name ORDER BY last_order DESC",
+        (dealer_id, DEALER_PURCHASE))
+
+
+def reorder_lines(order):
+    """The lines of an earlier order with what the dealer can supply now."""
+    lines = []
+    for item in order_items(order["id"]):
+        offer = offered_items(order["supplier_id"], ORDER_PARTIES[order["order_type"]][1],
+                              product_id=item["product_id"], pack_size=item["pack_size"])
+        free = offer[0]["free"] if offer else 0
+        lines.append({"product_id": item["product_id"], "product_name": item["product_name"],
+                      "pack_size": item["pack_size"], "quantity": item["quantity"],
+                      "free": free, "available": free >= item["quantity"]})
+    return lines
+
+
 # --- Statistics -------------------------------------------------------------------------------
 def _counts(column, user_id):
     rows = query_all(f"SELECT status, COUNT(*) AS n FROM orders WHERE {column} = %s "
@@ -848,7 +1081,7 @@ def _counts(column, user_id):
 def summarize(by_status):
     total = sum(by_status.values())
     grouped = {g: sum(by_status.get(s, 0) for s in statuses)
-               for g, statuses in STATUS_GROUPS.items()}
+               for g, statuses in FILTER_GROUPS.items()}
     return {"total": total, "by_status": {s: by_status.get(s, 0) for s in STATUS_LABELS},
             **{g.lower(): n for g, n in grouped.items()}}
 

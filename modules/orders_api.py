@@ -25,7 +25,8 @@ from modules.catalog_common import (
     search_text,
 )
 from modules.manufacturer_api import api_access, fail, ok
-from modules.role_management import ROLE_ADMIN, ROLE_DEALER, ROLE_DISTRIBUTOR, ROLE_MANUFACTURER
+from modules.role_management import (ROLE_ADMIN, ROLE_DEALER, ROLE_DISTRIBUTOR, ROLE_MANUFACTURER,
+                                     role_label)
 
 orders_api_bp = Blueprint("orders_api", __name__, url_prefix="/api")
 
@@ -78,7 +79,7 @@ def catalogue():
         return ok([jsonable(r) for r in orders.dealer_catalogue(search_text(request.args))])
     supplier_role = orders.ORDER_PARTIES[orders.BUYER_ORDER_TYPE[current_user.role]][1]
     if supplier_id is None or not orders._approved_user(supplier_id, supplier_role):
-        return fail(f"Give the supplier_id of an approved {supplier_role.lower()}.", 400,
+        return fail(f"Give the supplier_id of an approved {role_label(supplier_role).lower()}.", 400,
                     {"supplier_id": "Choose a supplier."})
     rows = orders.offered_items(supplier_id, supplier_role, q=search_text(request.args))
     return ok([jsonable(r) for r in rows])
@@ -174,6 +175,26 @@ def cancel(number):
     reason = str(_body().get("reason") or "").strip()[:orders.REASON_MAX]
     return _buyer_action(number, lambda o: orders.cancel_order(
         current_user.id, current_user.id, o["id"], reason or None))
+
+
+@orders_api_bp.route("/orders/<number>/cancel-request", methods=["POST"])
+@api_access(*BUYERS)
+def cancel_request(number):
+    """Ask the supplier to cancel a confirmed order (``reason`` required)."""
+    reason = str(_body().get("reason") or "").strip()
+    return _buyer_action(number, lambda o: orders.request_cancellation(
+        current_user.id, current_user.id, o["id"], reason))
+
+
+@orders_api_bp.route("/orders/<number>/cancel-request/<decision>", methods=["POST"])
+@api_access(*SUPPLIERS)
+def cancel_decide(number, decision):
+    """Approve or reject a cancellation request (rejecting needs ``response``)."""
+    if decision not in ("approve", "reject"):
+        return fail("Not found.", 404)
+    response = str(_body().get("response") or "").strip()
+    return _supplier_action(number, lambda o: orders.decide_cancellation(
+        current_user.id, current_user.id, o["id"], decision == "approve", response))
 
 
 @orders_api_bp.route("/orders/<number>/process", methods=["POST"])

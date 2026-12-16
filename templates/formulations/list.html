@@ -1,14 +1,15 @@
 {% extends "dashboards/_layout.html" %}
 {% from "catalog/_macros.html" import record_status, status_chips %}
-{% block title %}Formulation Management{% endblock %}
+{% block title %}Formulations{% endblock %}
 {% block content %}
 {% set filtered = q or status or product_id %}
 <div class="cw-page-head">
     <div>
         <p class="cw-eyebrow"><a class="cw-link" href="{{ url_for('dashboards.my_dashboard') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Dashboard</a></p>
-        <h1>Formulation Management</h1>
+        <h1>Formulations</h1>
     </div>
     <div class="cw-page-actions">
+        <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('products.index') }}"><i class="bi bi-palette me-1" aria-hidden="true"></i>Paint products</a>
         <a class="btn cw-btn-primary btn-sm" href="{{ url_for('formulations.create') }}"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Create formulation</a>
     </div>
 </div>
@@ -39,7 +40,7 @@
 {{ status_chips('formulations.index', status, counts, {'q': q or None, 'product_id': product_id or None}) }}
 
 {% if filtered %}
-<p class="cw-result-count" aria-live="polite">{{ formulations|length }} formulation version{{ 's' if formulations|length != 1 }} found.</p>
+<p class="cw-result-count" aria-live="polite">{{ formulations|length }} formulation{{ 's' if formulations|length != 1 }} found.</p>
 {% endif %}
 
 <section class="cw-panel cw-panel-flush">
@@ -48,13 +49,10 @@
         <table class="table cw-table align-middle mb-0">
             <thead>
                 <tr>
-                    <th>ID</th>
                     <th>Product</th>
                     <th>Formulation</th>
-                    <th>Version</th>
-                    <th class="text-end">Batch</th>
+                    <th class="text-end">Recipe for</th>
                     <th>Ingredients</th>
-                    <th>Created</th>
                     <th>Status</th>
                     <th>Actions</th>
                 </tr>
@@ -62,13 +60,10 @@
             <tbody>
                 {% for f in formulations %}
                 <tr>
-                    <td class="cw-mono">#{{ f.id }}</td>
                     <td>{{ f.product_name }} <span class="cw-cell-sub">{{ f.product_code }}</span></td>
                     <td><a class="cw-link" href="{{ url_for('formulations.detail', formulation_id=f.id) }}">{{ f.formulation_name }}</a></td>
-                    <td class="text-nowrap">v{{ f.version_number }}{% if f.version_number == f.latest_version %} <span class="cw-chip">latest</span>{% endif %}</td>
                     <td class="text-end text-nowrap">{{ f.batch_quantity|qty }} {{ f.batch_unit }}</td>
                     <td>{{ f.item_count }}</td>
-                    <td class="text-nowrap">{{ f.created_at.strftime('%d %b %Y') }}</td>
                     <td>{{ record_status(f.status) }}</td>
                     <td class="text-nowrap">
                         <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('formulations.detail', formulation_id=f.id) }}"><i class="bi bi-eye" aria-hidden="true"></i> View</a>

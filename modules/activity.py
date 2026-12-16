@@ -27,6 +27,9 @@ ACTIVITY_LABELS = {
     ACTION_PROFILE_UPDATED: ("Profile updated", "pencil-square"),
     ACTION_PASSWORD_CHANGED: ("Password changed", "key"),
     "DATA_RESET": ("Business data reset by the administrator", "arrow-counterclockwise"),
+    "PAYMENT_MADE": ("Payment made", "credit-card"),
+    "PAYMENT_RECEIVED": ("Payment received", "cash-coin"),
+    "PAYMENT_REFUNDED": ("Payment refunded", "arrow-return-left"),
 }
 
 

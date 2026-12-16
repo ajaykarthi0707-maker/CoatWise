@@ -1,9 +1,8 @@
-{# Tabs shared by the Inventory Management pages. Expects: active #}
+{# Tabs shared by the Inventory pages. Expects: active #}
 <nav aria-label="Inventory sections">
     <ul class="nav cw-filter cw-tabs">
-        <li><a class="{{ 'active' if active == 'overview' }}" href="{{ url_for('inventory.index') }}">Overview</a></li>
-        <li><a class="{{ 'active' if active == 'raw' }}" href="{{ url_for('inventory.raw_materials_stock') }}">Raw material inventory</a></li>
-        <li><a class="{{ 'active' if active == 'goods' }}" href="{{ url_for('inventory.finished_goods') }}">Finished goods inventory</a></li>
-        <li><a class="{{ 'active' if active == 'movements' }}" href="{{ url_for('inventory.movements_page') }}">Stock movement history</a></li>
+        <li><a class="{{ 'active' if active == 'raw' }}" href="{{ url_for('inventory.raw_materials_stock') }}">Raw material stock</a></li>
+        <li><a class="{{ 'active' if active == 'goods' }}" href="{{ url_for('inventory.finished_goods') }}">Finished paint stock</a></li>
+        <li><a class="{{ 'active' if active == 'movements' }}" href="{{ url_for('inventory.movements_page') }}">Stock movements</a></li>
     </ul>
 </nav>

@@ -26,10 +26,10 @@ import re
 from datetime import date, datetime
 from decimal import Decimal
 
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
 
 from database.db import execute, query_all, query_one, transaction
-from modules import costs, formulations, inventory, products
+from modules import costs, formulations, inventory, passports, products, quality
 from modules.catalog_common import (
     MAX_QUANTITY,
     QUANTITY_PLACES,
@@ -243,7 +243,8 @@ def get_batch(manufacturer_id, batch_id):
     ))
 
 
-def list_batches(manufacturer_id, q="", status="", product_id=None, final_only=False):
+def list_batches(manufacturer_id, q="", status="", product_id=None, final_only=False,
+                 statuses=None, limit=None):
     sql = (f"SELECT {BATCH_COLUMNS}, c.total_cost, c.cost_per_unit {BATCH_FROM} "
            "LEFT JOIN production_costs c ON c.batch_id = b.id WHERE b.manufacturer_id = %s")
     params = [manufacturer_id]
@@ -253,12 +254,18 @@ def list_batches(manufacturer_id, q="", status="", product_id=None, final_only=F
     if status in STATUSES:
         sql += " AND b.status = %s"
         params.append(status)
+    if statuses:
+        sql += f" AND b.status IN ({', '.join(['%s'] * len(statuses))})"
+        params.extend(statuses)
     if final_only:
         sql += " AND b.status IN ('COMPLETED', 'CANCELLED')"
     if product_id:
         sql += " AND b.product_id = %s"
         params.append(product_id)
     sql += " ORDER BY b.id DESC"
+    if limit:
+        sql += " LIMIT %s"
+        params.append(limit)
     return [_decorate(row) for row in query_all(sql, params)]
 
 
@@ -541,8 +548,10 @@ def complete_batch(manufacturer_id, user_id, batch_id, packaging, note=None, con
             )
         execute(
             "UPDATE production_batches SET status = %s, actual_quantity = %s, completed_at = NOW(), "
+            "expiry_date = DATE_ADD(CURDATE(), INTERVAL %s MONTH), "
             "completed_by = %s, progress_percent = 100 WHERE id = %s",
-            (COMPLETED, produced, user_id, batch_id),
+            (COMPLETED, produced, current_app.config.get("BATCH_SHELF_LIFE_MONTHS", 24),
+             user_id, batch_id),
         )
         yield_note = (f"{fmt_quantity(produced)} {batch['unit']} produced "
                       f"({fmt_quantity(produced * 100 / Decimal(batch['planned_quantity']))}% of plan)")
@@ -685,11 +694,17 @@ def _form_context(form, errors, preview=None, batch=None):
 
 
 def _batch_form(batch=None):
-    """Create (batch None) or edit page. Buttons: preview, draft, plan / save."""
+    """Create (batch None) or edit page. Buttons: check stock, create / save.
+
+    New batches are created as Planned. The planned start date is no longer on
+    the form; an existing date is kept when a batch is edited.
+    """
     mine = owner_id()
-    if batch is None:
-        form = {"product_id": request.args.get("product_id", ""), "formulation_id": "",
-                "planned_quantity": "", "unit": ""}
+    if batch is None:  # may be pre-filled from a formulation's material calculation
+        form = {"product_id": request.args.get("product_id", ""),
+                "formulation_id": request.args.get("formulation_id", ""),
+                "planned_quantity": request.args.get("quantity", ""),
+                "unit": request.args.get("unit", "")}
     else:
         form = {**batch, "planned_quantity": f"{batch['planned_quantity']:f}",
                 "planned_start_date": batch["planned_start_date"].isoformat()
@@ -697,15 +712,19 @@ def _batch_form(batch=None):
     errors, preview = {}, None
     if request.method == "POST":
         form = request.form.to_dict()
-        action = request.form.get("action", "draft")
-        v = validate_batch(request.form, mine)
+        action = request.form.get("action", "plan")
+        source = dict(form)
+        if batch is not None and "planned_start_date" not in source:
+            source["planned_start_date"] = (batch["planned_start_date"].isoformat()
+                                            if batch["planned_start_date"] else "")
+        v = validate_batch(source, mine)
         errors = v.errors
         if not errors:
             if action == "preview":
                 preview = requirements(mine, v.data["formulation"], v.data["planned_quantity"],
                                        v.data["unit"], batch["id"] if batch else None)
             elif batch is None:
-                status = PLANNED if action == "plan" else DRAFT
+                status = DRAFT if action == "draft" else PLANNED
                 batch_id = create_batch(mine, mine, v.data, status)
                 flash(f"Production batch {get_batch(mine, batch_id)['batch_code']} has been "
                       f"created as {STATUS_LABELS[status].lower()}.", "success")
@@ -731,11 +750,14 @@ def index():
     mine = owner_id()
     q = search_text(request.args)
     status = request.args.get("status", "").upper()
-    status = status if status in STATUSES else ""
+    status = status if status in STATUSES and status != DRAFT else ""
     product_id = _as_int(request.args.get("product_id"))
+    # On screen a draft is simply "Planned".
+    statuses = EDITABLE if status == PLANNED else None
     return render_template(
         "production/list.html",
-        batches=list_batches(mine, q, status, product_id),
+        batches=list_batches(mine, q, "" if statuses else status, product_id,
+                             statuses=statuses),
         q=q, status=status, product_id=product_id,
         counts=stats(mine), status_labels=STATUS_LABELS,
         products=query_all("SELECT id, product_name FROM products WHERE manufacturer_id = %s "
@@ -749,6 +771,29 @@ def create():
     return _batch_form()
 
 
+@production_bp.route("/<int:batch_id>/expiry", methods=["POST"])
+@role_required(ROLE_MANUFACTURER)
+def set_expiry(batch_id):
+    """Change the expiry date of a completed batch (it must be after manufacture)."""
+    from datetime import date
+
+    batch = _get_or_404(batch_id)
+    try:
+        expiry = date.fromisoformat((request.form.get("expiry_date") or "").strip())
+    except ValueError:
+        flash("Enter a valid expiry date.", "danger")
+        return redirect(url_for("production.detail", batch_id=batch_id))
+    if batch["status"] != COMPLETED or not batch["completed_at"]:
+        flash("Only a completed batch has an expiry date.", "danger")
+    elif expiry <= batch["completed_at"].date():
+        flash("The expiry date must be after the manufacturing date.", "danger")
+    else:
+        execute("UPDATE production_batches SET expiry_date = %s WHERE id = %s "
+                "AND manufacturer_id = %s", (expiry, batch_id, owner_id()))
+        flash(f"Expiry date of batch {batch['batch_code']} set to {expiry:%d %b %Y}.", "success")
+    return redirect(url_for("production.detail", batch_id=batch_id))
+
+
 @production_bp.route("/<int:batch_id>")
 @role_required(ROLE_MANUFACTURER)
 def detail(batch_id):
@@ -760,15 +805,40 @@ def detail(batch_id):
         line["committed"] = committed.get(line["raw_material_id"], Decimal("0"))
         line["free"] = max(Decimal(line["current_stock"]) - line["committed"], Decimal("0"))
         line["sufficient"] = Decimal(line["planned_quantity"]) <= line["free"]
+        line["shortage"] = max(Decimal(line["planned_quantity"]) - line["free"], Decimal("0"))
     return render_template(
         "production/detail.html",
         batch=batch, lines=lines, history=events(batch_id),
         all_sufficient=all(l["sufficient"] for l in lines),
         lots=inventory.finished_goods_lots(mine, batch_id=batch_id),
         pack_sizes=[s for s in (batch["packaging_sizes"] or "").split(", ") if s],
-        sheet=costs.breakdown(mine, batch_id),
+        qr=passport_state(mine, batch) if batch["status"] == COMPLETED else None,
         errors={},
     )
+
+
+def passport_state(manufacturer_id, batch):
+    """What the QR Paint Passport panel of a completed batch shows.
+
+    step: "test" (quality approval not started), "testing" (in progress),
+    "failed", "ready" (approved, no QR yet) or "issued".
+    """
+    test = quality.test_for_batch(manufacturer_id, batch["id"])
+    passport = query_one(
+        "SELECT passport_code, verify_token, status FROM digital_product_passports "
+        "WHERE batch_id = %s", (batch["id"],))
+    if passport:
+        return {"step": "issued", "test": test, "passport": passport,
+                "link": passports.verify_url(passport["verify_token"])}
+    if test is None:
+        step = "test"
+    elif test["status"] == quality.PASSED:
+        step = "ready"
+    elif test["status"] == quality.FAILED:
+        step = "failed"
+    else:
+        step = "testing"
+    return {"step": step, "test": test, "passport": None, "link": None}
 
 
 @production_bp.route("/<int:batch_id>/edit", methods=["GET", "POST"])

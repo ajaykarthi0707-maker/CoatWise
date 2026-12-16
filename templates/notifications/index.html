@@ -1,0 +1,59 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% block title %}Notifications{% endblock %}
+{% block content %}
+{{ page_head('Notifications', url_for('dashboards.my_dashboard'), 'Dashboard', 'Updates on your orders, payments, returns, stock and support tickets.') }}
+
+<div class="cw-section-head">
+    <nav aria-label="Notification filter">
+        <ul class="nav cw-filter cw-tabs">
+            {% for key, label in filters.items() %}
+            <li><a class="{{ 'active' if state == key }}" href="{{ url_for(request.endpoint, state=key or None) }}">{{ label }}{% if key == 'unread' and unread %} ({{ unread }}){% endif %}</a></li>
+            {% endfor %}
+        </ul>
+    </nav>
+    {% if unread %}
+    <form method="post" action="{{ url_for('notifications.mark_all_read') }}" class="m-0">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-outline-primary btn-sm"><i class="bi bi-check2-all" aria-hidden="true"></i> Mark all as read</button>
+    </form>
+    {% endif %}
+</div>
+
+<section class="cw-panel">
+    {% if notes %}
+    <ul class="cw-activity cw-notes">
+        {% for n in notes %}
+        <li class="{{ 'cw-note-unread' if not n.is_read }}">
+            <span class="cw-activity-icon"><i class="bi bi-{{ n.icon }}" aria-hidden="true"></i></span>
+            <span class="cw-activity-body">
+                <span class="cw-activity-label">
+                    {% if n.link %}<a class="cw-link" href="{{ url_for('notifications.open_notification', notification_id=n.id) }}">{{ n.title }}</a>{% else %}{{ n.title }}{% endif %}
+                    {% if not n.is_read %}<span class="badge text-bg-primary ms-1">New</span>{% endif %}
+                </span>
+                {% if n.message %}<span class="cw-activity-detail">{{ n.message }}</span>{% endif %}
+                <time datetime="{{ n.created_at.isoformat() }}">{{ n.created_at.strftime('%d %b %Y, %H:%M') }}</time>
+            </span>
+            {% if not n.is_read %}
+            <form method="post" action="{{ url_for('notifications.mark_read', notification_id=n.id) }}" class="m-0 ms-auto">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-link btn-sm">Mark as read</button>
+            </form>
+            {% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+    {% if pages > 1 %}
+    <nav class="cw-pager" aria-label="Pages">
+        {% if page > 1 %}<a class="btn btn-outline-secondary btn-sm" href="{{ url_for(request.endpoint, state=state or None, page=page - 1) }}">Newer</a>{% endif %}
+        <span>Page {{ page }} of {{ pages }} &middot; {{ total }} notifications</span>
+        {% if page < pages %}<a class="btn btn-outline-secondary btn-sm" href="{{ url_for(request.endpoint, state=state or None, page=page + 1) }}">Older</a>{% endif %}
+    </nav>
+    {% endif %}
+    {% elif state %}
+    <p class="cw-empty"><i class="bi bi-bell" aria-hidden="true"></i> No {{ filters[state]|lower }} notifications.</p>
+    {% else %}
+    <p class="cw-empty"><i class="bi bi-bell" aria-hidden="true"></i> No updates yet. You will see one here for new orders, confirmations, dispatches, deliveries, payments, returns, stock alerts and support replies.</p>
+    {% endif %}
+</section>
+{% endblock %}

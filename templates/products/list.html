@@ -1,12 +1,14 @@
 {% extends "dashboards/_layout.html" %}
 {% from "catalog/_macros.html" import record_status, status_chips %}
-{% block title %}Product Management{% endblock %}
+{% from "catalog/_filters.html" import filter_fields, filter_problems, stock_badge %}
+{% from "reviews/_macros.html" import stars %}
+{% block title %}Paint Products{% endblock %}
 {% block content %}
-{% set filtered = q or category or status %}
+{% set filtered = q or category or status or filters.active %}
 <div class="cw-page-head">
     <div>
         <p class="cw-eyebrow"><a class="cw-link" href="{{ url_for('dashboards.my_dashboard') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Dashboard</a></p>
-        <h1>Product Management</h1>
+        <h1>Paint Products</h1>
     </div>
     <div class="cw-page-actions">
         <a class="btn cw-btn-primary btn-sm" href="{{ url_for('products.create') }}"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Add product</a>
@@ -30,11 +32,13 @@
             {% for c in categories %}<option value="{{ c }}" {{ 'selected' if c == category }}>{{ c }}</option>{% endfor %}
         </select>
     </div>
+    {{ filter_fields(filters, 'Base price') }}
     <div class="cw-search-buttons">
         <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-search me-1" aria-hidden="true"></i>Search</button>
-        {% if filtered %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('products.index') }}">Clear</a>{% endif %}
+        {% if filtered %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('products.index') }}">Clear filters</a>{% endif %}
     </div>
 </form>
+{{ filter_problems(filters) }}
 
 {{ status_chips('products.index', status, counts, {'q': q or None, 'category': category or None}) }}
 
@@ -54,12 +58,15 @@
                     <th>Paint Type</th>
                     <th>Packaging</th>
                     <th class="text-end">Base Price</th>
-                    <th>Formulations</th>
+                    <th>Finished stock</th>
+                    <th>Rating</th>
+                    <th>Formulation</th>
                     <th>Status</th>
                     <th>Actions</th>
                 </tr>
             </thead>
             <tbody>
+                {% set ratings = ratings_for(products|map(attribute='id')) %}
                 {% for p in products %}
                 <tr>
                     <td class="cw-mono text-nowrap">{{ p.product_code }}</td>
@@ -68,7 +75,9 @@
                     <td>{{ p.paint_type }}</td>
                     <td class="cw-cell-small">{{ p.packaging_sizes }}</td>
                     <td class="text-end text-nowrap">{{ p.base_price|money }} <span class="cw-cell-sub">per {{ p.unit }}</span></td>
-                    <td>{{ p.formulation_count }}</td>
+                    <td class="text-nowrap">{{ stock_badge(stock_state(p.free_packs), p.free_packs|int) }}</td>
+                    <td class="text-nowrap">{% set r = ratings.get(p.id) %}<a class="text-decoration-none" href="{{ url_for('reviews.product', product_id=p.id) }}">{{ stars(r.avg, r.count) if r else stars(None) }}</a></td>
+                    <td>{% if p.formulation_count %}<span class="cw-status cw-status-active">Defined</span>{% else %}<a class="cw-link" href="{{ url_for('formulations.create', product_id=p.id) }}">Create</a>{% endif %}</td>
                     <td>{{ record_status(p.status) }}</td>
                     <td class="text-nowrap">
                         <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('products.detail', product_id=p.id) }}"><i class="bi bi-eye" aria-hidden="true"></i> View</a>
@@ -80,7 +89,7 @@
         </table>
     </div>
     {% elif filtered %}
-    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No products match these filters.</p>
+    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No products match these filters. <span class="cw-empty-action"><a class="btn btn-sm btn-outline-secondary" href="{{ request.path }}"><i class="bi bi-x-circle" aria-hidden="true"></i> Clear filters</a></span></p>
     {% else %}
     <div class="cw-empty">
         <i class="bi bi-palette" aria-hidden="true"></i> You have not added any products yet.

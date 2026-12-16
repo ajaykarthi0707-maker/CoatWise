@@ -1,6 +1,18 @@
 {% extends "base.html" %}
 {% block body_class %}cw-auth{% endblock %}
 {% block body %}
+<header class="cw-land-nav">
+    <a class="cw-land-brand" href="{{ url_for('auth.login') }}">COAT<span>WISE</span></a>
+    <nav class="cw-land-links" aria-label="Site">
+        <a href="{{ url_for('auth.login') }}#how-it-works">How it works</a>
+        <a href="{{ url_for('auth.login') }}#features">Features</a>
+    </nav>
+    <div class="cw-land-actions">
+        <a class="btn btn-sm cw-land-login" href="{{ url_for('auth.login') }}"><i class="bi bi-box-arrow-in-right" aria-hidden="true"></i> Login</a>
+        <a class="btn btn-sm cw-land-register" href="{{ url_for('registration.register') }}">Register</a>
+    </div>
+</header>
+
 <div class="cw-auth-shell">
     <section class="cw-hero" aria-label="CoatWise">
         <div class="cw-hero-inner">
@@ -9,8 +21,8 @@
             <p class="cw-tagline">Smart Paint Manufacturing &amp; Supply Chain Management</p>
             <ul class="cw-hero-points">
                 <li><i class="bi bi-buildings" aria-hidden="true"></i> Manufacturers</li>
-                <li><i class="bi bi-truck" aria-hidden="true"></i> Distributors</li>
-                <li><i class="bi bi-shop" aria-hidden="true"></i> Dealers</li>
+                <li><i class="bi bi-truck" aria-hidden="true"></i> Dealers</li>
+                <li><i class="bi bi-shop" aria-hidden="true"></i> Customers</li>
             </ul>
         </div>
         <div class="cw-swatches" aria-hidden="true">
@@ -25,4 +37,6 @@
         <footer class="cw-auth-footer">Smart Manufacturing. Smarter Decisions.</footer>
     </main>
 </div>
+
+{% block landing %}{% endblock %}
 {% endblock %}

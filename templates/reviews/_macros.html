@@ -1,0 +1,26 @@
+{# Star rating display: avg is a Decimal like 4.5 (or None), count the number of reviews. #}
+{% macro stars(avg, count=None, show_text=True) %}
+{% if avg %}
+<span class="cw-stars" role="img" aria-label="Rated {{ avg }} out of 5{% if count is not none %} from {{ count }} review{{ 's' if count != 1 }}{% endif %}">
+    {%- for i in range(1, 6) -%}
+    <i class="bi bi-{{ 'star-fill' if avg >= i else ('star-half' if avg >= i - 0.5 else 'star') }}" aria-hidden="true"></i>
+    {%- endfor -%}
+</span>{% if show_text %} <span class="cw-cell-sub d-inline">{{ avg }}/5{% if count is not none %} ({{ count }}){% endif %}</span>{% endif %}
+{% else %}
+<span class="cw-cell-sub d-inline">No ratings yet</span>
+{% endif %}
+{% endmacro %}
+
+{# The rating summary line used on product pages, with a link to all reviews. #}
+{% macro summary(product_id, rating) %}
+<div class="cw-rating-summary">
+    {% if rating.avg %}
+    <strong>{{ rating.avg }}/5</strong>
+    {{ stars(rating.avg, rating.count, show_text=False) }}
+    <span>{{ rating.count }} review{{ 's' if rating.count != 1 }}</span>
+    {% else %}
+    <span class="cw-cell-sub d-inline">No ratings yet</span>
+    {% endif %}
+    <a class="cw-link" href="{{ url_for('reviews.product', product_id=product_id) }}">See all reviews</a>
+</div>
+{% endmacro %}

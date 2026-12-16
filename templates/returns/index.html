@@ -1,0 +1,44 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "returns/_macros.html" import return_status %}
+{% block title %}Returns{% endblock %}
+{% block content %}
+{% call page_head('Returns and damage requests', url_for('dashboards.my_dashboard'), 'Dashboard',
+                  'Ask the seller to take back unwanted or damaged packs of a delivered order. Stock changes only when the seller has received and checked them.') %}
+    {% if can_request %}<a class="btn btn-sm cw-btn-primary" href="{{ url_for('returns.new') }}"><i class="bi bi-plus-lg" aria-hidden="true"></i> New request</a>{% endif %}
+{% endcall %}
+
+<ul class="nav cw-filter" aria-label="Filter by status">
+    <li><a class="{{ 'active' if not status }}" href="{{ url_for('returns.index') }}">All</a></li>
+    {% for key, label in labels.items() %}<li><a class="{{ 'active' if status == key }}" href="{{ url_for('returns.index', status=key) }}">{{ label }}</a></li>{% endfor %}
+</ul>
+
+{% for s in sections %}
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>{{ s.title }}</h2><span class="cw-panel-hint">{{ s.rows|length }} request{{ 's' if s.rows|length != 1 }}</span></div>
+    {% if s.rows %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Request</th><th>Order</th><th>Product</th><th>Type</th><th class="text-end">Packs</th><th>{{ 'From' if s.incoming else 'Seller' }}</th><th>Date</th><th>Status</th></tr></thead>
+            <tbody>
+                {% for r in s.rows %}
+                <tr>
+                    <td><a class="cw-link cw-mono" href="{{ url_for('returns.detail', number=r.request_number) }}">{{ r.request_number }}</a></td>
+                    <td class="cw-mono">{{ r.order_number }}</td>
+                    <td>{{ r.product_name }} <span class="cw-cell-sub">{{ r.pack_size }}</span></td>
+                    <td>{{ types[r.request_type] }}</td>
+                    <td class="text-end">{{ r.quantity }}</td>
+                    <td>{{ r.requester_name if s.incoming else r.supplier_name }}</td>
+                    <td class="text-nowrap">{{ r.created_at.strftime('%d %b %Y') }}</td>
+                    <td>{{ return_status(r.status, labels) }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="cw-empty"><i class="bi bi-arrow-return-left" aria-hidden="true"></i> No requests{{ ' with this status' if status }}.{% if not s.incoming and not status %}<span class="cw-empty-action"><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('returns.new') }}">Request a return</a></span>{% endif %}</p>
+    {% endif %}
+</section>
+{% endfor %}
+{% endblock %}

@@ -7,6 +7,7 @@ distributor's stock, order tracking and status history, role-based access,
 concurrency and database consistency. Run with:
     python -m pytest -v tests/test_phase6.py
 """
+import re
 import threading
 from datetime import date, timedelta
 from decimal import Decimal
@@ -358,9 +359,15 @@ def test_buyer_cancels_eligible_orders_only(app, client, maker, distributor):
     pending = place(dist, maker["id"], [line(product, "4 L", 1)])
     assert act(dist, pending, "cancel", reason="Ordered by mistake")["data"]["status"] == "CANCELLED"
 
+    # A confirmed order is no longer cancelled directly: the buyer requests it and
+    # the reserved stock is released only when the supplier approves.
     reserved = accepted_order(client, dist, maker, product, 2)
-    data = act(dist, reserved, "cancel")["data"]
-    assert data["status"] == "CANCELLED" and data["closed_reason"] == "Cancelled by the buyer"
+    body = act(dist, reserved, "cancel", expected=409)
+    assert "cannot be cancelled" in body["error"]["message"]
+    act(dist, reserved, "cancel-request", reason="Ordered twice")
+    assert lot(app, batch["id"], "20 L")["quantity_reserved"] == 2
+    data = act(client, reserved, "cancel-request/approve")["data"]
+    assert data["status"] == "CANCELLED" and data["closed_reason"].startswith("Cancelled on request")
     assert lot(app, batch["id"], "20 L")["quantity_reserved"] == 0
 
     processing = accepted_order(client, dist, maker, product, 1)
@@ -537,7 +544,8 @@ def test_dealer_order_rejected_or_cancelled_releases_distributor_stock(app, clie
     act(dist, first, "reject", reason="Shop closed")
     second = place(dealer_client, dist_user["id"], [line(product, "20 L", 3)])
     act(dist, second, "accept")
-    act(dealer_client, second, "cancel")
+    act(dealer_client, second, "cancel-request", reason="Not needed")
+    act(dist, second, "cancel-request/approve")
     stock = q1(app, "SELECT * FROM distributor_stock WHERE distributor_id = %s",
                (dist_user["id"],))
     assert (stock["quantity_available"], stock["quantity_reserved"]) == (3, 0)
@@ -585,7 +593,8 @@ def test_order_pages_through_the_full_workflow(app, client, maker, distributor):
 
     assert client.post(f"/orders/{number}/accept").status_code == 302
     html = client.get(f"/orders/{number}").get_data(as_text=True)
-    assert "Stock reserved" in html and batch["batch_code"] in html and "Create dispatch" in html
+    # Stage 6: the reserved order shows as Accepted with one next step.
+    assert ">Accepted<" in html and batch["batch_code"] in html and "Start processing" in html
     assert client.post(f"/orders/{number}/dispatch", data={
         **TRANSPORT, "status": "READY_FOR_DISPATCH"}).status_code == 302
     assert client.post(f"/orders/{number}/dispatch/update", data={
@@ -594,7 +603,8 @@ def test_order_pages_through_the_full_workflow(app, client, maker, distributor):
     assert "DSP-" in html and "VRL Logistics" in html and "LR-55120" in html
 
     html = dist.get("/distributor/orders?view=purchases").get_data(as_text=True)
-    assert number in html and "Dispatched" in html and "DSP-" in html
+    assert number in html and "Dispatched" in html
+    assert "DSP-" in dist.get(f"/orders/{number}").get_data(as_text=True)  # Stage 6: on the order
     html = dist.get("/distributor/deliveries").get_data(as_text=True)
     assert "On the way to you" in html and number in html
     html = dist.get(f"/orders/{number}").get_data(as_text=True)
@@ -619,9 +629,13 @@ def test_reject_and_cancel_through_the_pages(app, client, maker, distributor):
 
     second = place(dist, maker["id"], [line(product, "20 L", 1)])
     client.post(f"/orders/{second['order_number']}/accept")
-    response = dist.post(f"/orders/{second['order_number']}/cancel", data={"reason": "Changed plan"},
-                         follow_redirects=True)
-    assert b"has been cancelled" in response.data
+    response = dist.post(f"/orders/{second['order_number']}/cancel-request",
+                         data={"reason": "Changed plan"}, follow_redirects=True)
+    assert b"cancellation request" in response.data
+    assert lot(app, batch["id"], "20 L")["quantity_available"] == 3   # still reserved
+    response = client.post(f"/orders/{second['order_number']}/cancel-request/approve",
+                           follow_redirects=True)
+    assert b"was cancelled" in response.data
     assert lot(app, batch["id"], "20 L")["quantity_available"] == 4
 
 
@@ -645,7 +659,7 @@ def test_dealer_pages(app, client, maker, distributor, dealer):
     html = dealer_client.get("/dealer/order-history").get_data(as_text=True)
     assert "ORD-" in html and "Pending" in html
     html = dist.get("/distributor/orders").get_data(as_text=True)
-    assert "ORD-" in html and "Orders from dealers" in html
+    assert "ORD-" in html and "Orders from customers" in html
 
 
 def test_dashboards_count_orders(app, client, maker, distributor, dealer):
@@ -655,12 +669,20 @@ def test_dashboards_count_orders(app, client, maker, distributor, dealer):
     place(dist, maker["id"], [line(product, "4 L", 1)])
     place(dealer_client, dist_user["id"], [line(product, "20 L", 1)])
 
-    html = client.get("/dashboard/manufacturer").get_data(as_text=True)
-    assert "Distributor Orders" in html and "Orders Awaiting Decision" in html
-    html = dist.get("/dashboard/distributor").get_data(as_text=True)
-    assert "1 from dealers, 2 to manufacturers" in html and "1 awaiting your decision" in html
-    html = dealer_client.get("/dashboard/dealer").get_data(as_text=True)
-    assert "Total orders" in html and "Pending orders" in html
+    def figures(c, path):
+        html = c.get(path).get_data(as_text=True)
+        return dict(re.findall(r'cw-tile-label">([^<]+)</span>\s*<span class="cw-tile-value">([^<]+)<',
+                               html))
+
+    # The distributor's first order was delivered; its second one is pending.
+    assert figures(client, "/dashboard/manufacturer")["Orders awaiting decision"] == "1"
+    dist_figures = figures(dist, "/dashboard/distributor")
+    assert dist_figures["New customer orders"] == "1"
+    assert dist_figures["Orders from manufacturers"] == "1"
+    assert dist_figures["Customer orders to deliver"] == "0"
+    dealer_figures = figures(dealer_client, "/dashboard/dealer")
+    assert (dealer_figures["Total orders"], dealer_figures["Pending orders"],
+            dealer_figures["Orders on the way"], dealer_figures["Delivered"]) == ("1", "1", "0", "0")
 
 
 # =========================================================================================

@@ -1,9 +1,10 @@
 {% extends "dashboards/_layout.html" %}
 {% from "catalog/_macros.html" import page_head %}
-{% block title %}Finished Goods Inventory{% endblock %}
+{% from "catalog/_filters.html" import expiry_badge, expiry_tabs %}
+{% block title %}Inventory{% endblock %}
 {% block content %}
 {% set filtered = q or product_id %}
-{{ page_head('Finished Goods Inventory', url_for('dashboards.my_dashboard'), 'Dashboard', 'Paint produced by completed batches, counted in packs. Available = produced − reserved − dispatched.') }}
+{{ page_head('Inventory', url_for('dashboards.my_dashboard'), 'Dashboard', 'Raw material and finished paint stock, with every stock movement.') }}
 {% with active = 'goods' %}{% include "inventory/_nav.html" %}{% endwith %}
 
 <form method="get" action="{{ url_for('inventory.finished_goods') }}" class="cw-panel cw-search" role="search">
@@ -50,19 +51,22 @@
         </table>
     </div>
     {% elif filtered %}
-    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No finished goods match these filters.</p>
+    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No finished goods match these filters. <span class="cw-empty-action"><a class="btn btn-sm btn-outline-secondary" href="{{ request.path }}"><i class="bi bi-x-circle" aria-hidden="true"></i> Clear filters</a></span></p>
     {% else %}
     <div class="cw-empty"><i class="bi bi-box-seam" aria-hidden="true"></i> No finished goods yet. They are added when a production batch is completed.
         <div class="mt-3"><a class="btn cw-btn-primary btn-sm" href="{{ url_for('production.index') }}">Go to production</a></div></div>
     {% endif %}
 </section>
 
-{% if lots %}
+{% if lots or expiry %}
 <section class="cw-panel cw-panel-flush">
-    <div class="cw-panel-head cw-panel-head-pad"><h2>Stock by production batch</h2></div>
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Stock by production batch</h2>
+        <span class="cw-panel-hint">Expiring soon = within {{ config.EXPIRY_WARNING_DAYS }} days. Expired batches cannot be sold or dispatched.</span></div>
+    <div class="cw-panel-head-pad pt-0">{{ expiry_tabs('inventory.finished_goods', expiry, expiry_counts) }}</div>
+    {% if not lots %}<p class="cw-empty"><i class="bi bi-calendar-check" aria-hidden="true"></i> No batches {{ 'expiring soon' if expiry == 'soon' else 'past their expiry date' }}.</p>{% else %}
     <div class="table-responsive">
         <table class="table cw-table align-middle mb-0">
-            <thead><tr><th>Batch ID</th><th>Product</th><th>Pack size</th><th class="text-end">Produced</th><th class="text-end">Reserved</th><th class="text-end">Dispatched</th><th class="text-end">Available</th><th>Manufactured</th></tr></thead>
+            <thead><tr><th>Batch ID</th><th>Product</th><th>Pack size</th><th class="text-end">Produced</th><th class="text-end">Reserved</th><th class="text-end">Dispatched</th><th class="text-end">Available</th><th>Manufactured</th><th>Expiry</th></tr></thead>
             <tbody>
                 {% for lot in lots %}
                 <tr>
@@ -74,11 +78,13 @@
                     <td class="text-end">{{ lot.quantity_dispatched }}</td>
                     <td class="text-end"><strong>{{ lot.quantity_available }}</strong></td>
                     <td class="text-nowrap cw-cell-small">{{ lot.manufactured_at.strftime('%d %b %Y, %H:%M') }}</td>
+                    <td class="text-nowrap">{{ expiry_badge(lot.expiry_date) }}</td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
     </div>
+    {% endif %}
     <p class="cw-panel-note cw-note-pad"><i class="bi bi-info-circle" aria-hidden="true"></i> Reservations and dispatches are made by order fulfilment, which opens in a later phase.</p>
 </section>
 {% endif %}

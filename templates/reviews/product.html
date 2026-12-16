@@ -1,0 +1,84 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "reviews/_macros.html" import stars %}
+{% block title %}Reviews: {{ product.product_name }}{% endblock %}
+{% block content %}
+{% if current_user.role == 'DEALER' %}
+{{ page_head('Ratings & reviews', url_for('orders.dealer_product', product_id=product.id), 'Product details', product.product_name) }}
+{% elif current_user.role == 'MANUFACTURER' %}
+{{ page_head('Ratings & reviews', url_for('products.detail', product_id=product.id), 'Product details', product.product_name) }}
+{% else %}
+{{ page_head('Ratings & reviews', url_for('dashboards.my_dashboard'), 'Dashboard', product.product_name) }}
+{% endif %}
+
+<div class="row g-3">
+    <div class="col-lg-4">
+        <section class="cw-panel h-100">
+            <div class="cw-panel-head"><h2>Product rating</h2></div>
+            <p class="mb-1"><strong>Product:</strong> {{ product.product_name }} <span class="cw-mono">{{ product.product_code }}</span></p>
+            <p class="mb-1"><strong>Manufacturer:</strong> {{ product.manufacturer_name }}</p>
+            <p class="mb-1"><strong>Rating:</strong> {% if rating.avg %}{{ rating.avg }}/5 {{ stars(rating.avg, show_text=False) }}{% else %}No ratings yet{% endif %}</p>
+            <p><strong>Total Reviews:</strong> {{ rating.count }}</p>
+            {% if rating.count %}
+            <table class="table table-sm mb-0" aria-label="Reviews by star rating">
+                <tbody>
+                    {% for value, n in spread %}
+                    <tr><th scope="row" class="fw-normal">{{ value }} star{{ 's' if value != 1 }}</th><td class="text-end">{{ n }}</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            {% endif %}
+
+            {% if purchases %}
+            <hr>
+            <h3 class="h6">Your purchases of this product</h3>
+            <ul class="list-unstyled mb-0">
+                {% for p in purchases %}
+                <li class="mb-2">
+                    <span class="cw-mono">{{ p.order_number }}</span>
+                    <a class="btn btn-sm btn-outline-primary ms-1" href="{{ url_for('reviews.write', number=p.order_number, product_id=product.id) }}">
+                        {{ 'Edit your review' if p.review_id else 'Write a review' }}</a>
+                </li>
+                {% endfor %}
+            </ul>
+            {% elif current_user.role == 'DEALER' %}
+            <hr>
+            <p class="cw-cell-sub mb-0">You can review this product once an order containing it has been delivered to you.</p>
+            {% endif %}
+        </section>
+    </div>
+    <div class="col-lg-8">
+        <section class="cw-panel h-100">
+            <div class="cw-panel-head"><h2>Customer reviews</h2></div>
+            {% for r in reviews %}
+            <article class="cw-review">
+                <div class="cw-review-meta">
+                    {{ stars(r.rating, show_text=False) }}
+                    <strong>{{ r.customer_name }}</strong>
+                    <span>Verified purchase &middot; {{ r.updated_at.strftime('%d %b %Y') }}{% if r.updated_at != r.created_at %} (edited){% endif %}</span>
+                    {% if current_user.role == 'ADMIN' and r.reports %}<span class="badge text-bg-warning">Reported {{ r.reports }}&times;</span>{% endif %}
+                </div>
+                {% if r.review_text %}<p class="mb-1 mt-1">{{ r.review_text }}</p>{% endif %}
+                {% if r.customer_id == current_user.id %}
+                <a class="cw-link small" href="{{ url_for('reviews.write', number=r.order_number, product_id=product.id) }}">Edit your review</a>
+                {% elif r.reported_by_me %}
+                <span class="cw-cell-sub d-inline small">You reported this review.</span>
+                {% else %}
+                <details class="small">
+                    <summary class="cw-link">Report as inappropriate</summary>
+                    <form method="post" action="{{ url_for('reviews.report', review_id=r.id) }}" class="d-flex gap-2 mt-2 flex-wrap">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <label class="visually-hidden" for="reason_{{ r.id }}">Reason</label>
+                        <input class="form-control form-control-sm cw-report-input" id="reason_{{ r.id }}" name="reason" maxlength="300" required placeholder="Why is this review inappropriate?">
+                        <button type="submit" class="btn btn-sm btn-outline-danger">Report</button>
+                    </form>
+                </details>
+                {% endif %}
+            </article>
+            {% else %}
+            <p class="cw-empty"><i class="bi bi-star" aria-hidden="true"></i> No reviews yet.</p>
+            {% endfor %}
+        </section>
+    </div>
+</div>
+{% endblock %}

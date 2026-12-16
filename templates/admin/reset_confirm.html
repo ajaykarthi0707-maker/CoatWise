@@ -28,7 +28,7 @@
         <input type="hidden" name="token" value="{{ state.token }}">
         <div class="form-check mb-3">
             <input class="form-check-input" type="checkbox" name="delete_accounts" value="yes" id="delete_accounts">
-            <label class="form-check-label" for="delete_accounts">Also delete the manufacturer, distributor and dealer accounts
+            <label class="form-check-label" for="delete_accounts">Also delete the manufacturer, dealer and customer accounts
                 ({{ accounts.get('MANUFACTURER', 0) + accounts.get('DISTRIBUTOR', 0) + accounts.get('DEALER', 0) }}). Administrator accounts are always kept.</label>
         </div>
     </form>

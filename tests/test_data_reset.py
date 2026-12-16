@@ -23,6 +23,10 @@ BUSINESS_TABLES = {
     "order_status_history", "orders", "production_batches", "production_consumption",
     "production_costs", "production_events", "production_expenses", "products",
     "quality_parameters", "quality_test_results", "quality_tests", "raw_materials",
+    # Payments and return requests (added with the payment and return features).
+    "payments", "return_requests", "return_request_events",
+    # Notification centre, product reviews and support tickets.
+    "notifications", "product_reviews", "review_reports", "support_tickets", "support_messages",
 }
 ROUTES = [("get", "/admin/reset-data"), ("post", "/admin/reset-data/backup"),
           ("post", "/admin/reset-data/skip-backup"), ("get", "/admin/reset-data/confirm"),
@@ -137,7 +141,11 @@ def test_cancel_deletes_and_changes_nothing(app, admin, seeded, backups):
 def test_backup_then_reset_then_restore(app, admin, seeded, backups):
     before, people, shape = counts(app), users(app), structure(app)
     business_before = {t: before[t] for t in BUSINESS_TABLES}
-    assert all(business_before.values()), business_before  # the demo fills every table
+    # The demo fills every table except online payments, return requests, reviews and
+    # support tickets, which need a real test payment or a user's own request.
+    optional = {"payments", "return_requests", "return_request_events", "product_reviews",
+                "review_reports", "support_tickets", "support_messages"}
+    assert all(v for t, v in business_before.items() if t not in optional), business_before
 
     response = admin.post("/admin/reset-data/backup")
     assert response.status_code == 302 and response.location.endswith("/admin/reset-data/confirm")
@@ -319,3 +327,23 @@ def test_new_business_data_can_be_entered_after_the_reset(app, client, actions, 
                  "/admin/quality"):
         assert admin.get(path).status_code in (200, 302), path
     assert client.get("/dashboard/manufacturer").status_code == 200
+
+
+def test_business_only_restore_keeps_todays_accounts_and_history(app, admin, seeded, backups):
+    before = counts(app)
+    admin.post("/admin/reset-data/backup")
+    path = str(backups / os.listdir(backups)[0])
+    execute(admin)
+    demo = demo_data.DEMO_USERS["DEALER"]["email"]
+    with app.app_context():
+        db.execute("UPDATE users SET account_status = 'INACTIVE' WHERE email = %s", (demo,))
+    history = counts(app, ["activity_log"])["activity_log"]
+    result = app.test_cli_runner().invoke(args=["restore-backup", path, "--business-only",
+                                                "--yes"])
+    assert result.exit_code == 0, result.output
+    after = counts(app)
+    assert all(after[t] == before[t] for t in BUSINESS_TABLES)
+    assert after["activity_log"] == history  # the reset entry and later events stay
+    with app.app_context():
+        assert db.query_one("SELECT account_status FROM users WHERE email = %s",
+                            (demo,))["account_status"] == "INACTIVE"

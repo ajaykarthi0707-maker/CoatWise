@@ -10,6 +10,8 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 
 from database.db import execute, query_all, query_one
 from modules.catalog_common import (
+    keep,
+    product_filters,
     MAX_QUANTITY,
     QUANTITY_PLACES,
     RECORD_STATUSES,
@@ -110,7 +112,9 @@ def validate(source):
 # --- Data access -------------------------------------------------------------------
 def list_products(manufacturer_id, q="", category="", status=""):
     sql = f"SELECT {COLUMNS}, " \
-          "(SELECT COUNT(*) FROM formulations f WHERE f.product_id = p.id) AS formulation_count " \
+          "(SELECT COUNT(*) FROM formulations f WHERE f.product_id = p.id) AS formulation_count, " \
+          "(SELECT COALESCE(SUM(g.quantity_available), 0) FROM finished_goods_inventory g " \
+          "WHERE g.product_id = p.id) AS free_packs " \
           "FROM products p WHERE p.manufacturer_id = %s"
     params = [manufacturer_id]
     if q:
@@ -252,13 +256,16 @@ def index():
     mine = owner_id()
     q = search_text(request.args)
     status = status_filter(request.args)
+    filters = product_filters(request.args)
     all_categories = categories(mine)
     category = request.args.get("category", "").strip()
     if category not in all_categories:
         category = ""
     return render_template(
         "products/list.html",
-        products=list_products(mine, q, category, status),
+        products=keep(list_products(mine, q, category, status), filters,
+                      free_key="free_packs", price_key="base_price"),
+        filters=filters,
         q=q,
         category=category,
         status=status,
@@ -296,10 +303,11 @@ def detail(product_id):
     from modules.formulations import list_formulations
 
     product = _get_or_404(product_id)
+    current = list_formulations(owner_id(), product_id=product_id, current_only=True)
     return render_template(
         "products/detail.html",
         product=product,
-        formulations=list_formulations(owner_id(), product_id=product_id),
+        formulation=current[0] if current else None,
     )
 
 

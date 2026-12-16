@@ -1,0 +1,82 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "support/_macros.html" import ticket_status %}
+{% block title %}Ticket {{ ticket.ticket_number }}{% endblock %}
+{% block content %}
+{% if admin %}
+{{ page_head('Ticket ' ~ ticket.ticket_number, url_for('support.admin_index'), 'Support Tickets', ticket.subject) }}
+{% else %}
+{{ page_head('Ticket ' ~ ticket.ticket_number, url_for('support.index'), 'Contact Support', ticket.subject) }}
+{% endif %}
+
+<div class="row g-3">
+    <div class="col-lg-4">
+        <section class="cw-panel h-100">
+            <div class="cw-panel-head"><h2>Ticket details</h2>{{ ticket_status(ticket.status, statuses) }}</div>
+            <dl class="row cw-details mb-0">
+                <dt class="col-5">Ticket ID</dt><dd class="col-7 cw-mono">{{ ticket.ticket_number }}</dd>
+                <dt class="col-5">Category</dt><dd class="col-7">{{ categories[ticket.category] }}</dd>
+                <dt class="col-5">Status</dt><dd class="col-7">{{ statuses[ticket.status] }}</dd>
+                {% if admin %}
+                <dt class="col-5">Raised by</dt><dd class="col-7">{{ ticket.full_name }}<span class="cw-cell-sub">{{ ticket.company_name }} &middot; {{ ticket.role|role_label }}</span><span class="cw-cell-sub">{{ ticket.email }}</span></dd>
+                {% endif %}
+                <dt class="col-5">Opened</dt><dd class="col-7">{{ ticket.created_at.strftime('%d %b %Y, %H:%M') }}</dd>
+                <dt class="col-5">Last update</dt><dd class="col-7">{{ ticket.updated_at.strftime('%d %b %Y, %H:%M') }}</dd>
+                {% if ticket.attachment_path %}
+                <dt class="col-5">Attachment</dt><dd class="col-7"><a class="cw-link" href="{{ url_for('support.attachment', number=ticket.ticket_number) }}"><i class="bi bi-paperclip" aria-hidden="true"></i> {{ ticket.attachment_name }}</a></dd>
+                {% endif %}
+            </dl>
+        </section>
+    </div>
+    <div class="col-lg-8">
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Conversation</h2></div>
+            <ol class="cw-thread">
+                {% for m in messages %}
+                {% if m.message %}
+                <li class="{{ 'cw-thread-admin' if m.from_admin }}">
+                    <div class="cw-thread-meta"><strong>{{ 'CoatWise Support' if m.from_admin else (m.author_name or 'User') }}</strong>{% if admin and m.from_admin and m.author_name %} ({{ m.author_name }}){% endif %} &middot; <time datetime="{{ m.created_at.isoformat() }}">{{ m.created_at.strftime('%d %b %Y, %H:%M') }}</time></div>
+                    <div class="cw-prewrap">{{ m.message }}</div>
+                    {% if m.new_status and not loop.first %}<div class="cw-thread-meta mt-1">Status changed to {{ statuses[m.new_status] }}</div>{% endif %}
+                </li>
+                {% elif m.new_status %}
+                <li class="cw-thread-event">Status changed to <strong>{{ statuses[m.new_status] }}</strong> &middot; {{ m.created_at.strftime('%d %b %Y, %H:%M') }}</li>
+                {% endif %}
+                {% endfor %}
+            </ol>
+        </section>
+
+        <section class="cw-panel mt-3">
+            {% if admin %}
+            <div class="cw-panel-head"><h2>Respond</h2></div>
+            <form method="post" class="row g-2">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="col-12">
+                    <label class="form-label" for="message">Reply to the user</label>
+                    <textarea class="form-control" id="message" name="message" rows="4" maxlength="2000" placeholder="Your answer (optional when you only change the status)"></textarea>
+                </div>
+                <div class="col-sm-5">
+                    <label class="form-label" for="status">Status</label>
+                    <select class="form-select" id="status" name="status">
+                        {% for key, label in statuses.items() %}<option value="{{ key }}" {{ 'selected' if ticket.status == key }}>{{ label }}</option>{% endfor %}
+                    </select>
+                </div>
+                <div class="col-sm-7 d-flex align-items-end">
+                    <button type="submit" class="btn btn-primary">Send and update</button>
+                </div>
+            </form>
+            {% elif ticket.status == 'CLOSED' %}
+            <p class="cw-empty mb-0"><i class="bi bi-lock" aria-hidden="true"></i> This ticket is closed. <a class="cw-link" href="{{ url_for('support.new') }}">Open a new ticket</a> if you still need help.</p>
+            {% else %}
+            <div class="cw-panel-head"><h2>Add a message</h2></div>
+            <form method="post">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <label class="visually-hidden" for="message">Message</label>
+                <textarea class="form-control mb-2" id="message" name="message" rows="3" maxlength="2000" required placeholder="{{ 'Replying will reopen this resolved ticket.' if ticket.status == 'RESOLVED' else 'Add more details or answer the support team.' }}"></textarea>
+                <button type="submit" class="btn btn-primary">Send message</button>
+            </form>
+            {% endif %}
+        </section>
+    </div>
+</div>
+{% endblock %}

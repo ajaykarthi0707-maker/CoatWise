@@ -22,6 +22,9 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 
 from database.db import execute, query_all, query_one, transaction
 from modules.catalog_common import (
+    expiry_counts,
+    expiry_filter,
+    keep_expiry,
     CatalogError,
     Validator,
     fmt_quantity,
@@ -49,7 +52,13 @@ MOVEMENT_TYPES = {
     "RESERVATION": ("Reserved", "lock"),
     "RESERVATION_RELEASE": ("Reservation released", "unlock"),
     "DISPATCH": ("Dispatched", "truck"),
+    "PURCHASE": ("Purchase", "cart-plus"),
+    "RETURN": ("Returned by dealer", "arrow-return-left"),
 }
+# Movement types that bring raw material into stock (purchases and the stock
+# a material starts with), and the plain correction types.
+RAW_MATERIAL_MOVEMENTS = ("PURCHASE", "OPENING", "STOCK_EDIT", "ADJUSTMENT_IN",
+                          "ADJUSTMENT_OUT", "PRODUCTION_CONSUMPTION")
 ADJUSTMENT_DIRECTIONS = {"IN": "ADJUSTMENT_IN", "OUT": "ADJUSTMENT_OUT"}
 REASON_MAX = 255
 MOVEMENTS_PAGE_SIZE = 50
@@ -148,6 +157,44 @@ def adjust_raw_material(manufacturer_id, user_id, material_id, direction, quanti
         )
 
 
+# --- Raw material purchases ------------------------------------------------------------
+SUPPLIER_MAX, REFERENCE_MAX = 150, 60
+
+
+def validate_purchase(source):
+    v = Validator(source)
+    v.quantity("quantity", "Quantity purchased", positive=True)
+    v.price("unit_price", "Unit price paid", required=False)
+    v.text("supplier_name", "Supplier", SUPPLIER_MAX)
+    v.text("reference", "Invoice or reference", REFERENCE_MAX, required=False)
+    return v
+
+
+def record_purchase(manufacturer_id, user_id, material_id, quantity, supplier_name,
+                    unit_price=None, reference=None):
+    """Add purchased stock to a raw material and record it in the movement history.
+
+    A unit price, when given, becomes the material's current purchase price (used
+    to cost later production). Returns the new stock balance.
+    """
+    with transaction():
+        material = lock_materials(manufacturer_id, [material_id]).get(material_id)
+        if material is None:
+            raise CatalogError("Raw material not found.", http_status=404)
+        if material["status"] != "ACTIVE":
+            raise CatalogError(f"{material['material_name']} is inactive. Activate it before "
+                               "recording a purchase.", field="quantity")
+        reason = f"Purchased from {supplier_name}"
+        if unit_price is not None:
+            reason += f" at ₹{unit_price:,.2f} per {material['unit']}"
+            execute("UPDATE raw_materials SET unit_price = %s WHERE id = %s AND manufacturer_id = %s",
+                    (unit_price, material_id, manufacturer_id))
+        if reference:
+            reason += f" (ref. {reference})"
+        return change_material_stock(manufacturer_id, user_id, material, quantity, "PURCHASE",
+                                     reason=reason)
+
+
 # --- Finished goods: future order reservation and dispatch (Phase 6) --------------------
 def _lock_lot(manufacturer_id, lot_id):
     lot = query_one(
@@ -216,7 +263,7 @@ def dispatch_finished_goods(manufacturer_id, user_id, lot_id, packs, reason=None
 # --- Queries ---------------------------------------------------------------------------------
 RAW_INVENTORY_SQL = (
     "SELECT m.id, m.material_code, m.material_name, m.category, m.unit, m.opening_stock, "
-    "m.current_stock, m.minimum_stock, m.unit_price, m.status, "
+    "m.current_stock, m.minimum_stock, m.unit_price, m.supplier_name, m.status, "
     "(m.status = 'ACTIVE' AND m.minimum_stock > 0 AND m.current_stock <= m.minimum_stock) AS low_stock, "
     "COALESCE((SELECT -SUM(t.quantity_change) FROM inventory_transactions t "
     "  WHERE t.raw_material_id = m.id AND t.movement_type = 'PRODUCTION_CONSUMPTION'), 0) AS consumed, "
@@ -252,7 +299,7 @@ def raw_material_inventory(manufacturer_id, q="", category="", low_only=False, m
 
 LOT_SQL = (
     "SELECT g.*, p.product_name, p.product_code, p.unit AS product_unit, "
-    "b.batch_code, b.status AS batch_status "
+    "b.batch_code, b.status AS batch_status, b.expiry_date "
     "FROM finished_goods_inventory g JOIN products p ON p.id = g.product_id "
     "JOIN production_batches b ON b.id = g.batch_id WHERE g.manufacturer_id = %s"
 )
@@ -401,15 +448,8 @@ def _products(manufacturer_id):
 @inventory_bp.route("")
 @role_required(ROLE_MANUFACTURER)
 def index():
-    mine = owner_id()
-    recent, _ = movements(mine, limit=10)
-    return render_template(
-        "inventory/overview.html",
-        stats=stats(mine),
-        low_stock=raw_material_inventory(mine, low_only=True),
-        goods=finished_goods_summary(mine),
-        recent=recent,
-    )
+    """Inventory opens on its first tab, the raw material stock."""
+    return redirect(url_for("inventory.raw_materials_stock"))
 
 
 @inventory_bp.route("/raw-materials")
@@ -427,40 +467,66 @@ def raw_materials_stock():
     return render_template(
         "inventory/raw_materials.html",
         materials=raw_material_inventory(mine, q, category, low_only),
+        low_count=len(raw_material_inventory(mine, low_only=True)),
         q=q, category=category, categories=all_categories, low_only=low_only,
+    )
+
+
+def _stock_form(material_id, template, defaults, validate, save, success):
+    """Shared page for the two stock forms (purchase, adjustment): the form on the
+    left, the material's stock position and recent movements on the right."""
+    mine = owner_id()
+    rows = raw_material_inventory(mine, material_id=material_id)
+    if not rows:
+        abort(404)
+    material = rows[0]
+    form, errors = defaults(material), {}
+    if request.method == "POST":
+        form = request.form.to_dict()
+        v = validate(request.form)
+        errors = v.errors
+        if not errors:
+            try:
+                balance = save(mine, material, v.data)
+            except CatalogError as exc:
+                if exc.http_status == 404:
+                    abort(404)
+                errors = {exc.field or "quantity": exc.message}
+            else:
+                flash(success(material, v.data) + f" New stock: {fmt_quantity(balance)} "
+                      f"{material['unit']}.", "success")
+                return redirect(url_for("raw_materials.detail", material_id=material_id))
+        flash("Please correct the highlighted fields and try again.", "danger")
+    history, _ = movements(mine, raw_material_id=material_id, limit=8)
+    return render_template(
+        template, material=material, form=form, errors=errors, history=history,
+    ), (400 if errors else 200)
+
+
+@inventory_bp.route("/raw-materials/<int:material_id>/purchase", methods=["GET", "POST"])
+@role_required(ROLE_MANUFACTURER)
+def purchase(material_id):
+    return _stock_form(
+        material_id, "inventory/purchase.html",
+        lambda m: {"supplier_name": m["supplier_name"], "unit_price": f"{m['unit_price']:f}"},
+        validate_purchase,
+        lambda mine, m, d: record_purchase(mine, mine, m["id"], d["quantity"], d["supplier_name"],
+                                           d["unit_price"], d["reference"]),
+        lambda m, d: f"Purchase of {fmt_quantity(d['quantity'])} {m['unit']} of "
+                     f"{m['material_name']} recorded.",
     )
 
 
 @inventory_bp.route("/raw-materials/<int:material_id>/adjust", methods=["GET", "POST"])
 @role_required(ROLE_MANUFACTURER)
 def adjust(material_id):
-    mine = owner_id()
-    rows = raw_material_inventory(mine, material_id=material_id)
-    if not rows:
-        abort(404)
-    material = rows[0]
-    form, errors = {"direction": "IN"}, {}
-    if request.method == "POST":
-        form = request.form.to_dict()
-        v = validate_adjustment(request.form)
-        errors = v.errors
-        if not errors:
-            try:
-                balance = adjust_raw_material(
-                    mine, mine, material_id, v.data["direction"], v.data["quantity"],
-                    v.data["reason"],
-                )
-            except CatalogError as exc:
-                errors = {exc.field or "quantity": exc.message}
-            else:
-                flash(f"Stock of {material['material_name']} adjusted. New balance: "
-                      f"{fmt_quantity(balance)} {material['unit']}.", "success")
-                return redirect(url_for("inventory.movements_page", material_id=material_id))
-        flash("Please correct the highlighted fields and try again.", "danger")
-    history, _ = movements(mine, raw_material_id=material_id, limit=10)
-    return render_template(
-        "inventory/adjust.html", material=material, form=form, errors=errors, history=history,
-    ), (400 if errors else 200)
+    return _stock_form(
+        material_id, "inventory/adjust.html", lambda m: {"direction": "IN"},
+        validate_adjustment,
+        lambda mine, m, d: adjust_raw_material(mine, mine, m["id"], d["direction"],
+                                               d["quantity"], d["reason"]),
+        lambda m, d: f"Stock of {m['material_name']} adjusted.",
+    )
 
 
 @inventory_bp.route("/finished-goods")
@@ -469,10 +535,13 @@ def finished_goods():
     mine = owner_id()
     q = search_text(request.args)
     product_id = _as_int(request.args.get("product_id"))
+    expiry = expiry_filter(request.args)
+    lots = finished_goods_lots(mine, product_id=product_id, q=q)
     return render_template(
         "inventory/finished_goods.html",
         summary=finished_goods_summary(mine, product_id, q),
-        lots=finished_goods_lots(mine, product_id=product_id, q=q),
+        lots=keep_expiry(lots, expiry), expiry=expiry,
+        expiry_counts=expiry_counts(lots, stock_key="quantity_available"),
         products=_products(mine),
         product_id=product_id, q=q,
     )
