@@ -44,3 +44,6 @@ dist/
 build/
 test-results/
 playwright-report/
+
+# --- Saved local folder listing (not part of the software) ---
+folder_structure.txt
