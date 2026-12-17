@@ -279,6 +279,7 @@ def detail(number):
         payment=payments.paid_payment(order["id"]),
         pay_problem=payments.payable(order, current_user),
         payment_labels=payments.ORDER_PAYMENT_LABELS,
+        payment_state=payments.order_payment_state(order),
     )
 
 

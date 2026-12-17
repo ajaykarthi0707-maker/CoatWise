@@ -94,16 +94,16 @@
         {% if order.order_type and (is_buyer or is_supplier) %}
         <section class="cw-panel">
             <div class="cw-panel-head"><h2>Payment</h2>
-                <span class="cw-status cw-status-{{ {'PAID': 'approved', 'REFUND_REQUESTED': 'pending', 'REFUNDED': 'inactive'}.get(order.payment_status, 'pending') }}">{{ payment_labels[order.payment_status] }}</span></div>
+                <span class="cw-status cw-status-{{ {'PAID': 'approved', 'FAILED': 'rejected', 'REFUND_REQUESTED': 'pending', 'REFUNDED': 'inactive'}.get(payment_state, 'pending') }}">{{ payment_labels[payment_state] }}</span></div>
             {% if payment %}
-            <p class="mb-2">{{ payment.amount|money }} paid on {{ payment.paid_at.strftime('%d %b %Y') }}.</p>
+            <p class="mb-2">{{ payment.amount|money }} paid on {{ payment.paid_at.strftime('%d %b %Y') }}{{ ' (demo payment)' if payment.method == 'DEMO' }}.</p>
             <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('payments.status', transaction_id=payment.transaction_id) }}">{{ 'Review refund request' if is_supplier and payment.refund_status == 'REQUESTED' else 'Payment details' }}</a>
             {% elif is_buyer and not pay_problem %}
             <a class="btn btn-sm cw-btn-primary" href="{{ url_for('payments.pay', number=order.order_number) }}"><i class="bi bi-credit-card" aria-hidden="true"></i> Proceed to Payment</a>
             {% elif is_buyer %}
             <p class="cw-panel-note mb-0">{{ pay_problem }}</p>
             {% else %}
-            <p class="cw-panel-note mb-0">Not paid online yet.</p>
+            <p class="cw-panel-note mb-0">Not paid yet.</p>
             {% endif %}
         </section>
         {% endif %}

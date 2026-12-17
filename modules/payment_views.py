@@ -1,6 +1,7 @@
 """Payment pages: one shared payment page for dealers and customers, the
-Razorpay checkout, the success / failure / pending status page, payment
-history, receipts and refunds. The rules live in modules/payments.py."""
+DEMO / SIMULATED checkout (no payment gateway, no real money), the success /
+failure / pending status page, payment history, receipts and refunds.
+The rules live in modules/payments.py."""
 from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
@@ -12,20 +13,6 @@ payments_bp = Blueprint("payments", __name__)
 
 PAYERS = (ROLE_DISTRIBUTOR, ROLE_DEALER)
 PARTIES = (ROLE_MANUFACTURER, ROLE_DISTRIBUTOR, ROLE_DEALER)
-
-# Razorpay Checkout runs a script and an iframe from Razorpay; only the
-# checkout page allows them, every other page keeps the strict default policy.
-CHECKOUT_CSP = (
-    "default-src 'self'; "
-    "script-src 'self' https://cdn.jsdelivr.net https://checkout.razorpay.com; "
-    "style-src 'self' https://cdn.jsdelivr.net https://fonts.googleapis.com 'unsafe-inline'; "
-    "font-src 'self' https://cdn.jsdelivr.net https://fonts.gstatic.com; "
-    "img-src 'self' data: https:; "
-    "frame-src https://api.razorpay.com https://checkout.razorpay.com; "
-    "connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com; "
-    "form-action 'self'; frame-ancestors 'none'; base-uri 'self'"
-)
-
 
 def _own_order(number):
     order = orders.get_order(number=number)
@@ -54,7 +41,9 @@ def pay(number):
     return render_template(
         "payments/pay.html", order=order, items=orders.order_items(order["id"]),
         amounts=payments.quote(order), problem=payments.payable(order, current_user),
-        setup_problem=payments.setup_problem(), attempts=payments.for_order(order["id"]),
+        attempts=payments.for_order(order["id"]),
+        payment_state=payments.order_payment_state(order),
+        order_payment_labels=payments.ORDER_PAYMENT_LABELS,
         flow_label=payments.FLOW_LABELS[payments.FLOWS[order["order_type"]]],
         labels=payments.STATUS_LABELS, refund_labels=payments.REFUND_LABELS)
 
@@ -76,59 +65,33 @@ def start(number):
 @login_required
 @role_required(*PAYERS)
 def checkout(transaction_id):
+    """The demo checkout: three buttons, no card / UPI / bank details asked for."""
     payment = _payment_or_404(transaction_id)
     if payment["payer_id"] != current_user.id:
         abort(404)
-    if payment["status"] != "PENDING" or payments.setup_problem():
+    if payment["status"] != "PENDING":
         return _to_status(transaction_id)
-    html = render_template("payments/checkout.html", payment=payment,
-                           options=payments.checkout_options(payment, current_user),
-                           checkout_js=payments.CHECKOUT_JS)
-    response = Response(html)
-    response.headers["Content-Security-Policy"] = CHECKOUT_CSP
-    return response
+    return render_template("payments/checkout.html", payment=payment,
+                           items=orders.order_items(payment["order_id"]),
+                           flow_label=payments.FLOW_LABELS[payment["flow"]],
+                           demo_label=payments.DEMO_LABEL)
 
 
-@payments_bp.route("/payments/<transaction_id>/verify", methods=["POST"])
+@payments_bp.route("/payments/<transaction_id>/simulate/<outcome>", methods=["POST"])
 @login_required
 @role_required(*PAYERS)
-def verify(transaction_id):
+def simulate(transaction_id, outcome):
     try:
-        payments.verify_payment(
-            transaction_id, current_user,
-            request.form.get("razorpay_order_id", "").strip(),
-            request.form.get("razorpay_payment_id", "").strip(),
-            request.form.get("razorpay_signature", "").strip())
+        payment = payments.simulate(transaction_id, current_user, outcome)
     except payments.PaymentError as exc:
         if exc.http_status == 404:
             abort(404)
         flash(exc.message, "danger")
-    return _to_status(transaction_id)
-
-
-@payments_bp.route("/payments/<transaction_id>/failed", methods=["POST"])
-@login_required
-@role_required(*PAYERS)
-def failed(transaction_id):
-    try:
-        payments.fail_payment(transaction_id, current_user,
-                              request.form.get("reason", "").strip()[:255]
-                              or "The payment was not completed.")
-    except payments.PaymentError:
-        abort(404)
-    return _to_status(transaction_id)
-
-
-@payments_bp.route("/payments/<transaction_id>/check", methods=["POST"])
-@login_required
-@role_required(*PAYERS)
-def check(transaction_id):
-    try:
-        payments.check_status(transaction_id, current_user)
-    except payments.PaymentError as exc:
-        if exc.http_status == 404:
-            abort(404)
-        flash(exc.message, "danger")
+        return _to_status(transaction_id)
+    if outcome == "cancel":
+        flash("Payment cancelled. Nothing was charged and the order is still unpaid; "
+              "you can pay whenever you are ready.", "info")
+        return redirect(url_for("payments.pay", number=payment["order_number"]))
     return _to_status(transaction_id)
 
 
@@ -198,6 +161,6 @@ def refund_decide(transaction_id, decision):
             abort(404)
         flash(exc.message, "danger")
     else:
-        flash("Refund approved: the test payment was refunded through Razorpay."
+        flash("Refund approved: the demo payment was refunded (simulated, no real money)."
               if decision == "approve" else "Refund request rejected.", "success")
     return _to_status(transaction_id)

@@ -52,7 +52,7 @@
         var opts = {
             responsive: true,
             maintainAspectRatio: false,
-            animation: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+            animation: false,  // draw at once: no re-animation on every page switch
             interaction: round ? { mode: "nearest", intersect: true }
                                : { mode: "index", intersect: false },
             layout: { padding: { top: 4, right: 8 } },

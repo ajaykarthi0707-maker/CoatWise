@@ -8,7 +8,7 @@ from datetime import date, timedelta
 
 from tests.conftest import PASSWORD
 from tests.test_customer_roles import delivered_customer_order, priced_stock, second_customer
-from tests.test_payments import complete, gateway, start  # noqa: F401  (gateway is a fixture)
+from tests.test_payments import complete, demo, start  # noqa: F401  (demo is a fixture)
 from tests.test_phase3 import maker  # noqa: F401  (fixture)
 from tests.test_phase4 import q1, qall
 from tests.test_phase6 import (  # noqa: F401  (distributor and dealer are fixtures)
@@ -150,7 +150,7 @@ def test_pending_order_cancels_at_once_confirmed_one_needs_approval(app, client,
     assert "already requested" in flashes(customer)
 
 
-def test_approved_cancellation_releases_stock_and_opens_a_refund(app, gateway, client, maker,
+def test_approved_cancellation_releases_stock_and_opens_a_refund(app, demo, client, maker,
                                                                  distributor, dealer):
     dist, dist_user = distributor
     customer, _ = dealer
@@ -159,7 +159,7 @@ def test_approved_cancellation_releases_stock_and_opens_a_refund(app, gateway, c
     url = f"/orders/{order['order_number']}"
     dist.post(f"{url}/accept")
     txn = start(customer, order)
-    complete(app, gateway, customer, txn)
+    complete(customer, txn)
     customer.post(f"{url}/cancel-request", data={"reason": "Project postponed"})
     dist.post(f"{url}/cancel-request/approve")
     row = q1(app, "SELECT * FROM orders WHERE id = %s", (order["id"],))

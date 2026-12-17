@@ -1,9 +1,11 @@
 {% extends "dashboards/_layout.html" %}
 {% from "catalog/_macros.html" import page_head %}
-{% from "payments/_macros.html" import payment_badge, refund_badge %}
+{% from "payments/_macros.html" import payment_badge, refund_badge, demo_badge %}
 {% block title %}Payments{% endblock %}
 {% block content %}
 {{ page_head('Payments', url_for('dashboards.my_dashboard'), 'Dashboard', 'Payment history, receipts and refunds. Each list holds one kind of payment only.') }}
+<div class="alert alert-warning cw-alert cw-demo-alert" role="note"><i class="bi bi-cone-striped" aria-hidden="true"></i>
+    <span>Payments in CoatWise are <strong>DEMO / SIMULATED</strong>: no payment gateway is connected and no real money moves.</span></div>
 
 {% for s in sections %}
 <section class="cw-panel cw-panel-flush">
@@ -21,7 +23,7 @@
                     <td>{{ p.payer_company if s.received else p.payee_company }}</td>
                     <td class="text-nowrap">{{ (p.paid_at or p.created_at).strftime('%d %b %Y') }}</td>
                     <td class="text-end text-nowrap">{{ p.amount|money }}</td>
-                    <td>{{ payment_badge(p.status, labels) }} {{ refund_badge(p.refund_status, refund_labels) }}</td>
+                    <td>{{ payment_badge(p.status, labels) }} {{ refund_badge(p.refund_status, refund_labels) }}{% if p.method == 'DEMO' %} {{ demo_badge() }}{% endif %}</td>
                     <td class="text-end">{% if p.status == 'PAID' %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('payments.receipt', transaction_id=p.transaction_id) }}"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Receipt</a>{% endif %}</td>
                 </tr>
                 {% endfor %}

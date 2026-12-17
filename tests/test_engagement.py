@@ -12,7 +12,7 @@ from tests.conftest import ADMIN_EMAIL
 from tests.test_customer_roles import (delivered_customer_order, priced_stock,
                                        second_customer)
 from tests.test_payments import (complete, confirmed_customer_order,  # noqa: F401
-                                 gateway, start)
+                                 demo, simulate, start)
 from tests.test_phase3 import create_material, maker  # noqa: F401  (maker is a fixture)
 from tests.test_phase6 import dealer, distributor, line, place  # noqa: F401  (fixtures)
 from tests.test_stage5_6 import page
@@ -115,17 +115,17 @@ def test_read_unread_open_and_mark_all(app, client, maker, distributor, dealer, 
     assert len(notes(app, customer_user["id"])) == 3
 
 
-def test_payment_cancellation_and_return_notifications(app, gateway, client, maker,
+def test_payment_cancellation_and_return_notifications(app, demo, client, maker,
                                                        distributor, dealer):
     dist, dist_user = distributor
     customer, customer_user = dealer
     order = confirmed_customer_order(app, client, maker, dist, dist_user, customer, packs=1)
 
     txn = start(customer, order)
-    customer.post(f"/payments/{txn}/failed", data={"reason": "Card declined"})
+    simulate(customer, txn, "failure")
     assert "Payment failed" in titles(app, customer_user["id"])
     txn2 = start(customer, order)
-    complete(app, gateway, customer, txn2)
+    complete(customer, txn2)
     assert "Payment successful" in titles(app, customer_user["id"])
     received = [n for n in notes(app, dist_user["id"]) if n["title"] == "Payment received"]
     assert len(received) == 1 and received[0]["link"] == f"/payments/{txn2}"

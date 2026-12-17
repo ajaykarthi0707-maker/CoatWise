@@ -1,4 +1,6 @@
 {# Status badges for payments and refunds. #}
+{% macro demo_badge() %}<span class="cw-status cw-demo-badge" title="Simulated payment: no real money">DEMO / SIMULATED</span>{% endmacro %}
+
 {% macro payment_badge(status, labels) %}
 {% set tone = {'PAID': 'approved', 'PENDING': 'pending', 'FAILED': 'rejected'}.get(status, 'inactive') %}
 <span class="cw-status cw-status-{{ tone }}">{{ labels.get(status, status) }}</span>

@@ -15,16 +15,22 @@
     bar.className = "cw-progress";
     bar.setAttribute("aria-hidden", "true");
     document.body.appendChild(bar);
-    var barTimer = null;
+    var barTimer = null, showTimer = null;
 
     CW.progress = {
+        // The bar appears only when a page takes longer than 250 ms, so quick
+        // module switches do not flash a loading bar.
         start: function () {
-            bar.classList.remove("cw-progress-done");
-            bar.classList.add("cw-progress-active");
+            clearTimeout(showTimer);
+            showTimer = setTimeout(function () {
+                bar.classList.remove("cw-progress-done");
+                bar.classList.add("cw-progress-active");
+            }, 250);
             clearTimeout(barTimer);
             barTimer = setTimeout(CW.progress.done, 15000);  // never spin forever
         },
         done: function () {
+            clearTimeout(showTimer);
             clearTimeout(barTimer);
             if (!bar.classList.contains("cw-progress-active")) { return; }
             bar.classList.add("cw-progress-done");

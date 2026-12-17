@@ -60,11 +60,7 @@ class Config:
     BATCH_SHELF_LIFE_MONTHS = int(os.environ.get("BATCH_SHELF_LIFE_MONTHS", "24"))
     EXPIRY_WARNING_DAYS = int(os.environ.get("EXPIRY_WARNING_DAYS", "30"))
 
-    # --- Online payments (Razorpay, TEST MODE ONLY) --------------------------
-    # Put the test keys from the Razorpay dashboard (Test Mode) in .env.
-    # Live keys (rzp_live_...) are refused, so no real money can move.
-    RAZORPAY_KEY_ID = os.environ.get("RAZORPAY_KEY_ID", "").strip()
-    RAZORPAY_KEY_SECRET = os.environ.get("RAZORPAY_KEY_SECRET", "").strip()
+    # --- Payments (DEMO / SIMULATED: no gateway, no keys, no real money) ------
     # GST added on top of the order value on the payment page (percent).
     PAYMENT_TAX_PERCENT = os.environ.get("PAYMENT_TAX_PERCENT", "18")
 

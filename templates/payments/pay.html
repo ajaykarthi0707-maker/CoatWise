@@ -1,13 +1,16 @@
 {% extends "dashboards/_layout.html" %}
 {% from "catalog/_macros.html" import page_head %}
-{% from "payments/_macros.html" import payment_badge, refund_badge, amounts_table %}
+{% from "payments/_macros.html" import payment_badge, refund_badge, amounts_table, demo_badge %}
 {% block title %}Payment for {{ order.order_number }}{% endblock %}
 {% block content %}
-{{ page_head('Payment', url_for('orders.detail', number=order.order_number), 'Order ' ~ order.order_number,
-             flow_label ~ ' · pay ' ~ order.supplier_name ~ ' for order ' ~ order.order_number) }}
+{% call page_head('Payment', url_for('orders.detail', number=order.order_number), 'Order ' ~ order.order_number,
+                  flow_label ~ ' · pay ' ~ order.supplier_name ~ ' for order ' ~ order.order_number) %}
+    {{ demo_badge() }}
+{% endcall %}
 
-<div class="alert alert-info cw-alert" role="note"><i class="bi bi-shield-check" aria-hidden="true"></i>
-    Razorpay <strong>Test Mode</strong>: use Razorpay's test UPI ID, test cards or test net banking. No real money is charged.</div>
+<div class="alert alert-warning cw-alert cw-demo-alert" role="note"><i class="bi bi-cone-striped" aria-hidden="true"></i>
+    <span><strong>DEMO / SIMULATED payments.</strong> No payment gateway is connected and no real money is charged.
+    You will not be asked for card, UPI or bank details.</span></div>
 
 <div class="row g-3">
     <div class="col-xl-8">
@@ -24,16 +27,15 @@
                 <dt class="col-6">Order ID</dt><dd class="col-6 cw-mono">{{ order.order_number }}</dd>
                 <dt class="col-6">Paying to</dt><dd class="col-6">{{ order.supplier_name }}</dd>
                 <dt class="col-6">Amount payable</dt><dd class="col-6"><strong>{{ amounts.total|money }}</strong></dd>
+                <dt class="col-6">Payment status</dt><dd class="col-6"><span class="cw-status cw-status-{{ {'PAID': 'approved', 'FAILED': 'rejected', 'REFUND_REQUESTED': 'pending', 'REFUNDED': 'inactive'}.get(payment_state, 'pending') }}">{{ order_payment_labels[payment_state] }}</span></dd>
             </dl>
             {% if problem %}
             <p class="cw-panel-note"><i class="bi bi-info-circle" aria-hidden="true"></i> {{ problem }}</p>
-            {% elif setup_problem %}
-            <p class="cw-panel-note text-danger"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ setup_problem }}</p>
             {% else %}
-            <p class="cw-panel-note">Pay by <strong>UPI</strong>, <strong>credit or debit card</strong> or <strong>net banking</strong>.</p>
+            <p class="cw-panel-note">Opens the demo checkout, where you choose a successful, failed or cancelled payment.</p>
             <form method="post" action="{{ url_for('payments.start', number=order.order_number) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <button type="submit" class="btn cw-btn-primary w-100" data-loading><i class="bi bi-lock" aria-hidden="true"></i> Pay {{ amounts.total|money }}</button>
+                <button type="submit" class="btn cw-btn-primary w-100" data-loading><i class="bi bi-credit-card" aria-hidden="true"></i> Pay now · {{ amounts.total|money }}</button>
             </form>
             {% endif %}
         </section>

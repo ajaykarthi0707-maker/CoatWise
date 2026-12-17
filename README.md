@@ -305,7 +305,12 @@ Account statuses:
 | `REJECTED` | Registration refused (can be approved later) | No |
 | `INACTIVE` | Deactivated by the Admin (can be activated again) | No |
 
-### Online payments (Razorpay, test mode only)
+### Payments (DEMO / SIMULATED)
+
+Payments are **simulated for demonstration**. No payment gateway (Razorpay, Stripe or any
+other) is connected, no API keys or merchant account are needed, no real money moves and
+no card, UPI or bank details are ever asked for. Every payment is labelled
+**DEMO / SIMULATED** on screen, in the history and on the receipt.
 
 One shared payment page serves both buyers, but each payment is stored separately by
 order, payer and flow:
@@ -315,24 +320,20 @@ order, payer and flow:
 
 An order can be paid once the supplier has confirmed it ("Proceed to Payment" on the order
 page, or "Pay" in the customer's order list). The page shows the products, the subtotal,
-GST (`PAYMENT_TAX_PERCENT`, default 18 %) and the amount to pay, then opens Razorpay
-Checkout for UPI, cards or net banking. The order is marked paid **only after the server
-checks Razorpay's signature and confirms the payment with Razorpay**. The page that
-follows says Success, Failed or Pending ("Check status" asks Razorpay again).
+GST (`PAYMENT_TAX_PERCENT`, default 18 %) and the amount to pay. **Pay now** opens the demo
+checkout with three choices, each decided on the server:
+
+| Choice | Payment record | Order payment status |
+| --- | --- | --- |
+| Simulate successful payment | Paid, with a `DEMO-PAY-...` reference | Paid |
+| Simulate failed payment | Failed | Payment failed (still unpaid, can be paid again) |
+| Cancel payment | Stays Pending | Unpaid |
+
+Payments never change stock: stock is reserved and deducted only by the order workflow.
 
 **Payments** in the sidebar lists your payments and their transaction IDs, with a PDF
-receipt for each paid one. The payer can request a refund; the supplier approves it,
-which refunds through Razorpay, or rejects it with a reason.
-
-To switch it on, add your Razorpay **test** keys (Dashboard → Test Mode → API Keys) to `.env`:
-
-```
-RAZORPAY_KEY_ID=rzp_test_xxxxxxxxxxxxxx
-RAZORPAY_KEY_SECRET=your_test_secret
-```
-
-Live keys (`rzp_live_...`) are refused, so no real money can be taken. Until keys are
-added, the payment page explains that online payment is not set up.
+receipt for each paid one. The payer can request a refund; the supplier approves it (a
+simulated refund) or rejects it with a reason.
 
 ### Cancellation requests
 

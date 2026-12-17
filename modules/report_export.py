@@ -278,14 +278,15 @@ def _fit(text, width, size):
 
 
 class _Pdf:
-    def __init__(self, footer):
+    def __init__(self, footer, size=(PAGE_W, PAGE_H)):
         self.pages, self.ops, self.y, self.footer = [], None, 0, footer
+        self.w, self.h = size  # reports: A4 landscape; the invoice: A4 portrait
         self.new_page()
 
     def new_page(self):
         self.ops = []
         self.pages.append(self.ops)
-        self.y = PAGE_H - MARGIN
+        self.y = self.h - MARGIN
 
     def need(self, height):
         if self.y - height < MARGIN + 20:
@@ -303,11 +304,11 @@ class _Pdf:
 
     def line(self, y):
         self.ops.append(b"0.8 G 0.5 w %.1f %.1f m %.1f %.1f l S" % (
-            MARGIN, y, PAGE_W - MARGIN, y))
+            MARGIN, y, self.w - MARGIN, y))
 
     def write(self, text, size=FONT, bold=False, gap=LINE):
         self.need(gap)
-        self.text(MARGIN, _fit(text, PAGE_W - 2 * MARGIN, size), size, bold)
+        self.text(MARGIN, _fit(text, self.w - 2 * MARGIN, size), size, bold)
         self.y -= gap
 
     def build(self):
@@ -327,7 +328,7 @@ class _Pdf:
             content = len(objects)
             objects.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] "
                            b"/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> "
-                           b"/Contents %d 0 R >>" % (PAGE_W, PAGE_H, content))
+                           b"/Contents %d 0 R >>" % (self.w, self.h, content))
             kids.append(len(objects))
         objects[1] = (b"<< /Type /Pages /Kids [" + b" ".join(b"%d 0 R" % k for k in kids)
                       + b"] /Count %d >>" % len(kids))
@@ -443,61 +444,253 @@ def invoice_number(order):
     return "INV-" + order["order_number"].split("-", 1)[1]
 
 
+INVOICE_SIZE = (595, 842)  # A4 portrait, points
+_NAVY, _TEAL = (0.11, 0.17, 0.29), (0.09, 0.58, 0.55)
+_INK, _MUTED, _WHITE = (0.12, 0.16, 0.24), (0.40, 0.45, 0.53), (1, 1, 1)
+
+
+# Exact Helvetica / Helvetica-Bold glyph widths (1/1000 em) for ASCII 32-126,
+# so the invoice can right-align figures precisely.
+_HELV = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
+         *[556] * 10, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611,
+         778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667,
+         944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278,
+         556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500,
+         722, 500, 500, 500, 334, 260, 334, 584]
+_HELV_BOLD = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278,
+              278, *[556] * 10, 333, 333, 584, 584, 584, 611, 975, 722, 722, 722, 722, 667,
+              611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611,
+              722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556, 333, 556, 611, 556,
+              611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389,
+              556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584]
+
+
+def _tw(text, size, bold=False):
+    table = _HELV_BOLD if bold else _HELV
+    text = str(text).replace("₹", "Rs ")
+    return sum(table[ord(ch) - 32] if 32 <= ord(ch) <= 126 else 556 for ch in text) * size / 1000
+
+
+def _tfit(text, width, size, bold=False):
+    text = str(text)
+    if _tw(text, size, bold) <= width:
+        return text
+    while text and _tw(text + "...", size, bold) > width:
+        text = text[:-1]
+    return text.rstrip() + "..."
+
+
+def _wrap(text, width, size, bold=False, max_lines=None):
+    """Split text into lines that fit the width (long words are cut to fit)."""
+    lines, current = [], ""
+    for word in str(text or "-").split():
+        trial = f"{current} {word}".strip()
+        if _tw(trial, size, bold) <= width or not current:
+            current = _tfit(trial, width, size, bold)
+        else:
+            lines.append(current)
+            current = _tfit(word, width, size, bold)
+    lines = lines + [current] if current else lines or ["-"]
+    if max_lines and len(lines) > max_lines:
+        lines = lines[:max_lines - 1] + [_tfit(" ".join(lines[max_lines - 1:]),
+                                               width, size, bold)]
+    return lines
+
+
+def _fill(pdf, x, y, w, h, color):
+    pdf.ops.append(b"%.3f %.3f %.3f rg %.1f %.1f %.1f %.1f re f" % (*color, x, y, w, h))
+
+
+def _box(pdf, x, y, w, h, color=(0.82, 0.85, 0.89), width=0.6):
+    pdf.ops.append(b"%.3f %.3f %.3f RG %.2f w %.1f %.1f %.1f %.1f re S" % (
+        *color, width, x, y, w, h))
+
+
+def _right(pdf, right, text, size, bold=False, color=_INK):
+    pdf.text(right - _tw(text, size, bold), text, size, bold, color)
+
+
 def invoice_pdf(order, items, payment=None):
-    """A one-page PDF invoice for a customer order. Orders carry no tax; when
-    the order was paid online, the GST charged on the payment is shown too."""
+    """A branded A4 PDF invoice for a customer order. Orders carry no tax; when
+    the order was paid (a demo / simulated payment), the GST charged on it is shown too.
+    Layout only: every figure comes straight from the order, its items and the payment."""
     number = invoice_number(order)
     invoice_date = (order["delivered_at"] or order["created_at"]).strftime("%d %b %Y")
-    pdf = _Pdf(f"CoatWise - Invoice {number}")
-    pdf.write("Invoice", 18, True, 26)
-    for line in (f"Invoice number: {number}", f"Invoice date: {invoice_date}",
-                 f"Order ID: {order['order_number']}  (placed "
-                 f"{order['created_at'].strftime('%d %b %Y')})"):
-        pdf.write(line, 10, False, 15)
-    pdf.y -= 8
-    top = pdf.y
-    half = (PAGE_W - 2 * MARGIN) / 2
-    for x, title, lines in (
-            (MARGIN, "Sold by (dealer)", [order["supplier_name"], order["supplier_contact"],
-                                          order["supplier_phone"], order["supplier_email"]]),
-            (MARGIN + half, "Billed to (customer)", [order["buyer_name"], order["buyer_contact"],
-                                                     order["buyer_phone"],
-                                                     order["delivery_address"]])):
-        pdf.y = top
-        pdf.text(x, title, 10, True)
-        for value in lines:
+    pdf = _Pdf(f"CoatWise - Invoice {number}", INVOICE_SIZE)
+    page_w, page_h = INVOICE_SIZE
+    left, right = 40, page_w - 40
+    width = right - left
+
+    # Brand band
+    _fill(pdf, 0, page_h - 96, page_w, 96, _NAVY)
+    _fill(pdf, 0, page_h - 100, page_w, 4, _TEAL)
+    pdf.y = page_h - 50
+    pdf.text(left, "COAT", 24, True, _WHITE)
+    pdf.text(left + _tw("COAT", 24, True), "WISE", 24, True, (0.36, 0.83, 0.78))
+    _right(pdf, right, "INVOICE", 24, True, _WHITE)
+    pdf.y = page_h - 72
+    pdf.text(left, "Paint manufacturing & supply chain", 10, False, (0.78, 0.83, 0.90))
+    _right(pdf, right, number, 11, True, (0.78, 0.83, 0.90))
+
+    # Invoice details strip
+    paid = bool(payment)
+    cells = [("Invoice number", number), ("Invoice date", invoice_date),
+             ("Order ID", order["order_number"]),
+             ("Order date", order["created_at"].strftime("%d %b %Y")),
+             ("Payment", "Paid (demo)" if paid else "Not paid")]
+    top = page_h - 124
+    _fill(pdf, left, top - 46, width, 46, (0.95, 0.96, 0.98))
+    _box(pdf, left, top - 46, width, 46)
+    cell_w = width / len(cells)
+    for i, (label, value) in enumerate(cells):
+        x = left + i * cell_w + 10
+        pdf.y = top - 17
+        pdf.text(x, label.upper(), 8, True, _MUTED)
+        pdf.y = top - 34
+        colour = _TEAL if label == "Payment" and paid else _INK
+        pdf.text(x, _tfit(value, cell_w - 14, 10.5, True), 10.5, True, colour)
+
+    # Seller and buyer
+    gap = 16
+    half = (width - gap) / 2
+    parties = [
+        ("SOLD BY (DEALER)", order["supplier_name"],
+         [order["supplier_contact"], order["supplier_phone"], order["supplier_email"]]),
+        ("BILLED TO (CUSTOMER)", order["buyer_name"],
+         [order["buyer_contact"], order["buyer_phone"], order["delivery_address"]]),
+    ]
+    blocks = []
+    for title, name, details in parties:
+        name_lines = _wrap(name, half - 28, 12, True)
+        detail_lines = [ln for value in details if value
+                        for ln in _wrap(value, half - 28, 10)]
+        blocks.append((title, name_lines, detail_lines))
+    box_h = max(30 + 16 * len(n) + 14 * len(d) for _, n, d in blocks) + 8
+    top = page_h - 186
+    for i, (title, name_lines, detail_lines) in enumerate(blocks):
+        x = left + i * (half + gap)
+        _box(pdf, x, top - box_h, half, box_h)
+        _fill(pdf, x, top - box_h, 3, box_h, _TEAL)
+        pdf.y = top - 18
+        pdf.text(x + 14, title, 8.5, True, _TEAL)
+        pdf.y -= 18
+        for ln in name_lines:
+            pdf.text(x + 14, ln, 12, True)
+            pdf.y -= 16
+        for ln in detail_lines:
+            pdf.text(x + 14, ln, 10, False, _MUTED)
             pdf.y -= 14
-            pdf.text(x, _fit(value or "-", half - 12, 9.5), 9.5)
-    pdf.y -= 30
-    _table(pdf, {
-        "title": "Items", "empty": "No items.", "truncated": False, "note": None,
-        "columns": [{"key": "product_name", "label": "Product", "kind": "text"},
-                    {"key": "product_code", "label": "Product code", "kind": "text"},
-                    {"key": "pack_size", "label": "Pack size", "kind": "text"},
-                    {"key": "quantity", "label": "Quantity (packs)", "kind": "int"},
-                    {"key": "unit_price", "label": "Unit price", "kind": "money"},
-                    {"key": "line_total", "label": "Total", "kind": "money"}],
-        "rows": items,
-        "totals": {"product_name": "Invoice total",
-                   "quantity": sum(i["quantity"] for i in items),
-                   "line_total": order["total_amount"]},
-    })
+
+    # Items table
+    cols = [("#", 26, "l"), ("Product", 199, "l"), ("Pack size", 72, "l"),
+            ("Qty (packs)", 62, "r"), ("Unit price", 76, "r"), ("Amount", 80, "r")]
+    pdf.y = top - box_h - 26
+
+    def header():
+        _fill(pdf, left, pdf.y - 24, width, 24, _NAVY)
+        x = left
+        base = pdf.y
+        pdf.y = base - 16
+        for label, w, align in cols:
+            if align == "r":
+                _right(pdf, x + w - 8, label, 9.5, True, _WHITE)
+            else:
+                pdf.text(x + 8, label, 9.5, True, _WHITE)
+            x += w
+        pdf.y = base - 24
+
+    header()
+    for n, item in enumerate(items, start=1):
+        name_lines = _wrap(item["product_name"], cols[1][1] - 16, 10, True, max_lines=2)
+        row_h = 22 + 13 * len(name_lines)
+        if pdf.need(row_h):
+            pdf.y = page_h - 50
+            header()
+        base = pdf.y
+        if n % 2 == 0:
+            _fill(pdf, left, base - row_h, width, row_h, (0.97, 0.98, 0.99))
+        pdf.ops.append(b"0.88 0.90 0.93 RG 0.5 w %.1f %.1f m %.1f %.1f l S" % (
+            left, base - row_h, right, base - row_h))
+        values = [str(n), None, item["pack_size"] or "-",
+                  cell_text(item["quantity"], "int"),
+                  cell_text(item["unit_price"], "money"),
+                  cell_text(item["line_total"], "money")]
+        x = left
+        for (label, w, align), value in zip(cols, values):
+            if value is None:  # product name (up to two lines) with its code underneath
+                pdf.y = base - 15
+                for ln in name_lines:
+                    pdf.text(x + 8, ln, 10, True)
+                    pdf.y -= 13
+                pdf.text(x + 8, _tfit(f"Code: {item['product_code']}", w - 16, 8.5),
+                         8.5, False, _MUTED)
+            else:
+                pdf.y = base - row_h / 2 - 3.5
+                text = _tfit(value, w - 14, 10)
+                if align == "r":
+                    _right(pdf, x + w - 8, text, 10)
+                else:
+                    pdf.text(x + 8, text, 10, False, _MUTED if label == "#" else _INK)
+            x += w
+        pdf.y = base - row_h
+    if not items:
+        pdf.y -= 22
+        pdf.text(left + 8, "No items.", 10, False, _MUTED)
+        pdf.y -= 12
+
+    # Totals
+    total_packs = sum(i["quantity"] for i in items)
     if payment:
-        pdf.write(f"Subtotal: {cell_text(payment['subtotal'], 'money')}", 10, False, 15)
-        pdf.write(f"GST ({payment['tax_percent']:g}%): {cell_text(payment['tax_amount'], 'money')}",
-                  10, False, 15)
-        pdf.write(f"Invoice amount: {cell_text(payment['amount'], 'money')}", 12, True, 18)
-        pdf.write(f"Paid online, transaction {payment['transaction_id']} "
-                  f"({payment['paid_at']:%d %b %Y}).", 8.5, False, 13)
+        lines = [("Subtotal", cell_text(payment["subtotal"], "money")),
+                 (f"GST ({payment['tax_percent']:g}%)", cell_text(payment["tax_amount"], "money"))]
+        grand = cell_text(payment["amount"], "money")
     else:
-        pdf.write(f"Invoice amount: {cell_text(order['total_amount'], 'money')}", 12, True, 18)
-        pdf.write("No tax is applied: the order has not been paid online.", 8.5, False, 13)
+        lines = [("Items total", cell_text(order["total_amount"], "money")),
+                 ("GST", "Not applied")]
+        grand = cell_text(order["total_amount"], "money")
+    pdf.need(150)
+    pdf.y -= 18
+    totals_w = 236
+    tx = right - totals_w
+    block_top = pdf.y
+    for label, value in lines:
+        pdf.text(tx + 12, label, 10.5, False, _MUTED)
+        _right(pdf, right - 12, value, 10.5)
+        pdf.y -= 20
+    pdf.y -= 6
+    _fill(pdf, tx, pdf.y - 14, totals_w, 30, _NAVY)
+    pdf.y -= 4
+    pdf.text(tx + 12, "Invoice amount", 12, True, _WHITE)
+    _right(pdf, right - 12, grand, 12, True, _WHITE)
+    totals_bottom = pdf.y - 10
+
+    pdf.y = block_top
+    pdf.text(left, f"Total packs: {total_packs}", 10, True)
+    pdf.y -= 16
+    if payment:
+        note = (f"Paid by DEMO / SIMULATED payment, transaction {payment['transaction_id']} "
+                f"({payment['paid_at']:%d %b %Y}).")
+    else:
+        note = "No tax is applied: the order has not been paid."
+    for ln in _wrap(note, width - totals_w - 24, 9.5):
+        pdf.text(left, ln, 9.5, False, _MUTED)
+        pdf.y -= 13
+
+    # Closing
+    pdf.y = min(pdf.y, totals_bottom) - 30
+    pdf.ops.append(b"0.82 0.85 0.89 RG 0.6 w %.1f %.1f m %.1f %.1f l S" % (
+        left, pdf.y + 12, right, pdf.y + 12))
+    pdf.y -= 6
+    pdf.text(left, "Thank you for your business.", 11, True, _TEAL)
+    pdf.y -= 15
+    pdf.text(left, "This invoice was generated by CoatWise from the order record. "
+                   "For questions, contact the dealer above.", 9, False, _MUTED)
     return pdf.build()
 
 
 # --- Payment receipt ------------------------------------------------------------------------
 def payment_receipt_pdf(payment, items):
-    """A one-page receipt for a successful (test mode) payment."""
+    """A one-page receipt for a successful DEMO / SIMULATED payment."""
     from modules.payments import FLOW_LABELS, REFUND_LABELS
 
     pdf = _Pdf(f"CoatWise - Payment receipt {payment['transaction_id']}")
@@ -505,8 +698,9 @@ def payment_receipt_pdf(payment, items):
     for line in (f"Transaction ID: {payment['transaction_id']}",
                  f"Payment date: {payment['paid_at']:%d %b %Y, %H:%M}",
                  f"Order ID: {payment['order_number']}   ({FLOW_LABELS[payment['flow']]})",
-                 f"Paid by: {payment['method'] or 'online'} through Razorpay (test mode)",
-                 f"Razorpay payment ID: {payment['gateway_payment_id'] or '-'}"):
+                 "Payment type: DEMO / SIMULATED (no payment gateway)"
+                 if payment["method"] == "DEMO" else f"Payment type: {payment['method'] or '-'}",
+                 f"Payment reference: {payment['gateway_payment_id'] or '-'}"):
         pdf.write(line, 10, False, 15)
     if payment["refund_status"]:
         pdf.write(f"Refund: {REFUND_LABELS[payment['refund_status']]}", 10, True, 15)
@@ -540,5 +734,6 @@ def payment_receipt_pdf(payment, items):
     pdf.write(f"GST ({payment['tax_percent']:g}%): {cell_text(payment['tax_amount'], 'money')}",
               10, False, 15)
     pdf.write(f"Amount paid: {cell_text(payment['amount'], 'money')}", 12, True, 18)
-    pdf.write("Razorpay Test Mode: no real money was transferred.", 8.5, False, 13)
+    pdf.write("DEMO / SIMULATED payment for demonstration only: no real money was transferred.",
+              8.5, False, 13)
     return pdf.build()

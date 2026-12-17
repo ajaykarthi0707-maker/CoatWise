@@ -2311,3 +2311,12 @@ body { overflow-x: clip; }
     .cw-tiles { grid-template-columns: 1fr; }
     .cw-card { padding: 1.25rem; }
 }
+
+/* --- Demo / simulated payments ------------------------------------------------------- */
+.cw-demo-badge { background: #fff4d6; color: #8a5a00; border: 1px solid #f0d58a; font-weight: 700; letter-spacing: .02em; }
+.cw-demo-alert { display: flex; gap: .6rem; align-items: flex-start; }
+.cw-demo-alert .bi { font-size: 1.15rem; line-height: 1.3; }
+.cw-demo-items li { display: flex; justify-content: space-between; gap: 1rem; padding: .45rem 0; border-bottom: 1px solid var(--cw-grey-100, #eef1f4); }
+.cw-demo-total { font-size: 1.15rem; }
+.cw-demo-actions form + form { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--cw-grey-100, #eef1f4); }
+.cw-demo-actions .cw-panel-note { margin: .4rem 0 0; }

@@ -64,7 +64,7 @@
                 indexAxis: vertical ? "x" : "y",
                 maintainAspectRatio: false,
                 layout: { padding: { left: 6, right: 12 } },
-                animation: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+                animation: false,  // draw at once: no re-animation on every page switch
                 plugins: {
                     legend: { display: false },
                     tooltip: {

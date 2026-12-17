@@ -1,6 +1,6 @@
 {% extends "dashboards/_layout.html" %}
 {% from "catalog/_macros.html" import page_head %}
-{% from "payments/_macros.html" import payment_badge, refund_badge %}
+{% from "payments/_macros.html" import payment_badge, refund_badge, demo_badge %}
 {% block title %}Payment {{ payment.transaction_id }}{% endblock %}
 {% block content %}
 {% set state = payment.status %}
@@ -8,27 +8,24 @@
                   url_for('payments.history'), 'Payment history',
                   flow_label ~ ' · order ' ~ payment.order_number) %}
     {{ payment_badge(state, labels) }} {{ refund_badge(payment.refund_status, refund_labels) }}
+    {% if payment.method == 'DEMO' %}{{ demo_badge() }}{% endif %}
 {% endcall %}
 
 <section class="cw-panel cw-pay-result cw-pay-{{ state|lower }}">
     {% if state == 'PAID' %}
     <p class="cw-pay-icon"><i class="bi bi-check-circle" aria-hidden="true"></i></p>
-    <p>{{ payment.amount|money }} was paid and verified with Razorpay{% if payment.method %} by {{ payment.method|upper }}{% endif %}. The order is marked as paid.</p>
+    <p>{{ payment.amount|money }} was paid{% if payment.method == 'DEMO' %} in a <strong>simulated (demo) payment</strong>; no real money moved{% endif %}. The order is marked as paid.</p>
     {% elif state == 'FAILED' %}
     <p class="cw-pay-icon"><i class="bi bi-x-circle" aria-hidden="true"></i></p>
     <p>The payment did not go through{% if payment.failure_reason %}: {{ payment.failure_reason }}{% else %}.{% endif %} No money was taken and the order is still unpaid.</p>
     {% else %}
     <p class="cw-pay-icon"><i class="bi bi-hourglass-split" aria-hidden="true"></i></p>
-    <p>This payment is not confirmed yet. If you finished paying, check the status; otherwise you can pay again.</p>
+    <p>This payment has not been completed yet. Nothing was charged and the order is still unpaid.</p>
     {% endif %}
     <div class="d-flex flex-wrap gap-2 justify-content-center">
-        {% if is_payer and state == 'PENDING' %}
-        <form method="post" action="{{ url_for('payments.check', transaction_id=payment.transaction_id) }}">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <button type="submit" class="btn btn-sm cw-btn-action cw-btn-neutral" data-loading><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Check status</button>
-        </form>
-        {% endif %}
-        {% if is_payer and state != 'PAID' and payment.order_payment_status == 'UNPAID' %}
+        {% if is_payer and state == 'PENDING' and payment.order_payment_status == 'UNPAID' %}
+        <a class="btn btn-sm cw-btn-primary" href="{{ url_for('payments.checkout', transaction_id=payment.transaction_id) }}"><i class="bi bi-credit-card" aria-hidden="true"></i> Continue payment</a>
+        {% elif is_payer and state == 'FAILED' and payment.order_payment_status == 'UNPAID' %}
         <a class="btn btn-sm cw-btn-primary" href="{{ url_for('payments.pay', number=payment.order_number) }}"><i class="bi bi-credit-card" aria-hidden="true"></i> Try again</a>
         {% endif %}
         {% if state == 'PAID' %}
@@ -51,6 +48,8 @@
                 <dt class="col-5">Subtotal</dt><dd class="col-7">{{ payment.subtotal|money }}</dd>
                 <dt class="col-5">GST ({{ '%g'|format(payment.tax_percent|float) }}%)</dt><dd class="col-7">{{ payment.tax_amount|money }}</dd>
                 <dt class="col-5">Amount</dt><dd class="col-7"><strong>{{ payment.amount|money }}</strong></dd>
+                <dt class="col-5">Payment type</dt><dd class="col-7">{% if payment.method == 'DEMO' %}{{ demo_badge() }}{% else %}{{ payment.method or '-' }}{% endif %}</dd>
+                {% if payment.gateway_payment_id %}<dt class="col-5">Reference</dt><dd class="col-7 cw-mono">{{ payment.gateway_payment_id }}</dd>{% endif %}
                 <dt class="col-5">Started</dt><dd class="col-7">{{ payment.created_at.strftime('%d %b %Y, %H:%M') }}</dd>
                 {% if payment.paid_at %}<dt class="col-5">Paid</dt><dd class="col-7">{{ payment.paid_at.strftime('%d %b %Y, %H:%M') }}</dd>{% endif %}
             </dl>

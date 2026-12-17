@@ -1,11 +1,10 @@
-"""Online payments (Razorpay test mode): the shared payment page, server-side
-signature verification, success / failure / pending pages, payment history kept
-apart by flow, receipts, refunds and access rules. Razorpay itself is replaced
-by a small fake, so no network call is made.
+"""DEMO / SIMULATED payments: the shared payment page, the demo checkout with its
+three outcomes (success, failure, cancel), order and payment status staying in step,
+stock never touched by a payment, history kept apart by flow, receipts, refunds and
+access rules. No payment gateway exists, and the tests prove no network call is made.
 Run with:  python -m pytest -v tests/test_payments.py"""
-import hashlib
-import hmac
 import re
+import urllib.request
 
 import pytest
 
@@ -22,57 +21,19 @@ from tests.test_phase6 import (  # noqa: F401  (distributor and dealer are fixtu
 )
 from tests.test_stage5_6 import page
 
-SECRET = "test_secret_for_signatures"
-
-
-class FakeRazorpay:
-    """Just enough of the Razorpay REST API for the payment flow."""
-
-    def __init__(self):
-        self.orders, self.payments, self.refunds, self.calls = {}, {}, [], []
-
-    def __call__(self, method, path, body=None):
-        self.calls.append((method, path))
-        if method == "POST" and path == "/orders":
-            oid = f"order_T{len(self.orders) + 1:04d}"
-            self.orders[oid] = dict(body, id=oid)
-            return self.orders[oid]
-        m = re.fullmatch(r"/orders/(\w+)/payments", path)
-        if m:
-            return {"items": [p for p in self.payments.values() if p["order_id"] == m[1]]}
-        m = re.fullmatch(r"/payments/(\w+)(/capture|/refund)?", path)
-        if m:
-            p = self.payments[m[1]]
-            if m[2] == "/capture":
-                p["status"] = "captured"
-            if m[2] == "/refund":
-                self.refunds.append((m[1], body["amount"]))
-                return {"id": f"rfnd_{len(self.refunds)}", "amount": body["amount"]}
-            return dict(p)
-        raise AssertionError(f"unexpected gateway call {method} {path}")
-
-    def pay(self, gateway_order_id, *, amount=None, status="captured", method="upi"):
-        pid = f"pay_T{len(self.payments) + 1:04d}"
-        order = self.orders[gateway_order_id]
-        self.payments[pid] = {"id": pid, "order_id": gateway_order_id, "status": status,
-                              "amount": order["amount"] if amount is None else amount,
-                              "currency": "INR", "method": method,
-                              "error_description": "Card declined (test)"}
-        return pid
-
-
-def sign(gateway_order_id, payment_id, secret=SECRET):
-    return hmac.new(secret.encode(), f"{gateway_order_id}|{payment_id}".encode(),
-                    hashlib.sha256).hexdigest()
-
 
 @pytest.fixture()
-def gateway(app, monkeypatch):
-    app.config.update(RAZORPAY_KEY_ID="rzp_test_coatwise", RAZORPAY_KEY_SECRET=SECRET,
-                      PAYMENT_TAX_PERCENT="18")
-    fake = FakeRazorpay()
-    monkeypatch.setattr(payments, "_gateway", fake)
-    return fake
+def demo(app, monkeypatch):
+    """18 % GST, and any attempt to reach the network fails the test."""
+    app.config.update(PAYMENT_TAX_PERCENT="18")
+    calls = []
+
+    def no_network(*args, **kwargs):
+        calls.append(args)
+        raise AssertionError("a payment must never call an outside service")
+
+    monkeypatch.setattr(urllib.request, "urlopen", no_network)
+    return calls
 
 
 def payment_row(app, transaction_id):
@@ -102,21 +63,39 @@ def start(customer, order):
     return match[1]
 
 
-def complete(app, gateway, payer, transaction_id, **pay):
-    row = payment_row(app, transaction_id)
-    pid = gateway.pay(row["gateway_order_id"], **pay)
-    response = payer.post(f"/payments/{transaction_id}/verify", data={
-        "razorpay_order_id": row["gateway_order_id"], "razorpay_payment_id": pid,
-        "razorpay_signature": sign(row["gateway_order_id"], pid)})
-    assert response.status_code == 302
-    return pid
+def simulate(payer, transaction_id, outcome):
+    response = payer.post(f"/payments/{transaction_id}/simulate/{outcome}")
+    assert response.status_code == 302, response.status_code
+    return response
+
+
+def complete(payer, transaction_id):
+    simulate(payer, transaction_id, "success")
+
+
+def stock_snapshot(app):
+    """Every stock figure and movement count; a payment must leave all of them alone."""
+    return (
+        [tuple(r.values()) for r in app_rows(app, "SELECT id, quantity_available, "
+                                                   "quantity_reserved FROM finished_goods_inventory ORDER BY id")],
+        [tuple(r.values()) for r in app_rows(app, "SELECT * FROM distributor_stock ORDER BY id")],
+        q1(app, "SELECT COUNT(*) AS n FROM inventory_transactions")["n"],
+        q1(app, "SELECT COUNT(*) AS n FROM distributor_stock_movements")["n"],
+        [tuple(r.values()) for r in app_rows(app, "SELECT id, status FROM orders ORDER BY id")],
+    )
+
+
+def app_rows(app, sql, params=()):
+    from database.db import query_all
+    with app.app_context():
+        return query_all(sql, params)
 
 
 # =========================================================================================
 # The payment page
 # =========================================================================================
-def test_payment_page_shows_amounts_and_waits_for_confirmation(app, gateway, client, maker,
-                                                               distributor, dealer):
+def test_payment_page_shows_amounts_and_demo_labels(app, demo, client, maker, distributor,
+                                                    dealer):
     dist, dist_user = distributor
     customer, _ = dealer
     product, _ = priced_stock(app, client, maker, dist)
@@ -134,155 +113,198 @@ def test_payment_page_shows_amounts_and_waits_for_confirmation(app, gateway, cli
     assert "> Pay</a>" in page(customer, "/dealer/order-history")
     html = page(customer, url)
     for text in (order["order_number"], product["product_name"], "Subtotal", "10,800.00",
-                 "GST (18%)", "1,944.00", "Amount payable", "12,744.00", "UPI",
-                 "net banking", "Test Mode"):
+                 "GST (18%)", "1,944.00", "Amount payable", "12,744.00", "DEMO / SIMULATED",
+                 "no real money", "Pay now", "Unpaid"):
         assert text in html, text
+    # No gateway, no keys, no outside script: the strict page policy holds everywhere.
+    assert "razorpay" not in html.lower()
+    assert "razorpay" not in customer.get(url).headers["Content-Security-Policy"].lower()
+    assert not app.config.get("RAZORPAY_KEY_ID")
 
 
-def test_payment_page_explains_missing_or_live_keys(app, gateway, client, maker, distributor,
-                                                    dealer):
+def test_demo_checkout_asks_for_no_payment_details(app, demo, client, maker, distributor,
+                                                   dealer):
     dist, dist_user = distributor
     customer, _ = dealer
     order = confirmed_customer_order(app, client, maker, dist, dist_user, customer)
-    url = f"/payments/order/{order['order_number']}"
-    app.config.update(RAZORPAY_KEY_ID="", RAZORPAY_KEY_SECRET="")
-    assert "Online payment is not set up yet." in page(customer, url)
-    app.config.update(RAZORPAY_KEY_ID="rzp_live_realkey", RAZORPAY_KEY_SECRET="x")
-    assert "Only Razorpay Test Mode keys" in page(customer, url)
-    customer.post(f"{url}/start")
-    assert q1(app, "SELECT COUNT(*) AS n FROM payments")["n"] == 0
+    txn = start(customer, order)
+    html = page(customer, f"/payments/{txn}/checkout")
+    for text in ("Simulate successful payment", "Simulate failed payment", "Cancel payment",
+                 "DEMO / SIMULATED", txn, "12,744.00"):
+        assert text in html, text
+    # Only the three outcome forms: no card, UPI or bank fields of any kind.
+    inputs = re.findall(r'<input[^>]*name="([^"]+)"', html)
+    assert set(inputs) <= {"csrf_token", "q"}, inputs
+    for word in ("card number", "cvv", "upi id", "ifsc", "account number"):
+        assert word not in html.lower(), word
+    assert demo == []  # nothing reached the network
 
 
 # =========================================================================================
-# Customer -> dealer: success, signature check, receipt
+# Success, failure and cancel
 # =========================================================================================
-def test_customer_pays_dealer_after_server_side_verification(app, gateway, client, maker,
-                                                             distributor, dealer):
+def test_successful_simulation_pays_the_order_once(app, demo, client, maker, distributor,
+                                                   dealer):
     dist, dist_user = distributor
     customer, customer_user = dealer
     order = confirmed_customer_order(app, client, maker, dist, dist_user, customer)
+    before = stock_snapshot(app)
     txn = start(customer, order)
     row = payment_row(app, txn)
-    assert (row["status"], row["flow"], row["payer_role"], row["payee_id"]) == (
-        "PENDING", "CUSTOMER_TO_DEALER", "DEALER", dist_user["id"])
+    assert (row["status"], row["flow"], row["payer_role"], row["payee_id"], row["method"]) == (
+        "PENDING", "CUSTOMER_TO_DEALER", "DEALER", dist_user["id"], "DEMO")
     assert (str(row["subtotal"]), str(row["tax_amount"]), str(row["amount"])) == (
         "10800.00", "1944.00", "12744.00")
-    assert gateway.orders[row["gateway_order_id"]]["amount"] == 1274400  # paise
     assert re.fullmatch(r"TXN\d{14}[0-9A-F]{8}", txn)
-
-    # The checkout page opens Razorpay; the secret never reaches the browser.
-    response = customer.get(f"/payments/{txn}/checkout")
-    html = response.get_data(as_text=True)
-    assert response.status_code == 200
-    assert "https://checkout.razorpay.com" in response.headers["Content-Security-Policy"]
-    assert row["gateway_order_id"] in html and "rzp_test_coatwise" in html
-    assert SECRET not in html
-    # Other pages keep the strict policy.
-    assert "razorpay" not in customer.get("/dealer/products").headers["Content-Security-Policy"]
-
-    # A forged success (bad signature) is refused and nothing is marked paid.
-    pid = gateway.pay(row["gateway_order_id"])
-    customer.post(f"/payments/{txn}/verify", data={
-        "razorpay_order_id": row["gateway_order_id"], "razorpay_payment_id": pid,
-        "razorpay_signature": sign(row["gateway_order_id"], pid, secret="wrong")})
-    assert payment_row(app, txn)["status"] == "FAILED"
     assert order_row(app, order)["payment_status"] == "UNPAID"
-    assert "Payment failed" in page(customer, f"/payments/{txn}")
 
-    # A new attempt, correctly signed and confirmed with Razorpay, succeeds.
-    txn2 = start(customer, order)
-    assert txn2 != txn
-    complete(app, gateway, customer, txn2, method="card")
-    paid = payment_row(app, txn2)
+    complete(customer, txn)
+    paid = payment_row(app, txn)
     assert (paid["status"], paid["method"], order_row(app, order)["payment_status"]) == (
-        "PAID", "card", "PAID")
-    html = page(customer, f"/payments/{txn2}")
-    assert "Payment successful" in html and "Download receipt" in html
+        "PAID", "DEMO", "PAID")
+    assert re.fullmatch(r"DEMO-PAY-\d{14}-[0-9A-F]{8}", paid["gateway_payment_id"])
+    assert paid["paid_at"] is not None and paid["failure_reason"] is None
+    html = page(customer, f"/payments/{txn}")
+    for text in ("Payment successful", "Download receipt", "DEMO / SIMULATED",
+                 "simulated (demo) payment", paid["gateway_payment_id"]):
+        assert text in html, text
     assert "Proceed to Payment" not in page(customer, f"/orders/{order['order_number']}")
+
+    # A second click, or any other outcome afterwards, changes nothing.
+    complete(customer, txn)
+    simulate(customer, txn, "failure")
+    simulate(customer, txn, "cancel")
+    again = payment_row(app, txn)
+    assert (again["status"], again["gateway_payment_id"], again["paid_at"]) == (
+        "PAID", paid["gateway_payment_id"], paid["paid_at"])
     # A paid order cannot be paid again.
     customer.post(f"/payments/order/{order['order_number']}/start")
     assert q1(app, "SELECT COUNT(*) AS n FROM payments WHERE order_id = %s",
-              (order["id"],))["n"] == 2
+              (order["id"],))["n"] == 1
+    assert q1(app, "SELECT COUNT(*) AS n FROM notifications WHERE kind = 'PAYMENT_SUCCESS'")[
+        "n"] == 1
+    # Paying never touches stock or the order's own status.
+    assert stock_snapshot(app) == before
 
-    receipt = customer.get(f"/payments/{txn2}/receipt.pdf")
+    receipt = customer.get(f"/payments/{txn}/receipt.pdf")
     body = receipt.get_data()
     assert receipt.mimetype == "application/pdf" and body.startswith(b"%PDF")
-    for text in (txn2, order["order_number"], "12,744.00", "1,944.00",
-                 customer_user["company_name"]):
+    for text in (txn, order["order_number"], "12,744.00", "1,944.00",
+                 customer_user["company_name"], "DEMO / SIMULATED", "no real money"):
         assert text.encode() in body, text
-    assert dist.get(f"/payments/{txn2}/receipt.pdf").status_code == 200  # payee too
-    # The invoice now shows the GST that was paid.
+    assert dist.get(f"/payments/{txn}/receipt.pdf").status_code == 200  # payee too
     invoice = customer.get(f"/orders/{order['order_number']}/invoice.pdf").get_data()
-    assert b"12,744.00" in invoice and b"GST" in invoice
+    assert b"12,744.00" in invoice and b"GST" in invoice and b"DEMO / SIMULATED" in invoice
+    assert demo == []
 
 
-def test_gateway_payment_must_match_the_order(app, gateway, client, maker, distributor, dealer):
+def test_failed_simulation_keeps_the_order_unpaid_and_can_be_retried(app, demo, client,
+                                                                     maker, distributor, dealer):
     dist, dist_user = distributor
     customer, _ = dealer
     order = confirmed_customer_order(app, client, maker, dist, dist_user, customer)
+    before = stock_snapshot(app)
     txn = start(customer, order)
-    complete(app, gateway, customer, txn, amount=100)  # signed, but for 1 rupee
+    simulate(customer, txn, "failure")
+    row = payment_row(app, txn)
+    assert row["status"] == "FAILED" and "Simulated failure" in row["failure_reason"]
+    assert row["paid_at"] is None and row["gateway_payment_id"] is None
+    assert order_row(app, order)["payment_status"] == "UNPAID"   # stored value
+    # ... shown everywhere as "Payment failed", with a way to pay again.
+    assert "Payment failed" in page(customer, f"/orders/{order['order_number']}")
+    assert "Payment failed" in page(customer, f"/payments/order/{order['order_number']}")
+    html = page(customer, f"/payments/{txn}")
+    assert "Payment failed" in html and "Try again" in html and "No money was taken" in html
+    assert "Download receipt" not in html
+    assert customer.get(f"/payments/{txn}/receipt.pdf").status_code == 302
+    assert q1(app, "SELECT COUNT(*) AS n FROM notifications WHERE kind = 'PAYMENT_FAILED'")[
+        "n"] == 1
+    # The failed attempt cannot be turned into a success.
+    simulate(customer, txn, "success")
     assert payment_row(app, txn)["status"] == "FAILED"
     assert order_row(app, order)["payment_status"] == "UNPAID"
 
+    # A new attempt succeeds; the failed one stays in the history.
+    txn2 = start(customer, order)
+    assert txn2 != txn
+    complete(customer, txn2)
+    assert payment_row(app, txn2)["status"] == "PAID"
+    assert order_row(app, order)["payment_status"] == "PAID"
+    assert payment_row(app, txn)["status"] == "FAILED"
+    assert "Paid" in page(customer, f"/orders/{order['order_number']}")
+    history = page(customer, "/payments")
+    assert txn in history and txn2 in history
+    assert stock_snapshot(app) == before
+    assert demo == []
 
-# =========================================================================================
-# Pending and failed payments
-# =========================================================================================
-def test_pending_payment_can_be_checked_and_failed_one_retried(app, gateway, client, maker,
-                                                               distributor, dealer):
+
+def test_cancelled_simulation_changes_nothing(app, demo, client, maker, distributor, dealer):
+    dist, dist_user = distributor
+    customer, _ = dealer
+    order = confirmed_customer_order(app, client, maker, dist, dist_user, customer)
+    before = stock_snapshot(app)
+    txn = start(customer, order)
+    response = simulate(customer, txn, "cancel")
+    assert response.headers["Location"].endswith(f"/payments/order/{order['order_number']}")
+    row = payment_row(app, txn)
+    assert (row["status"], row["paid_at"], row["failure_reason"]) == ("PENDING", None, None)
+    assert order_row(app, order)["payment_status"] == "UNPAID"
+    html = page(customer, f"/payments/order/{order['order_number']}")
+    assert "Payment cancelled" in html and "Unpaid" in html
+    status = page(customer, f"/payments/{txn}")
+    assert "Payment pending" in status and "Continue payment" in status
+    # Paying again reopens the same attempt rather than creating another one.
+    assert start(customer, order) == txn
+    assert q1(app, "SELECT COUNT(*) AS n FROM payments")["n"] == 1
+    assert stock_snapshot(app) == before
+    # ... and it can still be completed.
+    complete(customer, txn)
+    assert payment_row(app, txn)["status"] == "PAID"
+    assert order_row(app, order)["payment_status"] == "PAID"
+
+
+def test_payment_is_refused_once_the_order_is_closed(app, demo, client, maker, distributor,
+                                                     dealer):
     dist, dist_user = distributor
     customer, _ = dealer
     order = confirmed_customer_order(app, client, maker, dist, dist_user, customer)
     txn = start(customer, order)
-    # The checkout window was closed: the payment stays pending.
-    html = page(customer, f"/payments/{txn}")
-    assert "Payment pending" in html and "Check status" in html
-    # Reopening the payment reuses the same gateway order.
-    assert start(customer, order) == txn
-    assert sum(1 for c in gateway.calls if c == ("POST", "/orders")) == 1
-
-    # The browser reports a failure: recorded, the order stays unpaid, retry offered.
-    customer.post(f"/payments/{txn}/failed", data={"reason": "Card declined (test)"})
-    html = page(customer, f"/payments/{txn}")
-    assert "Payment failed" in html and "Card declined (test)" in html and "Try again" in html
-
-    # A new attempt paid at Razorpay but never confirmed by the browser: "Check status"
-    # asks Razorpay on the server and marks it paid.
-    txn2 = start(customer, order)
-    gateway.pay(payment_row(app, txn2)["gateway_order_id"], status="authorized")
-    customer.post(f"/payments/{txn2}/check")
-    assert payment_row(app, txn2)["status"] == "PAID"
-    assert order_row(app, order)["payment_status"] == "PAID"
-    # A failure report cannot undo a verified payment.
-    customer.post(f"/payments/{txn2}/failed", data={"reason": "fake"})
-    assert payment_row(app, txn2)["status"] == "PAID"
+    with app.app_context():
+        from database.db import execute
+        execute("UPDATE orders SET status = 'CANCELLED' WHERE id = %s", (order["id"],))
+    complete(customer, txn)
+    assert payment_row(app, txn)["status"] == "PENDING"
+    assert order_row(app, order)["payment_status"] == "UNPAID"
+    assert customer.post(f"/payments/{txn}/simulate/approve").status_code == 404
 
 
 # =========================================================================================
 # Dealer -> manufacturer, and history kept apart by flow
 # =========================================================================================
-def test_dealer_pays_manufacturer_and_histories_stay_separate(app, gateway, client, maker,
+def test_dealer_pays_manufacturer_and_histories_stay_separate(app, demo, client, maker,
                                                               distributor, dealer):
     dist, dist_user = distributor
     customer, _ = dealer
-    # The dealer's purchase from the manufacturer (delivered, not yet paid).
     product, _, purchase = delivered_to_distributor(app, client, dist, maker, 3)
     dist.put("/api/distributor/stock/price", json={
         "product_id": product["id"], "pack_size": "20 L", "selling_price": "5400"})
     assert "Proceed to Payment" in page(dist, f"/orders/{purchase['order_number']}")
+    before = stock_snapshot(app)
     txn = start(dist, purchase)
-    complete(app, gateway, dist, txn)
+    complete(dist, txn)
     row = payment_row(app, txn)
-    assert (row["flow"], row["payer_role"], row["payee_id"], row["status"]) == (
-        "DEALER_TO_MANUFACTURER", "DISTRIBUTOR", maker["id"], "PAID")
+    assert (row["flow"], row["payer_role"], row["payee_id"], row["status"], row["method"]) == (
+        "DEALER_TO_MANUFACTURER", "DISTRIBUTOR", maker["id"], "PAID", "DEMO")
+    assert order_row(app, purchase)["payment_status"] == "PAID"
+    assert stock_snapshot(app) == before   # the delivered stock is not counted twice
 
     sale = confirmed_customer_order(app, client, maker, dist, dist_user, customer,
                                     product=product)
     txn2 = start(customer, sale)
-    complete(app, gateway, customer, txn2)
+    complete(customer, txn2)
 
     dealer_page = page(dist, "/payments")
+    assert "DEMO / SIMULATED" in dealer_page
     to_makers = dealer_page[dealer_page.index("Payments to manufacturers"):
                             dealer_page.index("Payments from customers")]
     from_customers = dealer_page[dealer_page.index("Payments from customers"):]
@@ -293,20 +315,19 @@ def test_dealer_pays_manufacturer_and_histories_stay_separate(app, gateway, clie
     customer_page = page(customer, "/payments")
     assert "Payments to dealers" in customer_page and txn2 in customer_page
     assert txn not in customer_page
-    # The manufacturer can open the dealer's payment, but not the customer's.
     assert client.get(f"/payments/{txn}").status_code == 200
     assert client.get(f"/payments/{txn2}").status_code == 404
 
 
 # =========================================================================================
-# Refunds
+# Refunds (simulated)
 # =========================================================================================
-def test_refund_request_rejection_and_approval(app, gateway, client, maker, distributor, dealer):
+def test_refund_request_rejection_and_approval(app, demo, client, maker, distributor, dealer):
     dist, dist_user = distributor
     customer, _ = dealer
     order = confirmed_customer_order(app, client, maker, dist, dist_user, customer)
     txn = start(customer, order)
-    pid = complete(app, gateway, customer, txn)
+    complete(customer, txn)
 
     customer.post(f"/payments/{txn}/refund", data={"reason": ""})
     assert payment_row(app, txn)["refund_status"] is None
@@ -314,9 +335,7 @@ def test_refund_request_rejection_and_approval(app, gateway, client, maker, dist
     assert payment_row(app, txn)["refund_status"] == "REQUESTED"
     assert order_row(app, order)["payment_status"] == "REFUND_REQUESTED"
     assert "Review refund request" in page(dist, f"/orders/{order['order_number']}")
-    # The payer cannot approve their own refund.
     assert customer.post(f"/payments/{txn}/refund/approve").status_code == 403
-    # Rejecting needs a reason.
     dist.post(f"/payments/{txn}/refund/reject", data={"response": ""})
     assert payment_row(app, txn)["refund_status"] == "REQUESTED"
     dist.post(f"/payments/{txn}/refund/reject", data={"response": "Shade matches the order"})
@@ -326,26 +345,26 @@ def test_refund_request_rejection_and_approval(app, gateway, client, maker, dist
     assert order_row(app, order)["payment_status"] == "PAID"
     assert "Refund rejected" in page(customer, f"/payments/{txn}")
 
-    # Another order: the refund is approved and sent through Razorpay.
     product_id = q1(app, "SELECT product_id FROM order_items WHERE order_id = %s",
                     (order["id"],))["product_id"]
     order2 = confirmed_customer_order(app, client, maker, dist, dist_user, customer, packs=1,
                                       product={"id": product_id})
     txn2 = start(customer, order2)
-    pid2 = complete(app, gateway, customer, txn2)
+    complete(customer, txn2)
     customer.post(f"/payments/{txn2}/refund", data={"reason": "Ordered twice"})
     dist.post(f"/payments/{txn2}/refund/approve")
     row = payment_row(app, txn2)
-    assert (row["refund_status"], row["gateway_refund_id"]) == ("REFUNDED", "rfnd_1")
-    assert gateway.refunds == [(pid2, 637200)] and pid != pid2
+    assert row["refund_status"] == "REFUNDED"
+    assert re.fullmatch(r"DEMO-RFD-\d{14}-[0-9A-F]{8}", row["gateway_refund_id"])
     assert order_row(app, order2)["payment_status"] == "REFUNDED"
     assert "Refunded" in page(customer, f"/payments/{txn2}")
+    assert demo == []
 
 
 # =========================================================================================
 # Access rules
 # =========================================================================================
-def test_only_the_payer_pays_and_only_the_parties_see_a_payment(app, actions, gateway, client,
+def test_only_the_payer_pays_and_only_the_parties_see_a_payment(app, actions, demo, client,
                                                                maker, distributor, dealer):
     dist, dist_user = distributor
     customer, _ = dealer
@@ -358,23 +377,17 @@ def test_only_the_payer_pays_and_only_the_parties_see_a_payment(app, actions, ga
     assert client.get(url).status_code == 403         # manufacturers never pay
 
     txn = start(customer, order)
-    row = payment_row(app, txn)
-    pid = gateway.pay(row["gateway_order_id"])
     for path in (f"/payments/{txn}", f"/payments/{txn}/checkout"):
         assert other.get(path).status_code == 404, path
-    # Someone else cannot complete (or fail) this payment, even with a valid signature.
-    assert other.post(f"/payments/{txn}/verify", data={
-        "razorpay_order_id": row["gateway_order_id"], "razorpay_payment_id": pid,
-        "razorpay_signature": sign(row["gateway_order_id"], pid)}).status_code == 404
-    assert other.post(f"/payments/{txn}/failed").status_code == 404
+    # Nobody else can run an outcome on this payment; the seller cannot either.
+    for outcome in ("success", "failure", "cancel"):
+        assert other.post(f"/payments/{txn}/simulate/{outcome}").status_code == 404
+        assert dist.post(f"/payments/{txn}/simulate/{outcome}").status_code == 404
     assert payment_row(app, txn)["status"] == "PENDING"
-    complete_pid = gateway.pay(row["gateway_order_id"])
-    customer.post(f"/payments/{txn}/verify", data={
-        "razorpay_order_id": row["gateway_order_id"], "razorpay_payment_id": complete_pid,
-        "razorpay_signature": sign(row["gateway_order_id"], complete_pid)})
+    complete(customer, txn)
     assert other.get(f"/payments/{txn}/receipt.pdf").status_code == 404
     assert other.post(f"/payments/{txn}/refund", data={"reason": "x"}).status_code == 404
     assert payment_row(app, txn)["refund_status"] is None
-    # Signed out: sent to the login page.
     anonymous = app.test_client()
     assert anonymous.get("/payments").status_code == 302
+    assert anonymous.post(f"/payments/{txn}/simulate/success").status_code == 302
