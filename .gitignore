@@ -7,3 +7,40 @@ venv/
 backups/
 logs/
 uploads/
+
+# --- Local environment secrets (.env.example stays tracked) ---
+.env.local
+.env.*.local
+.env.development
+.env.production
+
+# --- Python caches and tools ---
+*.pyo
+.mypy_cache/
+.ruff_cache/
+
+# --- Node.js ---
+node_modules/
+
+# --- IDE personal settings (the shared .vscode/settings.json stays tracked) ---
+.idea/
+.vscode/*
+!.vscode/settings.json
+
+# --- Logs, temporary and OS files ---
+*.log
+*.tmp
+*.bak
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Test and build output ---
+.coverage
+coverage/
+htmlcov/
+dist/
+build/
+test-results/
+playwright-report/
