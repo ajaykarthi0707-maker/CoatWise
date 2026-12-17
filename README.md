@@ -3,12 +3,87 @@
 **Smart Paint Manufacturing & Supply Chain Management**
 
 Phase 1: authentication, registration and role-based access control for four
-roles (Manufacturer, Distributor, Dealer, Admin), backed by MySQL.
+roles (Manufacturer, Dealer, Customer, Admin), backed by MySQL.
+
+## Business chain: Manufacturer → Dealer → Customer
+
+CoatWise shows three business roles: **Manufacturer**, **Dealer** and
+**Customer** (plus **Admin**). The names were changed on screen only. Inside
+the code, the database, the URLs and the REST API the earlier codes stay, so
+no data was migrated:
+
+| Shown as | Internal role code | URLs | Orders it places (`order_type`) |
+| --- | --- | --- | --- |
+| Manufacturer | `MANUFACTURER` | `/manufacturer/...` | – |
+| Dealer | `DISTRIBUTOR` | `/distributor/...` | `DISTRIBUTOR_PURCHASE` (from a manufacturer) |
+| Customer | `DEALER` | `/dealer/...` | `DEALER_PURCHASE` (from a dealer) |
+
+The dealer's stock is kept in the `distributor_stock` table.
+
+- **Dealer:** Available Stock, Orders (from manufacturers and from customers),
+  Dispatches, **My Customers** (`/distributor/customers`: read-only list of the
+  customers who ordered from this dealer, with number of orders, total purchase
+  value without rejected or cancelled orders, and last order date; customer
+  accounts stay managed by the Admin), QR Scanner, Reports.
+- **Customer:** Browse Products (`/dealer/products`, one row per product with
+  price, dealers and stock; each opens a product page at
+  `/dealer/products/<id>` with paint type, description, pack sizes and an
+  Order button per dealer), My Orders (`/dealer/order-history`, with
+  **Reorder** and **Download invoice**), Track Orders (`/dealer/track-orders`:
+  Pending → Confirmed → Dispatched → Delivered), Scan QR Code, Notifications
+  (`/dealer/notifications`: order confirmed, dispatched, delivered), My
+  Profile and Logout. The dashboard shows total, pending, on-the-way and
+  delivered orders.
+- **Reorder** (`/orders/<number>/reorder`) opens a new order with the same
+  dealer, filled in with the earlier quantities (capped at the stock free now)
+  that the customer can change. It always creates a new order; the earlier
+  one is never changed. If nothing is in stock, the customer is told so.
+- **Invoice** (`/orders/<number>/invoice.pdf`) is a PDF with invoice number
+  and date, dealer and customer details, order ID, product name and code,
+  quantity, unit price and total. CoatWise records no tax, so none is added.
+  Only the customer who placed the order can download it; rejected and
+  cancelled orders have no invoice.
 
 Phase 2: a dashboard for each role, admin user management with search and
 filters, and profile pages (edit profile, change password) for every user.
 The manufacturing, ordering, inventory and Paint Passport modules are
 placeholders until their own phases.
+
+Simplification (Stage 2): each role's sidebar and dashboard list only its
+modules. Manufacturer: Raw Materials, Formulations (with Paint Products),
+Production, Inventory, QR Paint Passport (with Quality Approval),
+Orders & Dispatch, Reports. Dealer: Available Stock, Orders, Dispatches,
+My Customers, QR Scanner, Reports. Customer: Browse Products, My Orders,
+Track Orders, Scan QR Code, Notifications. Admin: User Management, Reports & Analytics, Reset
+Business Data. Dashboards show four key figures and the module buttons; the
+Phase 2 placeholder pages were removed.
+
+Simplification (Stages 3 and 4): raw material stock changes only through a
+recorded purchase (quantity, supplier, optional price and invoice reference),
+a stock adjustment with a reason, or production; the edit form no longer
+touches stock. Inventory has three tabs: raw material stock (with a low-stock
+alert), finished paint stock and stock movements. Each product shows one
+current formulation; editing it still saves a new version internally so
+batches already made keep their recipe, but versions are no longer shown. A
+formulation's material calculation checks free stock the same way production
+does and links to a pre-filled production batch when stock is sufficient.
+
+Simplification (Stages 5 and 6): a production batch is created as Planned
+from a product, its formulation and a quantity; "Check stock" shows each
+material's free stock and any shortage with a "Record purchase" link, and
+production cannot start while anything is short. Completing a batch deducts
+the raw materials once and adds the filled packs to finished paint stock. The
+batch page of a completed batch carries the QR Paint Passport: start quality
+approval, then generate, download or print the batch's QR code; the QR opens a
+public batch information page. Orders show seven simple statuses (Pending,
+Accepted, Processing, Dispatched, Delivered, Rejected, Cancelled; the detailed
+steps stored before are grouped into them). The supplier accepts (reserving
+the packs), starts processing, dispatches with one short form (deducting the
+reserved packs) and marks the order delivered; the buyer can cancel before
+processing and confirm delivery. Order lists show Total, Pending, Accepted,
+Dispatched and Delivered tiles with search and a status filter. Dashboards add
+short lists of recent batches, orders and order activity. Costs are still
+recorded for every batch but are no longer in the Production menu.
 
 Phase 3: Product, Formulation and Raw Material Management for manufacturers,
 with database-driven dashboard figures, a JSON REST API under `/api`, and a
@@ -39,13 +114,47 @@ passport is valid, expired or revoked, with the product, batch, manufacturer
 and quality results. Distributors and dealers look passports up by ID or scan
 them in the app; Admin monitors testing and passports read-only.
 
+Phase 6: Order Management and Dispatch Management. Distributors order paint
+from manufacturers and dealers order it from distributors, choosing from the
+supplier's free stock. The supplier accepts an order, which reserves every line
+from free stock in one transaction (oldest stock first; a batch that failed
+quality control is never sold), or rejects it. Free stock = stock on hand −
+committed (reserved) stock. Rejecting, or the buyer cancelling before
+processing starts, releases the reservation. The supplier creates the dispatch
+(unique reference, transporter, vehicle, tracking number, dispatch and expected
+delivery dates) and moves it forward: Pending → Ready for dispatch →
+Dispatched → In transit → Delivered. Dispatching deducts the reserved packs
+exactly once. Packs delivered to a distributor become its own stock, traceable
+to the production batch and its passport, which it sells on to dealers at a
+price it sets. Every order keeps its status history and shows a tracking
+timeline (Order created → Accepted → Stock reserved → Processing → Ready for
+dispatch → Dispatched → In transit → Delivered). Admin monitors all orders and
+dispatches read-only.
+
+Phase 7: Reports & Analytics, at **Reports & Analytics** in every role's
+sidebar (`/reports`). Each role gets its own analytics dashboard with summary
+cards, charts (bar, line, area, pie, doughnut; trends switch between daily,
+weekly, monthly and yearly) and tables with search, sorting, pagination and
+totals. A date filter (today, last 7 or 30 days, this or the previous month,
+this year, all time, or a custom range) applies to every card, chart and
+table; stock levels are always the current stock. Reports can be exported as
+PDF and Excel. Manufacturers see production, raw material, quality, order,
+inventory and dispatch analytics; distributors purchases, sales, stock,
+orders and deliveries; dealers purchases, orders, stock received and purchase
+trends (available and sold stock need the dealer inventory module, which is
+not built yet, so they are not estimated); the Admin sees the whole business,
+read-only. Everything is calculated from the existing MySQL records: no new
+tables, and nothing is entered by hand.
+
 > **Upgrading from an earlier phase:** run `flask --app app init-db` once. It
 > adds the new tables (Phase 2: `activity_log`; Phase 3: `products`,
 > `raw_materials`, `formulations`, `formulation_items`; Phase 4:
 > `production_batches`, `production_consumption`, `production_events`,
 > `inventory_transactions`, `finished_goods_inventory`, `production_expenses`,
 > `production_costs`; Phase 5: `quality_parameters`, `quality_tests`,
-> `quality_test_results`, `digital_product_passports`), gives existing raw material stock an opening entry in
+> `quality_test_results`, `digital_product_passports`; Phase 6: `orders`,
+> `order_items`, `order_allocations`, `order_status_history`, `dispatches`,
+> `dispatch_items`, `distributor_stock`, `distributor_stock_movements`), gives existing raw material stock an opening entry in
 > the movement history, and leaves existing data untouched.
 
 ## Requirements
@@ -115,6 +224,11 @@ flask --app app run --debug
 
 Open <http://127.0.0.1:5000>.
 
+The site works only while this server is running: if its window is closed,
+every page shows *"This site can't be reached"*. You can also start it by
+double-clicking `start_coatwise.bat`, which restarts the server if it stops
+(output in `logs\server.log`); keep its window open while you use the site.
+
 ### 6. Demo data (optional)
 
 To explore the application with sample paints, run:
@@ -130,14 +244,18 @@ records are not changed.
 | Role | Email |
 | --- | --- |
 | Manufacturer | `demo.manufacturer@example.com` |
-| Distributor | `demo.distributor@example.com` |
-| Dealer | `demo.dealer@example.com` |
+| Dealer | `demo.distributor@example.com` |
+| Customer | `demo.dealer@example.com` |
 
 The demo manufacturer has 6 paints, 13 raw materials (two of them low on
 stock), formulations, 11 production batches spread over several months
 (completed, in progress, planned, draft and cancelled), production costs,
 quality tests (passed, failed, in progress and pending) and 4 Digital Product
-Passports, one of them revoked. Remove everything again with:
+Passports, one of them revoked. The demo distributor has ordered from it and
+holds stock, and the demo dealer has ordered from the distributor: 12 orders
+in every state (pending, stock reserved, processing, in transit, delivered,
+rejected, cancelled) with dispatches. Running `seed-demo` again on demo data
+created before Phase 6 adds just the orders. Remove everything again with:
 
 ```powershell
 flask --app app remove-demo
@@ -151,19 +269,27 @@ flask --app app remove-demo
 | Registration | `/register` |
 | Forgot password | `/forgot-password` |
 | Manufacturer dashboard | `/dashboard/manufacturer` |
-| Distributor dashboard | `/dashboard/distributor` |
-| Dealer dashboard | `/dashboard/dealer` |
+| Dealer dashboard | `/dashboard/distributor` |
+| Customer dashboard | `/dashboard/dealer` |
 | Admin dashboard | `/dashboard/admin` |
 | Admin user management (search: `?q=`, `?role=`, `?status=`) | `/admin/users` |
 | My profile / edit / change password | `/profile`, `/profile/edit`, `/profile/password` |
+| Raw materials / record purchase / adjust stock | `/manufacturer/raw-materials`, `/manufacturer/inventory/raw-materials/<id>/purchase`, `/manufacturer/inventory/raw-materials/<id>/adjust` |
+| Inventory tabs (raw material stock, finished paint, movements) | `/manufacturer/inventory/raw-materials`, `/manufacturer/inventory/finished-goods`, `/manufacturer/inventory/movements` |
+| Formulations and paint products | `/manufacturer/formulations`, `/manufacturer/products` |
 | Quality control (dashboard, batches, history, parameters) | `/manufacturer/quality-control` |
 | Digital Product Passports (manufacturer) | `/manufacturer/passports` |
 | Passport look-up and QR scanning | `/distributor/paint-passport`, `/dealer/paint-passport` |
 | Public passport verification (QR code target) | `/verify/<token>` |
 | Admin quality and passport monitoring | `/admin/quality` |
-| Manufacturer placeholder modules | `/manufacturer/<module>` |
-| Distributor placeholder modules | `/distributor/<module>` |
-| Dealer placeholder modules | `/dealer/<module>` |
+| Orders received from dealers / dispatches (manufacturer) | `/manufacturer/orders`, `/manufacturer/dispatches` |
+| Orders, new order, stock, deliveries, my customers (dealer) | `/distributor/orders`, `/distributor/orders/new`, `/distributor/inventory`, `/distributor/deliveries`, `/distributor/customers` |
+| Browse products, product details, place order, my orders, track orders, notifications (customer) | `/dealer/products`, `/dealer/products/<id>`, `/dealer/place-order`, `/dealer/order-history`, `/dealer/track-orders`, `/dealer/notifications` |
+| Order page: tracking, reservation, dispatch (buyer, supplier, Admin) | `/orders/<order number>` |
+| Admin order and dispatch monitoring | `/admin/orders` |
+| Admin business data reset | `/admin/reset-data` |
+| Reports & Analytics (every role; `?period=`, `&from=&to=`) | `/reports` |
+| Report exports | `/reports/export.pdf`, `/reports/export.xlsx` |
 
 1. A business registers and is saved with status `PENDING`.
 2. The Admin logs in, opens **User Management**, and approves or rejects it.
@@ -178,6 +304,132 @@ Account statuses:
 | `APPROVED` | Approved and active | Yes |
 | `REJECTED` | Registration refused (can be approved later) | No |
 | `INACTIVE` | Deactivated by the Admin (can be activated again) | No |
+
+### Payments (DEMO / SIMULATED)
+
+Payments are **simulated for demonstration**. No payment gateway (Razorpay, Stripe or any
+other) is connected, no API keys or merchant account are needed, no real money moves and
+no card, UPI or bank details are ever asked for. Every payment is labelled
+**DEMO / SIMULATED** on screen, in the history and on the receipt.
+
+One shared payment page serves both buyers, but each payment is stored separately by
+order, payer and flow:
+
+- **Dealer → Manufacturer**: a dealer pays for an order placed with a manufacturer.
+- **Customer → Dealer**: a customer pays for an order placed with a dealer.
+
+An order can be paid once the supplier has confirmed it ("Proceed to Payment" on the order
+page, or "Pay" in the customer's order list). The page shows the products, the subtotal,
+GST (`PAYMENT_TAX_PERCENT`, default 18 %) and the amount to pay. **Pay now** opens the demo
+checkout with three choices, each decided on the server:
+
+| Choice | Payment record | Order payment status |
+| --- | --- | --- |
+| Simulate successful payment | Paid, with a `DEMO-PAY-...` reference | Paid |
+| Simulate failed payment | Failed | Payment failed (still unpaid, can be paid again) |
+| Cancel payment | Stays Pending | Unpaid |
+
+Payments never change stock: stock is reserved and deducted only by the order workflow.
+
+**Payments** in the sidebar lists your payments and their transaction IDs, with a PDF
+receipt for each paid one. The payer can request a refund; the supplier approves it (a
+simulated refund) or rejects it with a reason.
+
+### Cancellation requests
+
+A buyer can cancel an order instantly while it is still Pending. Once the supplier has
+confirmed it, the buyer sends a **cancellation request** with a reason; the supplier
+approves it (the order is cancelled and its reserved stock released; a paid order gets a
+refund request) or rejects it with a reason. Dispatched and delivered orders cannot be
+cancelled.
+
+### Returns and damaged goods
+
+**Returns** in the sidebar: customers raise a return or damage request against a delivered
+order from their dealer, and dealers against a delivered order from a manufacturer. Pick the
+product and quantity, give a reason and optionally attach a photo (JPEG, PNG or WebP). The
+seller approves or rejects it with a response, then marks it **Completed** once the goods
+are received and checked. Stock changes only at that point: returned packs go back into
+stock, damaged packs are written off. Every step is kept in the request's history.
+
+### Batch expiry
+
+Completed batches get an expiry date (`BATCH_SHELF_LIFE_MONTHS`, default 24 months),
+which the manufacturer can change on the batch page. Finished stock and the dealer's stock
+show each batch as Normal, Expiring soon (within `EXPIRY_WARNING_DAYS`, default 30) or
+Expired, with tabs to list each group. Expired batches cannot be ordered or dispatched.
+
+### Search, filters and report PDFs
+
+Product lists for manufacturers, dealers and customers can be searched by name or code and
+filtered by category, stock (in stock, low, out) and price range; "Clear filters" resets
+them. On **Reports**, each section has its own **Download PDF** button, as well as the full
+PDF and Excel export.
+
+### Notification Centre
+
+The bell in the top bar shows how many notifications are unread and the latest five;
+**View all notifications** opens the full list (filter All, Unread or Read, mark one or all
+as read). Clicking a notification marks it read and opens the order, payment, return,
+inventory page or ticket it is about. Each user sees only their own notifications, and they
+are kept as history.
+
+Notifications are created automatically for: a new order received, order confirmed,
+dispatched and delivered, payment successful, received or failed, refund updates, return and
+damage requests, cancellation requests, low stock (raw materials for manufacturers, free
+packs for dealers), batches expiring soon or expired, new product reviews and support
+replies. A stock or expiry alert is sent once while the problem lasts, and again if it
+returns after being fixed. Customers find the list under **Notifications** in the sidebar.
+
+### Product ratings and reviews
+
+A customer can rate a product (1 to 5 stars) and write a review once the order containing it
+has been **delivered** to them: **Rate this product** on the order page. There is one review
+per purchase; submitting again edits it. Product pages show the average rating and the
+number of reviews (for example *4.5/5, 25 reviews*) to customers, dealers (Available Stock)
+and manufacturers (Paint Products). Anyone except the author can **report** a review as
+inappropriate; the administrators are notified.
+
+### Contact Support
+
+**Contact Support** (sidebar, Account) lets manufacturers, dealers and customers raise a
+ticket: category, subject, description and an optional attachment (JPEG, PNG or PDF,
+900 KB at most). Each ticket gets an ID such as `TKT-00001`. The user follows the status
+(Open, In Progress, Resolved, Closed) and the conversation, and can add messages; replying
+to a resolved ticket reopens it, and a closed ticket takes no more messages.
+
+The administrator's **Support Tickets** page lists every ticket, with filters for status and
+category and a search by ticket ID. On a ticket the administrator replies and/or changes the
+status; the user is notified of both.
+
+### Resetting the business data (Admin)
+
+**Administration → Reset Business Data** (`/admin/reset-data`) deletes every
+business record (products, raw materials, formulations, production, inventory,
+costs, quality tests, passports, orders, dispatches, distributor stock) so
+CoatWise can start with fresh data. It deletes data only: no table, column,
+key or relationship is changed, and the application, settings and `.env` are
+not touched. Admin accounts, roles, sign-in records and the account activity
+history are always kept; manufacturer, distributor and dealer accounts are
+kept unless the Admin ticks the box to delete them too.
+
+1. The Admin answers *"Would you like to take a backup of your existing
+   business data before resetting?"*: **YES** writes a complete backup of every
+   table to the `backups` folder (or `BACKUP_DIR`), reads it back to verify
+   it and offers it for download; if it fails, the reset stops. **NO**
+   continues with a warning that the data cannot be recovered. **CANCEL**
+   changes nothing.
+2. A final warning asks for **CONFIRM RESET** or **CANCEL**.
+3. Everything is deleted in one transaction (all or nothing), children first,
+   and the numbering of the emptied tables starts again at 1.
+
+Restore a backup (it replaces the current data of every table):
+
+```powershell
+flask --app app restore-backup backups\coatwise-backup-YYYYMMDD-HHMMSS.sql
+```
+
+The `backups` folder is excluded from Git.
 
 ### Password reset e-mail
 
@@ -258,7 +510,15 @@ CoatWise/
 │   ├── passports.py        Digital Product Passports, QR codes, verification (Phase 5)
 │   ├── quality_overview.py Admin quality monitoring (Phase 5)
 │   ├── quality_api.py      Phase 5 REST API
-│   ├── workspace.py        dashboard content, sidebar, placeholder modules
+│   ├── orders.py           Phase 6 orders, reservation and dispatch (services)
+│   ├── distributor_stock.py Phase 6 distributor stock and its movements
+│   ├── order_views.py      Phase 6 pages for every role
+│   ├── orders_api.py       Phase 6 REST API
+│   ├── data_reset.py       Admin business data reset, backup and restore
+│   ├── reports.py          Phase 7 analytics, calculated from MySQL
+│   ├── report_views.py     Phase 7 pages, exports and API
+│   ├── report_export.py    Phase 7 PDF and Excel files (standard library only)
+│   ├── workspace.py        dashboard key figures and the sidebar of each role
 │   ├── profile.py          view/edit profile, change password
 │   └── activity.py         activity log ("recent activity")
 ├── templates/              login, register, password pages, dashboards, admin, profile
@@ -337,3 +597,33 @@ signed-in role reads; only the issuing manufacturer creates or revokes.
 | GET | `/api/passports/<code>` | One passport with its quality results |
 | GET | `/api/passports/lookup?code=` | Find by passport ID or scanned verification link |
 | POST | `/api/passports/<code>/revoke` | `{"reason": "..."}` |
+
+## Phase 6 REST API
+
+Same session, CSRF header and response shape as Phase 3. Buyers (distributors,
+dealers) place, cancel and confirm delivery of their own orders; suppliers
+(manufacturers for distributor orders, distributors for dealer orders) accept,
+reject and dispatch the orders they received; Admin reads everything. An order
+of which the user is not the buyer or supplier answers 404.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/orders/suppliers` | Approved suppliers for the signed-in buyer, with items in stock |
+| GET | `/api/orders/catalogue?supplier_id=` | Items a supplier offers now: free packs and price per pack (dealers may omit `supplier_id`) |
+| GET, POST | `/api/orders` | List (`direction=incoming\|outgoing`, `status=PENDING\|ACTIVE\|DELIVERED\|REJECTED\|CANCELLED`, `q`) / place `{"supplier_id", "items": [{"product_id", "pack_size", "quantity"}], "requested_delivery_date", "delivery_address", "notes"}` |
+| GET | `/api/orders/<number>`, `/api/orders/<number>/history` | Order with items, reservations, dispatch, history and tracking |
+| POST | `/api/orders/<number>/accept` | Accept and reserve stock (all lines or none) |
+| POST | `/api/orders/<number>/reject` | `{"reason"}`; releases any reservation |
+| POST | `/api/orders/<number>/cancel` | Buyer, while pending or stock reserved; releases the reservation |
+| POST | `/api/orders/<number>/process` | Mark as processing |
+| POST, PUT | `/api/orders/<number>/dispatch` | Create the dispatch / update transport details and move its `status` forward (deducts stock at `DISPATCHED`) |
+| POST | `/api/orders/<number>/confirm-delivery` | Buyer confirms the goods arrived |
+| GET | `/api/orders/stats`, `/api/dispatches` | Order counts; dispatch list |
+| GET | `/api/distributor/stock`, `/api/distributor/stock/movements` | Distributor's stock (on hand, committed, free) and its history |
+| PUT | `/api/distributor/stock/price` | `{"product_id", "pack_size", "selling_price"}` price dealers pay |
+
+## Phase 7 Reports API
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/reports?period=today\|7d\|30d\|this_month\|prev_month\|this_year\|all\|custom&from=YYYY-MM-DD&to=YYYY-MM-DD` | The signed-in user's report: sections with summary figures (`raw` values), chart data and table rows. Every role gets only its own records; the Admin gets everything. An invalid range answers 400. |

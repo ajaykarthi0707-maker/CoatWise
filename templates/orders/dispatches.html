@@ -1,0 +1,70 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "orders/_macros.html" import order_status, dispatch_status, order_table %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+{{ page_head(title, url_for('dashboards.my_dashboard'), 'Dashboard', 'Shipments of accepted orders: transporter, tracking and delivery status. Open an order to create or update its dispatch.') }}
+
+{% if incoming is not none %}
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>On the way to you</h2><span class="cw-panel-hint">Orders from manufacturers that have been dispatched</span></div>
+    {% if incoming %}
+    {{ order_table(incoming, 'buyer') }}
+    {% else %}
+    <p class="cw-empty cw-empty-sm"><i class="bi bi-truck" aria-hidden="true"></i> Nothing is on its way to you right now.</p>
+    {% endif %}
+</section>
+<h2 class="cw-section-title">Your dispatches to customers</h2>
+{% endif %}
+
+<form method="get" action="{{ url_for(endpoint) }}" class="cw-panel cw-search" role="search">
+    <div class="cw-search-field">
+        <label for="q" class="form-label">Search</label>
+        <div class="input-group cw-input">
+            <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+            <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="100" placeholder="Dispatch ID, order ID, customer, transporter or tracking number">
+        </div>
+    </div>
+    <div class="cw-search-role">
+        <label for="status" class="form-label">Status</label>
+        <select class="form-select" id="status" name="status" data-filter-submit>
+            <option value="">All statuses</option>
+            {% for code, label in dispatch_labels.items() %}<option value="{{ code }}" {{ 'selected' if status == code }}>{{ label }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="cw-search-buttons">
+        <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-search me-1" aria-hidden="true"></i>Search</button>
+        {% if q or status %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for(endpoint) }}">Clear</a>{% endif %}
+    </div>
+</form>
+
+<section class="cw-panel cw-panel-flush">
+    {% if dispatches %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Dispatch ID</th><th>Order</th><th>Customer</th><th class="text-end">Packs</th><th>Transporter</th><th>Tracking</th><th>Dispatched</th><th>Expected delivery</th><th>Status</th></tr></thead>
+            <tbody>
+                {% for d in dispatches %}
+                <tr>
+                    <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('orders.detail', number=d.order_number) }}#dispatch">{{ d.dispatch_number }}</a></td>
+                    <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('orders.detail', number=d.order_number) }}">{{ d.order_number }}</a><span class="cw-cell-sub">{{ order_status(d.order_status) }}</span></td>
+                    <td>{{ d.buyer_name }}</td>
+                    <td class="text-end">{{ d.packs }}</td>
+                    <td class="cw-cell-small">{{ d.transporter_name or '—' }}{% if d.vehicle_number %}<span class="cw-cell-sub">{{ d.vehicle_number }}</span>{% endif %}</td>
+                    <td class="cw-cell-small">{{ d.tracking_number or '—' }}</td>
+                    <td class="cw-cell-small text-nowrap">{{ d.dispatch_date.strftime('%d %b %Y') if d.dispatch_date else '—' }}</td>
+                    <td class="cw-cell-small text-nowrap">{% if d.delivered_at %}Delivered {{ d.delivered_at.strftime('%d %b %Y') }}{% else %}{{ d.expected_delivery_date.strftime('%d %b %Y') if d.expected_delivery_date else '—' }}{% endif %}</td>
+                    <td>{{ dispatch_status(d.status) }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% elif q or status %}
+    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No dispatches match these filters.</p>
+    {% else %}
+    <p class="cw-empty"><i class="bi bi-truck" aria-hidden="true"></i> No dispatches yet. Accept an order, then create its dispatch from the order page.</p>
+    {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

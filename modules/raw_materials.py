@@ -1,9 +1,11 @@
 """Phase 3 - Raw Material Management.
 
-A material's stock is entered when it is added and may be corrected on its
-edit form. Since Phase 4 both are written to the stock movement history
-(``inventory_transactions``: opening stock / stock figure edited); production
-deducts stock and Inventory Management records adjustments with reasons.
+A material's opening stock is entered when it is added. After that, stock
+changes only through a recorded purchase, a stock adjustment with a reason
+(Inventory) or production, and each change is written to the stock movement
+history (``inventory_transactions``). The web edit form therefore never
+writes stock; the REST API may still correct the stock figure, which is
+recorded as "stock figure edited".
 A material is "low stock" when it is active, has a minimum stock level above
 zero, and its current stock is at or below that level.
 """
@@ -175,7 +177,10 @@ def create_material(manufacturer_id, data):
     return new_id
 
 
-def update_material(manufacturer_id, material_id, data, current):
+def update_material(manufacturer_id, material_id, data, current, keep_stock=False):
+    """Save a material's details. With ``keep_stock`` the stock figures are left
+    exactly as they are in the database (production may have changed them since
+    the form was opened)."""
     # Formulation ingredients are measured in this unit's dimension; changing
     # e.g. kg to L would make existing recipes meaningless.
     if not compatible(data["unit"], current["unit"]) and _in_use_count(
@@ -196,12 +201,14 @@ def update_material(manufacturer_id, material_id, data, current):
                 "SELECT current_stock FROM raw_materials WHERE id = %s AND manufacturer_id = %s "
                 "FOR UPDATE", (material_id, manufacturer_id),
             )
+            fields = [f for f in _WRITE_FIELDS
+                      if not (keep_stock and f in ("opening_stock", "current_stock"))]
             execute(
-                "UPDATE raw_materials SET " + ", ".join(f"{f} = %s" for f in _WRITE_FIELDS)
+                "UPDATE raw_materials SET " + ", ".join(f"{f} = %s" for f in fields)
                 + " WHERE id = %s AND manufacturer_id = %s",
-                (*[data[f] for f in _WRITE_FIELDS], material_id, manufacturer_id),
+                (*[data[f] for f in fields], material_id, manufacturer_id),
             )
-            change = data["current_stock"] - before["current_stock"]
+            change = 0 if keep_stock else data["current_stock"] - before["current_stock"]
             if change:
                 record_movement(
                     manufacturer_id, manufacturer_id, RAW_MATERIAL, "STOCK_EDIT", change,
@@ -323,11 +330,15 @@ def create():
 def detail(material_id):
     from modules.formulations import formulations_using_material
 
+    from modules.inventory import movements
+
     material = _get_or_404(material_id)
+    history, _ = movements(owner_id(), raw_material_id=material_id, limit=5)
     return render_template(
         "raw_materials/detail.html",
         material=material,
         used_in=formulations_using_material(owner_id(), material_id),
+        history=history,
     )
 
 
@@ -343,11 +354,14 @@ def edit(material_id):
     errors = {}
     if request.method == "POST":
         form = request.form.to_dict()
-        v = validate(request.form, creating=False)
+        # Stock is not on the edit form: it changes through purchases,
+        # adjustments and production, so the stored figures are kept.
+        source = {**form, **{k: f"{material[k]:f}" for k in ("opening_stock", "current_stock")}}
+        v = validate(source, creating=False)
         errors = v.errors
         if not errors:
             try:
-                update_material(owner_id(), material_id, v.data, material)
+                update_material(owner_id(), material_id, v.data, material, keep_stock=True)
             except CatalogError as exc:
                 errors = {exc.field: exc.message}
             else:

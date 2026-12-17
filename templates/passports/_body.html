@@ -1,6 +1,6 @@
-{# The passport itself: shared by the signed-in pages and the public QR page.
-   Expects: passport, rows. Never shows costs, suppliers or ingredients. #}
-{% from "quality/_macros.html" import validity, results_table %}
+{# The batch information a QR code opens: shared by the signed-in pages and the
+   public QR page. Expects: passport. Never shows costs, suppliers or ingredients. #}
+{% from "quality/_macros.html" import validity %}
 {% if passport.validity == 'VALID' %}
 <div class="cw-verify cw-verify-valid" role="status">
     <i class="bi bi-patch-check-fill" aria-hidden="true"></i>
@@ -23,7 +23,6 @@
         <section class="cw-panel h-100">
             <div class="cw-panel-head"><h2>Product</h2>{{ validity(passport.validity) }}</div>
             <dl class="row cw-details mb-0">
-                <dt class="col-sm-5">Passport ID</dt><dd class="col-sm-7 cw-mono">{{ passport.passport_code }}</dd>
                 <dt class="col-sm-5">Product name</dt><dd class="col-sm-7">{{ passport.product_name }}</dd>
                 <dt class="col-sm-5">Product code</dt><dd class="col-sm-7 cw-mono">{{ passport.product_code }}</dd>
                 <dt class="col-sm-5">Category</dt><dd class="col-sm-7">{{ passport.category }}</dd>
@@ -35,25 +34,16 @@
     </div>
     <div class="col-lg-6">
         <section class="cw-panel h-100">
-            <div class="cw-panel-head"><h2>Batch and manufacturer</h2></div>
+            <div class="cw-panel-head"><h2>Batch</h2></div>
             <dl class="row cw-details mb-0">
                 <dt class="col-sm-5">Batch number</dt><dd class="col-sm-7 cw-mono">{{ passport.batch_code }}</dd>
                 <dt class="col-sm-5">Manufacturer</dt><dd class="col-sm-7">{{ passport.manufacturer_name }}<span class="cw-cell-sub cw-prewrap">{{ passport.manufacturer_address }}</span></dd>
                 <dt class="col-sm-5">Manufacturing date</dt><dd class="col-sm-7">{{ passport.manufacturing_date.strftime('%d %b %Y') }}</dd>
                 <dt class="col-sm-5">Expiry date</dt><dd class="col-sm-7">{{ passport.expiry_date.strftime('%d %b %Y') if passport.expiry_date else 'Not applicable' }}</dd>
                 <dt class="col-sm-5">Quantity produced</dt><dd class="col-sm-7">{{ passport.quantity_produced|qty }} {{ passport.quantity_unit }}</dd>
-                {% if passport.production_started_at %}<dt class="col-sm-5">Production</dt><dd class="col-sm-7">{{ passport.production_started_at.strftime('%d %b %Y') }} to {{ passport.manufactured_at.strftime('%d %b %Y') }}</dd>{% endif %}
-                <dt class="col-sm-5">Formulation</dt><dd class="col-sm-7">Version {{ passport.formulation_version }}</dd>
+                <dt class="col-sm-5">Batch status</dt><dd class="col-sm-7"><span class="cw-status cw-status-qc-passed"><i class="bi bi-patch-check" aria-hidden="true"></i> Quality approved</span>{% if passport.approved_at %} <span class="cw-cell-sub">{{ passport.approved_at.strftime('%d %b %Y') }}</span>{% endif %}</dd>
+                <dt class="col-sm-5">QR passport</dt><dd class="col-sm-7 cw-mono">{{ passport.passport_code }}</dd>
             </dl>
         </section>
     </div>
 </div>
-
-<section class="cw-panel cw-panel-flush mt-3">
-    <div class="cw-panel-head cw-panel-head-pad">
-        <h2>Quality test results</h2>
-        <span class="cw-status cw-status-qc-passed"><i class="bi bi-patch-check" aria-hidden="true"></i> Quality approved</span>
-    </div>
-    <p class="cw-panel-note cw-note-pad">Test {{ passport.test_code }}, {{ passport.test_date.strftime('%d %b %Y') }}, by {{ passport.tested_by_name }}. Approved {{ passport.approved_at.strftime('%d %b %Y, %H:%M') }}.</p>
-    {{ results_table(rows, show_method=True) }}
-</section>

@@ -261,3 +261,96 @@ def fmt_money(value):
     if value is None:
         return ""
     return f"₹{Decimal(value):,.2f}"
+
+
+# --- Product search filters (stock status and price range) ------------------------------------
+LOW_STOCK_PACKS = 5  # "Low stock": 1 to 5 packs free
+STOCK_FILTERS = {"in": "In stock", "low": "Low stock (5 packs or fewer)", "out": "Out of stock"}
+
+
+def stock_state(free):
+    free = int(free or 0)
+    if free <= 0:
+        return "out"
+    return "low" if free <= LOW_STOCK_PACKS else "in"
+
+
+def product_filters(source, allowed=tuple(STOCK_FILTERS)):
+    """Stock status and price range from the query string. Invalid values are
+    dropped, with a message for the page."""
+    stock = (source.get("stock") or "").strip()
+    stock = stock if stock in allowed else ""
+    values, problems = {}, []
+    for key, label in (("min_price", "Minimum price"), ("max_price", "Maximum price")):
+        raw = (source.get(key) or "").strip()
+        value, problem = (None, None)
+        if raw:
+            value, problem = parse_number(raw, label, places=PRICE_PLACES, maximum=MAX_PRICE)
+        values[key] = value
+        if problem:
+            problems.append(problem)
+    if values["min_price"] is not None and values["max_price"] is not None \
+            and values["min_price"] > values["max_price"]:
+        problems.append("The minimum price is higher than the maximum price.")
+        values["max_price"] = None
+    return {"stock": stock, "min_price": values["min_price"], "max_price": values["max_price"],
+            "problems": problems, "options": {k: STOCK_FILTERS[k] for k in allowed},
+            "active": bool(stock or values["min_price"] is not None
+                           or values["max_price"] is not None)}
+
+
+def keep(rows, filters, *, free_key, price_key, low_price_key=None):
+    """Rows matching the stock and price filters. A row priced as a range
+    (low_price_key .. price_key) matches when the range overlaps the filter."""
+    low_key = low_price_key or price_key
+    result = []
+    for row in rows:
+        if filters["stock"] and stock_state(row.get(free_key)) != filters["stock"]:
+            continue
+        high, low = row.get(price_key), row.get(low_key)
+        if filters["min_price"] is not None and (high is None or high < filters["min_price"]):
+            continue
+        if filters["max_price"] is not None and (low is None or low > filters["max_price"]):
+            continue
+        result.append(row)
+    return result
+
+
+# --- Batch expiry ----------------------------------------------------------------------------
+EXPIRY_LABELS = {"normal": "Normal", "soon": "Expiring soon", "expired": "Expired"}
+
+
+def expiry_state(expiry_date, today=None):
+    """'expired', 'soon' (within EXPIRY_WARNING_DAYS), 'normal', or None when no date is set."""
+    from datetime import date, timedelta
+
+    from flask import current_app
+
+    if expiry_date is None:
+        return None
+    today = today or date.today()
+    if expiry_date < today:
+        return "expired"
+    warning = int(current_app.config.get("EXPIRY_WARNING_DAYS", 30))
+    return "soon" if expiry_date <= today + timedelta(days=warning) else "normal"
+
+
+def expiry_filter(source):
+    value = (source.get("expiry") or "").strip()
+    return value if value in EXPIRY_LABELS else ""
+
+
+def keep_expiry(rows, state, key="expiry_date"):
+    return [r for r in rows if expiry_state(r.get(key)) == state] if state else rows
+
+
+def expiry_counts(rows, key="expiry_date", stock_key=None):
+    """How many rows (with stock left, if stock_key is given) are expiring soon / expired."""
+    counts = {"soon": 0, "expired": 0}
+    for row in rows:
+        if stock_key and not int(row.get(stock_key) or 0):
+            continue
+        state = expiry_state(row.get(key))
+        if state in counts:
+            counts[state] += 1
+    return counts

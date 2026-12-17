@@ -20,6 +20,8 @@ DASHBOARDS = {
     "ADMIN": "/dashboard/admin",
 }
 BUSINESS_ROLES = ["MANUFACTURER", "DISTRIBUTOR", "DEALER"]
+# Shown on screen: DISTRIBUTOR is the Dealer and DEALER the Customer.
+ROLE_NAMES = {"MANUFACTURER": "Manufacturer", "DISTRIBUTOR": "Dealer", "DEALER": "Customer"}
 
 
 # --- 1-3. Registration ---------------------------------------------------------
@@ -68,7 +70,7 @@ def test_login_redirects_to_own_dashboard(actions, client, role):
     assert page.status_code == 200
     assert b"Welcome, ABC Paint Industries!" in page.data
     assert b"Asha Rao" in page.data
-    assert f"Your Role: <strong>{role.title()}</strong>.".encode() in page.data
+    assert f"Your Role: <strong>{ROLE_NAMES[role]}</strong>.".encode() in page.data
     assert b"You have successfully logged into CoatWise." in page.data
     assert b"Logout" in page.data
 
@@ -305,7 +307,7 @@ def test_admin_assigns_only_business_roles(actions, client):
     response = client.post(
         f"/admin/users/{user_id}/role", data={"role": "ADMIN"}, follow_redirects=True
     )
-    assert b"Only Manufacturer, Distributor or Dealer can be assigned." in response.data
+    assert b"Only Manufacturer, Dealer or Customer can be assigned." in response.data
     assert actions.user("dealer@example.com")["role"] == "DISTRIBUTOR"
 
     # Admin accounts cannot be changed through user management.

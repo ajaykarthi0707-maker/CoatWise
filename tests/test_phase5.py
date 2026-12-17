@@ -525,9 +525,10 @@ def test_public_verification_page(app, client, maker):
     page = visitor.get(f"/verify/{passport['verify_token']}")
     html = page.get_data(as_text=True)
     assert page.status_code == 200
+    # Stage 5: the QR opens simple batch information (no test result table).
     for text in ("Genuine and valid", passport["passport_code"], "Premium Interior Emulsion",
-                 "PIE-001", batch["batch_code"], "ABC Paint Industries", "Quality test results",
-                 "Viscosity", "90 – 110 KU", "Within limits", "Quality approved"):
+                 "PIE-001", batch["batch_code"], "ABC Paint Industries", "Manufacturing date",
+                 "Quantity produced", "Quality approved"):
         assert text in html, text
     # Costs, suppliers and the recipe stay private.
     for secret in ("₹", "Titanium Dioxide", "RM-TIO2", "Supplier"):
@@ -567,7 +568,7 @@ def test_distributors_and_dealers_can_verify_passports(app, actions, client, mak
 
     html = viewer.get(f"/passports/{code}").get_data(as_text=True)
     for text in ("Genuine and valid", batch["batch_code"], "ABC Paint Industries",
-                 "Quality test results", "Read-only"):
+                 "Quality approved", "Read-only"):
         assert text in html, text
     assert "Revoke passport" not in html and "verify/" not in html
 
@@ -683,7 +684,8 @@ def test_admin_has_read_only_access(app, actions, client, maker):
     assert "Read-only view" in detail and "Submit final result" not in detail
     assert admin.get(f"/passports/{code}").status_code == 200
     assert admin.get(f"/manufacturer/passports/{code}/qr.svg").status_code == 200
-    assert "/admin/quality" in admin.get("/dashboard/admin").get_data(as_text=True)
+    # The admin quality page left the menu but still opens, read-only.
+    assert admin.get("/admin/quality").status_code == 200
 
     writes = [admin.post("/api/quality/parameters", json={}),
               admin.post(f"/api/quality/tests/{test['id']}/submit", json={}),
@@ -764,7 +766,10 @@ def test_quality_workflow_through_the_pages(app, client, maker):
 
 def test_navigation_links_reach_the_new_modules(app, actions, client, maker):
     html = client.get("/dashboard/manufacturer").get_data(as_text=True)
-    assert 'href="/manufacturer/quality-control"' in html and 'href="/manufacturer/passports"' in html
+    assert 'href="/manufacturer/passports"' in html and "QR Paint Passport" in html
+    # Quality approval is a sub-link of the QR Paint Passport module.
+    assert 'href="/manufacturer/quality-control"' in client.get(
+        "/manufacturer/passports").get_data(as_text=True)
     for role, path in (("DISTRIBUTOR", "/distributor/paint-passport"),
                        ("DEALER", "/dealer/paint-passport")):
         other = app.test_client()

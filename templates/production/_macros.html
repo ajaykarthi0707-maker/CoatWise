@@ -1,7 +1,8 @@
 {# Shared pieces of the Phase 4 production, inventory and cost pages. #}
 
 {% macro batch_status(status) %}
-{% set labels = {'DRAFT': 'Draft', 'PLANNED': 'Planned', 'IN_PROGRESS': 'In progress', 'COMPLETED': 'Completed', 'CANCELLED': 'Cancelled'} %}
+{# A draft (created before the simplification) is shown simply as Planned. #}
+{% set labels = {'DRAFT': 'Planned', 'PLANNED': 'Planned', 'IN_PROGRESS': 'In progress', 'COMPLETED': 'Completed', 'CANCELLED': 'Cancelled'} %}
 <span class="cw-status cw-status-batch-{{ status|lower }}">{{ labels.get(status, status) }}</span>
 {% endmacro %}
 

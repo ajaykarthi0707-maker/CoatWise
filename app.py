@@ -5,6 +5,7 @@ Phase 2: role-based dashboards, admin user management and user profiles.
 Phase 3: product, formulation and raw material management (+ REST API).
 Phase 4: production, inventory and cost management (+ REST API).
 Phase 5: quality control and Digital Product Passports (+ REST API).
+Phase 6: order management, stock reservation and dispatch (+ REST API).
 
 Run:            flask --app app run --debug
 Create tables:  flask --app app init-db
@@ -18,7 +19,7 @@ from flask_wtf.csrf import CSRFError, CSRFProtect
 from werkzeug.security import generate_password_hash
 
 from config import Config
-from modules.catalog_common import fmt_money, fmt_quantity
+from modules.catalog_common import expiry_state, fmt_money, fmt_quantity, stock_state
 from modules.quality import fmt_measure
 from database import db
 from modules.authentication import auth_bp, login_manager
@@ -31,11 +32,16 @@ from modules.role_management import (
     role_label,
 )
 from modules.costs import costs_bp
+from modules.data_reset import data_reset_bp
 from modules.formulations import formulations_bp
 from modules.inventory import inventory_bp
 from modules.manufacturer_api import api_bp
 from modules.manufacturing_overview import manufacturing_overview_bp
+from modules.order_views import orders_bp
+from modules.orders_api import orders_api_bp
 from modules.passports import passports_bp
+from modules.payment_views import payments_bp
+from modules.returns import returns_bp
 from modules.production import production_bp
 from modules.production_api import production_api_bp
 from modules.products import products_bp
@@ -44,8 +50,13 @@ from modules.quality import quality_bp
 from modules.quality_api import quality_api_bp
 from modules.quality_overview import quality_overview_bp
 from modules.raw_materials import raw_materials_bp
+from modules.report_views import reports_bp
 from modules.user_management import pending_count, user_management_bp
-from modules.workspace import sidebar_nav, workspace_bp
+from modules import reviews
+from modules.notifications import bell as notification_bell, notifications_bp
+from modules.reviews import reviews_bp
+from modules.support import open_count as open_support_tickets, support_bp
+from modules.workspace import sidebar_nav
 
 csrf = CSRFProtect()
 
@@ -72,7 +83,6 @@ def create_app(test_config=None):
     app.register_blueprint(dashboards_bp)
     app.register_blueprint(user_management_bp)
     app.register_blueprint(profile_bp)
-    app.register_blueprint(workspace_bp)
     app.register_blueprint(products_bp)
     app.register_blueprint(raw_materials_bp)
     app.register_blueprint(formulations_bp)
@@ -86,13 +96,30 @@ def create_app(test_config=None):
     app.register_blueprint(passports_bp)
     app.register_blueprint(quality_overview_bp)
     app.register_blueprint(quality_api_bp)
+    app.register_blueprint(orders_bp)
+    app.register_blueprint(orders_api_bp)
+    app.register_blueprint(data_reset_bp)
+    app.register_blueprint(reports_bp)
+    app.register_blueprint(payments_bp)
+    app.register_blueprint(returns_bp)
+    app.register_blueprint(notifications_bp)
+    app.register_blueprint(reviews_bp)
+    app.register_blueprint(support_bp)
 
     app.jinja_env.filters["role_label"] = role_label
     app.jinja_env.filters["qty"] = fmt_quantity
     app.jinja_env.filters["money"] = fmt_money
     app.jinja_env.filters["measure"] = fmt_measure
     app.jinja_env.globals["sidebar_nav"] = sidebar_nav
+    app.jinja_env.globals["stock_state"] = stock_state
+    app.jinja_env.globals["expiry_state"] = expiry_state
     app.jinja_env.globals["pending_approvals"] = pending_count
+    app.jinja_env.globals["notification_bell"] = notification_bell
+    app.jinja_env.globals["open_support_tickets"] = open_support_tickets
+    app.jinja_env.globals["ratings_for"] = reviews.ratings_for
+    app.jinja_env.globals["rating_of"] = reviews.rating_of
+    app.jinja_env.globals["reviews_of"] = reviews.reviews_of
+    app.jinja_env.globals["reviewed_products"] = reviews.reviewed_products
 
     @app.context_processor
     def inject_globals():
@@ -204,7 +231,11 @@ def _register_commands(app):
 
         click.echo(f"Adding demo data to '{app.config['DB_NAME']}'...")
         try:
-            demo_data.seed(demo_data.demo_client_factory(app), log=click.echo)
+            if demo_data.demo_user_ids() and not demo_data.has_orders():
+                # Demo data from before Phase 6: add only its orders.
+                demo_data.seed_orders(demo_data.demo_client_factory(app), log=click.echo)
+            else:
+                demo_data.seed(demo_data.demo_client_factory(app), log=click.echo)
         except demo_data.DemoError as exc:
             raise click.ClickException(str(exc)) from exc
         click.echo("Demo data is ready. Sign in with:")
@@ -218,6 +249,25 @@ def _register_commands(app):
 
         if not demo_data.remove(log=click.echo):
             click.echo("There are no demo accounts.")
+
+    @app.cli.command("restore-backup")
+    @click.argument("backup_file", type=click.Path(exists=True, dir_okay=False))
+    @click.option("--business-only", is_flag=True,
+                  help="Restore only business data; keep today's accounts, sign-in "
+                       "records and activity history.")
+    @click.confirmation_option(
+        prompt="This replaces the current data with the backup. Continue?"
+    )
+    def restore_backup_command(backup_file, business_only):
+        """Restore the data from a backup taken by Reset Business Data."""
+        from modules import data_reset
+
+        try:
+            tables = data_reset.business_tables() if business_only else None
+            restored = data_reset.restore_backup(backup_file, tables)
+        except data_reset.BackupError as exc:
+            raise click.ClickException(str(exc)) from exc
+        click.echo(f"Restored {sum(restored.values())} records in {len(restored)} tables.")
 
     @app.cli.command("create-admin")
     @click.option("--full-name", prompt="Full name")

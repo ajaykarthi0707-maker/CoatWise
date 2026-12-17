@@ -1,56 +1,93 @@
 {# Body shared by the Manufacturer, Distributor and Dealer dashboards.
-   Expects: stats, connection, sections, activities #}
-{% from "dashboards/_macros.html" import stat_card, activity_list, profile_details %}
+   Expects: stats (four key figures), recent (short recent lists), sections (the
+   role's modules) and, for the manufacturer, low_stock (materials at or below
+   their minimum). #}
+{% from "dashboards/_macros.html" import stat_card %}
+{% from "production/_macros.html" import batch_status %}
+{% from "orders/_macros.html" import order_status %}
 
-<section class="cw-tiles" aria-label="Summary">
+<section class="cw-tiles" aria-label="Key figures">
     {% for stat in stats %}
-    {{ stat_card(stat.label, stat.value, stat.icon, tone=stat.tone or '', href=stat.href, note=stat.note) }}
+    {{ stat_card(stat.label, stat.value, stat.icon, tone=stat.tone, href=stat.href, note=stat.note) }}
     {% endfor %}
-    {{ stat_card('Account status', current_user.account_status|title, 'patch-check', tone='approved',
-                 note='Registered ' ~ current_user.created_at.strftime('%d %b %Y')) }}
 </section>
 
-<div class="row g-3">
-    <div class="col-xl-7">
-        <section class="cw-panel h-100">
-            <div class="cw-panel-head">
-                <h2>{{ current_user.role_label }} profile &amp; company</h2>
-                <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('profile.view') }}">
-                    <i class="bi bi-person-circle" aria-hidden="true"></i> View profile
-                </a>
-            </div>
-            {{ profile_details(current_user) }}
-        </section>
-    </div>
-    <div class="col-xl-5 d-flex flex-column">
-        {% if connection %}
-        <section class="cw-panel">
-            <div class="cw-panel-head"><h2>{{ connection[0] }}</h2></div>
-            <p class="cw-empty cw-empty-sm">
-                <i class="bi bi-{{ connection[1] }}" aria-hidden="true"></i>
-                Not connected yet. Connections open in a later phase.
-            </p>
-        </section>
-        {% endif %}
-        <section class="cw-panel flex-grow-1">
-            <div class="cw-panel-head"><h2>Recent activity</h2></div>
-            {{ activity_list(activities) }}
-        </section>
-    </div>
+{% if low_stock %}
+<div class="alert alert-warning cw-alert" role="status">
+    <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
+    Low stock:
+    {% for m in low_stock %}<a class="cw-link" href="{{ url_for('raw_materials.detail', material_id=m.id) }}">{{ m.material_name }}</a> ({{ m.current_stock|qty }} / min {{ m.minimum_stock|qty }} {{ m.unit }}){{ ', ' if not loop.last }}{% endfor %}.
+    <a class="cw-link" href="{{ url_for('raw_materials.index', stock='low') }}">View all</a>
 </div>
+{% endif %}
+
+{% if recent %}
+<div class="row g-3">
+    {% for panel in recent %}
+    <div class="{{ 'col-xl-6' if recent|length > 1 else 'col-12' }}">
+        <section class="cw-panel cw-panel-flush h-100">
+            <div class="cw-panel-head cw-panel-head-pad"><h2>{{ panel.title }}</h2><a class="cw-link cw-cell-small" href="{{ panel.url }}">View all</a></div>
+            {% if not panel.rows %}
+            <p class="cw-empty cw-empty-sm">Nothing yet.</p>
+            {% elif panel.kind == 'batches' %}
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead><tr><th>Batch</th><th>Product</th><th class="text-end">Quantity</th><th>Status</th></tr></thead>
+                    <tbody>
+                        {% for b in panel.rows %}
+                        <tr>
+                            <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('production.detail', batch_id=b.id) }}">{{ b.batch_code }}</a></td>
+                            <td>{{ b.product_name }}</td>
+                            <td class="text-end text-nowrap">{{ (b.actual_quantity if b.actual_quantity is not none else b.planned_quantity)|qty }} {{ b.unit }}</td>
+                            <td>{{ batch_status(b.status) }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% elif panel.kind == 'orders' %}
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead><tr><th>Order</th><th>{{ 'Buyer' if panel.perspective == 'supplier' else 'Seller' }}</th><th class="text-end">Total</th><th>Status</th></tr></thead>
+                    <tbody>
+                        {% for o in panel.rows %}
+                        <tr>
+                            <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('orders.detail', number=o.order_number) }}">{{ o.order_number }}</a></td>
+                            <td>{{ o.buyer_name if panel.perspective == 'supplier' else o.supplier_name }}</td>
+                            <td class="text-end text-nowrap">{{ o.total_amount|money }}</td>
+                            <td>{{ order_status(o.status) }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <ul class="cw-activity cw-note-pad">
+                {% for a in panel.rows %}
+                <li>
+                    <span class="cw-activity-icon"><i class="bi bi-receipt" aria-hidden="true"></i></span>
+                    <span class="cw-activity-body">
+                        <span class="cw-activity-label"><a class="cw-link cw-mono" href="{{ url_for('orders.detail', number=a.order_number) }}">{{ a.order_number }}</a> {{ 'to a manufacturer' if a.order_type == 'DISTRIBUTOR_PURCHASE' else 'from a customer' }}: {{ order_status(a.status) }}</span>
+                        <time datetime="{{ a.created_at.isoformat() }}">{{ a.created_at.strftime('%d %b %Y, %H:%M') }}{% if a.performed_by_company %} &middot; {{ a.performed_by_company }}{% endif %}</time>
+                    </span>
+                </li>
+                {% endfor %}
+            </ul>
+            {% endif %}
+        </section>
+    </div>
+    {% endfor %}
+</div>
+{% endif %}
 
 <section class="cw-panel cw-panel-plain">
-    <div class="cw-panel-head">
-        <h2>Quick access</h2>
-        {% if has_placeholders %}<span class="cw-panel-hint">Modules marked "Coming soon" are placeholders until their phase is built.</span>{% endif %}
-    </div>
+    <div class="cw-panel-head"><h2>Your modules</h2></div>
     <div class="cw-quick-grid">
         {% for section in sections %}
         <a class="cw-quick" href="{{ section.url }}">
             <span class="cw-quick-icon"><i class="bi bi-{{ section.icon }}" aria-hidden="true"></i></span>
             <span class="cw-quick-title">{{ section.title }}</span>
             <span class="cw-quick-summary">{{ section.summary }}</span>
-            {% if section.placeholder %}<span class="cw-quick-tag">Coming soon</span>{% endif %}
         </a>
         {% endfor %}
     </div>

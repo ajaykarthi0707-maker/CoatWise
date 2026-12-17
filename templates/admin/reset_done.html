@@ -1,0 +1,38 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% block title %}Business Data Reset Complete{% endblock %}
+{% block content %}
+{{ page_head('Business Data Reset Complete', url_for('dashboards.admin_dashboard'), 'Admin dashboard',
+             'CoatWise is ready for new manufacturers, dealers, customers, materials, products, batches and orders.') }}
+
+<div class="row g-3">
+    <div class="col-lg-7">
+        <section class="cw-panel cw-panel-flush">
+            <div class="cw-panel-head cw-panel-head-pad"><h2>Records deleted</h2><span class="cw-panel-hint">{{ result.rows }} records</span></div>
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead><tr><th>Table</th><th class="text-end">Deleted</th></tr></thead>
+                    <tbody>
+                        {% for table, count in result.tables|dictsort %}
+                        <tr><td class="cw-mono">{{ table }}</td><td class="text-end">{{ count }}</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+    <div class="col-lg-5">
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Accounts</h2></div>
+            <p>{% if delete_accounts %}{{ result.accounts }} business accounts were deleted.{% else %}Business accounts were kept; their records are empty.{% endif %}
+               Administrator accounts: {{ accounts.get('ADMIN', 0) }}.</p>
+            {% if backup %}
+            <p class="mb-2">Backup: <span class="cw-mono">{{ backup.filename }}</span></p>
+            <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('data_reset.download', filename=backup.filename) }}"><i class="bi bi-download" aria-hidden="true"></i> Download backup</a>
+            {% else %}
+            <p class="mb-0">No backup was taken.</p>
+            {% endif %}
+        </section>
+    </div>
+</div>
+{% endblock %}

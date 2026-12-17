@@ -60,12 +60,33 @@
         });
     });
 
-    // --- Admin: confirm destructive actions, auto-submit role changes -----------
+    // --- Confirm destructive actions, auto-submit role changes --------------------
+    // A CoatWise dialog (ui.js) replaces the browser's confirm box; the button then
+    // submits its form exactly as before.
+    function ask(options) {
+        return window.CW && window.CW.confirm ? window.CW.confirm(options)
+            : Promise.resolve(window.confirm(options.message));
+    }
+
     document.querySelectorAll("[data-confirm]").forEach(function (button) {
         button.addEventListener("click", function (event) {
-            if (!window.confirm(button.dataset.confirm)) {
-                event.preventDefault();
+            if (button.dataset.cwConfirmed) {
+                delete button.dataset.cwConfirmed;
+                return;
             }
+            event.preventDefault();
+            var label = (button.textContent || "").trim() || "Confirm";
+            ask({
+                title: button.dataset.confirmTitle || "Please confirm",
+                message: button.dataset.confirm,
+                confirmText: label,
+                danger: /delete|reject|deactivate|reset|remove|revoke|cancel/i.test(label)
+            }).then(function (ok) {
+                if (ok) {
+                    button.dataset.cwConfirmed = "1";
+                    button.click();
+                }
+            });
         });
     });
 
@@ -73,11 +94,17 @@
         var original = select.value;
         select.addEventListener("change", function () {
             var label = select.options[select.selectedIndex].text;
-            if (window.confirm("Change this user's role to " + label + "?")) {
-                select.form.submit();
-            } else {
-                select.value = original;
-            }
+            ask({
+                title: "Change role",
+                message: "Change this user's role to " + label + "?",
+                confirmText: "Change role"
+            }).then(function (ok) {
+                if (ok) {
+                    select.form.submit();
+                } else {
+                    select.value = original;
+                }
+            });
         });
     });
 })();

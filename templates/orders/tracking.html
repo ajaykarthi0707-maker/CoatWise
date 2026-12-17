@@ -1,0 +1,23 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "orders/_macros.html" import order_status, tracking %}
+{% block title %}Track Orders{% endblock %}
+{% block content %}
+{{ page_head('Track Orders', url_for('dashboards.my_dashboard'), 'Dashboard', 'Where each of your orders is now: Pending, Confirmed, Dispatched, Delivered.') }}
+
+{% for o in orders_list %}
+<section class="cw-panel">
+    <div class="cw-panel-head">
+        <h2><a class="cw-link cw-mono" href="{{ url_for('orders.detail', number=o.order_number) }}">{{ o.order_number }}</a></h2>
+        {{ order_status(o.status, True) }}
+    </div>
+    <p class="cw-panel-note">{{ o.item_summary }} &middot; {{ o.pack_count }} pack(s) &middot; {{ o.total_amount|money }} &middot; from {{ o.supplier_name }} &middot; ordered {{ o.created_at.strftime('%d %b %Y') }}</p>
+    {{ tracking(o.steps, o) }}
+</section>
+{% else %}
+<section class="cw-panel">
+    <div class="cw-empty"><i class="bi bi-truck" aria-hidden="true"></i> You have no orders to track yet.
+        <div class="mt-3"><a class="btn cw-btn-primary btn-sm" href="{{ url_for('orders.dealer_products') }}">Browse products</a></div></div>
+</section>
+{% endfor %}
+{% endblock %}

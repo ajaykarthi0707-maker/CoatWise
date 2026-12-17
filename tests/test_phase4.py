@@ -146,7 +146,7 @@ def test_create_batch_through_the_page_with_preview(app, client, maker):
     html = preview.get_data(as_text=True)
     assert preview.status_code == 200
     assert "Required raw materials for 200 L" in html
-    assert "Short by 15 kg" in html and "Some materials are short" in html
+    assert "Short by 15 kg" in html and "Not enough raw material" in html
     assert q1(app, "SELECT COUNT(*) AS n FROM production_batches")["n"] == 0  # nothing saved
 
     response = client.post("/manufacturer/production/new", data={**form, "action": "draft"})
@@ -155,7 +155,7 @@ def test_create_batch_through_the_page_with_preview(app, client, maker):
     assert row["status"] == "DRAFT" and row["notes"] == "Rush order"
     assert str(row["planned_start_date"]) == "2026-12-20"
     html = client.get(response.headers["Location"]).get_data(as_text=True)
-    assert row["batch_code"] in html and "Insufficient raw material stock" in html
+    assert row["batch_code"] in html and "Not enough raw material" in html
 
 
 @pytest.mark.parametrize("change, field", [
@@ -762,8 +762,8 @@ def test_expense_page_and_dashboard_cost_figures(app, client, maker):
                        data={"category": "LABOUR", "amount": "-1"}).status_code == 400
     stats = client.get("/api/dashboard/stats").get_json()["data"]
     assert stats["costs"]["total_production_cost"] == 9500.0
-    html = client.get("/dashboard/manufacturer").get_data(as_text=True)
-    assert "₹9,500.00" in html
+    # Cost figures left the dashboard; the cost pages still show them.
+    assert "₹9,500.00" in client.get("/manufacturer/costs/reports").get_data(as_text=True)
 
 
 # =========================================================================================
@@ -781,15 +781,15 @@ def test_dashboard_shows_production_figures_and_charts(app, client, maker):
     def tile(label):
         return html.split(label)[1].split('<span class="cw-tile-value">')[1].split("<")[0]
 
-    assert tile("Total Production Batches") == "3"
-    assert tile("Completed Batches") == "1"
-    assert tile("Ongoing Batches") == "1"
-    assert tile("Finished Goods Stock") == "5"
-    assert tile("Total Raw Material Stock") == "490 kg + 5780 L"  # kg and L never added together
-    for title in ("Monthly production", "Product-wise production", "Raw material consumption",
-                  "Production cost analysis", "Finished goods inventory"):
-        assert title in html, title
-    assert "chart.umd.min.js" in html and "data-chart-values" in html
+    assert tile("Batches in progress") == "1"
+    assert "1 completed in total" in html
+    assert tile("Finished paint stock") == "5"
+    # The charts left the dashboard (Reports has them); their API still answers.
+    assert "chart.umd.min.js" not in html and "data-chart-values" not in html
+    stock = client.get("/api/dashboard/stats").get_json()["data"]["inventory"]
+    # kg and L are never added together.
+    assert stock["raw_material_stock"] == [{"unit": "kg", "quantity": 490.0},
+                                           {"unit": "L", "quantity": 5780.0}]
 
     charts = client.get("/api/dashboard/charts").get_json()["data"]
     assert charts["monthly"]["values"][-1] == 1
@@ -804,7 +804,6 @@ def test_phase4_pages_render_with_empty_states(client, maker):
     for path, text in (
         ("/manufacturer/production", "No production batches have been created yet."),
         ("/manufacturer/production/new", "Add an active product with an active formulation first."),
-        ("/manufacturer/inventory", "Finished goods appear here when a production batch is completed."),
         ("/manufacturer/inventory/raw-materials", "You have not added any raw materials yet."),
         ("/manufacturer/inventory/finished-goods", "No finished goods yet."),
         ("/manufacturer/inventory/movements", "No stock movements recorded"),
@@ -814,9 +813,17 @@ def test_phase4_pages_render_with_empty_states(client, maker):
         page = client.get(path)
         assert page.status_code == 200, path
         assert text in page.get_data(as_text=True), path
+    # Inventory opens on its first tab.
+    response = client.get("/manufacturer/inventory")
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith("/manufacturer/inventory/raw-materials")
     html = client.get("/dashboard/manufacturer").get_data(as_text=True)
-    for path in ("/manufacturer/production", "/manufacturer/inventory", "/manufacturer/costs"):
+    for path in ("/manufacturer/production", "/manufacturer/inventory"):
         assert f'href="{path}"' in html
+    # Stage 5: Costs left the Production menu; its pages still open.
+    assert 'href="/manufacturer/costs"' not in client.get("/manufacturer/production").get_data(
+        as_text=True)
+    assert client.get("/manufacturer/costs").status_code == 200
 
 
 # =========================================================================================

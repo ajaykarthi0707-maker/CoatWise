@@ -1,0 +1,57 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "payments/_macros.html" import payment_badge, refund_badge, amounts_table, demo_badge %}
+{% block title %}Payment for {{ order.order_number }}{% endblock %}
+{% block content %}
+{% call page_head('Payment', url_for('orders.detail', number=order.order_number), 'Order ' ~ order.order_number,
+                  flow_label ~ ' · pay ' ~ order.supplier_name ~ ' for order ' ~ order.order_number) %}
+    {{ demo_badge() }}
+{% endcall %}
+
+<div class="alert alert-warning cw-alert cw-demo-alert" role="note"><i class="bi bi-cone-striped" aria-hidden="true"></i>
+    <span><strong>DEMO / SIMULATED payments.</strong> No payment gateway is connected and no real money is charged.
+    You will not be asked for card, UPI or bank details.</span></div>
+
+<div class="row g-3">
+    <div class="col-xl-8">
+        <section class="cw-panel cw-panel-flush">
+            <div class="cw-panel-head cw-panel-head-pad"><h2>Order {{ order.order_number }}</h2>
+                <span class="cw-panel-hint">{{ order.pack_count }} pack(s) · placed {{ order.created_at.strftime('%d %b %Y') }}</span></div>
+            {{ amounts_table(items, amounts) }}
+        </section>
+    </div>
+    <div class="col-xl-4">
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Pay now</h2></div>
+            <dl class="row cw-details">
+                <dt class="col-6">Order ID</dt><dd class="col-6 cw-mono">{{ order.order_number }}</dd>
+                <dt class="col-6">Paying to</dt><dd class="col-6">{{ order.supplier_name }}</dd>
+                <dt class="col-6">Amount payable</dt><dd class="col-6"><strong>{{ amounts.total|money }}</strong></dd>
+                <dt class="col-6">Payment status</dt><dd class="col-6"><span class="cw-status cw-status-{{ {'PAID': 'approved', 'FAILED': 'rejected', 'REFUND_REQUESTED': 'pending', 'REFUNDED': 'inactive'}.get(payment_state, 'pending') }}">{{ order_payment_labels[payment_state] }}</span></dd>
+            </dl>
+            {% if problem %}
+            <p class="cw-panel-note"><i class="bi bi-info-circle" aria-hidden="true"></i> {{ problem }}</p>
+            {% else %}
+            <p class="cw-panel-note">Opens the demo checkout, where you choose a successful, failed or cancelled payment.</p>
+            <form method="post" action="{{ url_for('payments.start', number=order.order_number) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn cw-btn-primary w-100" data-loading><i class="bi bi-credit-card" aria-hidden="true"></i> Pay now · {{ amounts.total|money }}</button>
+            </form>
+            {% endif %}
+        </section>
+        {% if attempts %}
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Payment attempts</h2></div>
+            <ul class="list-unstyled mb-0 cw-attempts">
+                {% for a in attempts %}
+                <li class="d-flex justify-content-between align-items-center gap-2 py-1">
+                    <a class="cw-link cw-mono" href="{{ url_for('payments.status', transaction_id=a.transaction_id) }}">{{ a.transaction_id }}</a>
+                    <span>{{ payment_badge(a.status, labels) }} {{ refund_badge(a.refund_status, refund_labels) }}</span>
+                </li>
+                {% endfor %}
+            </ul>
+        </section>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

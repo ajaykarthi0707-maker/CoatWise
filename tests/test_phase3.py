@@ -331,13 +331,16 @@ def test_update_raw_material(app, client, maker):
     assert response.status_code == 400
     assert "current_stock" in response.get_json()["error"]["fields"]
 
-    # Page form + activate / deactivate.
+    # Page form + activate / deactivate. The web form saves the details but never
+    # the stock figure: stock changes through purchases, adjustments and production.
     client.post(f"/manufacturer/raw-materials/{material['id']}/edit",
-                data=material_payload(current_stock="10", status="ACTIVE"))
+                data=material_payload(current_stock="10", unit_price="250", status="ACTIVE"))
     client.post(f"/manufacturer/raw-materials/{material['id']}/status", data={"status": "INACTIVE"})
     with app.app_context():
-        row = db.query_one("SELECT current_stock, status FROM raw_materials WHERE id = %s", (material["id"],))
-    assert row["current_stock"] == Decimal("10.000") and row["status"] == "INACTIVE"
+        row = db.query_one("SELECT current_stock, unit_price, status FROM raw_materials "
+                           "WHERE id = %s", (material["id"],))
+    assert row["current_stock"] == Decimal("420.250") and row["status"] == "INACTIVE"
+    assert row["unit_price"] == Decimal("250.00")
 
 
 @pytest.mark.parametrize("value, message", [
@@ -451,8 +454,10 @@ def test_create_formulation_with_multiple_ingredients(app, client, maker):
     assert count(app, "formulation_items") == 5
 
     detail = client.get(f"/manufacturer/formulations/{formulation['id']}").get_data(as_text=True)
-    for text in ("Standard batch", "Acrylic Binder", "20000 g", "35 kg", "60 L", "Version history"):
+    for text in ("Standard batch", "Acrylic Binder", "20000 g", "35 kg", "60 L"):
         assert text in detail, text
+    # Versions are kept internally but not shown on the screens.
+    assert "Version history" not in detail and "Version 1" not in detail
 
 
 def test_create_formulation_through_the_page(app, client, maker):
@@ -672,14 +677,14 @@ def test_manufacturer_dashboard_shows_database_figures(client, maker):
     def tile(label):
         return html.split(label)[1].split('<span class="cw-tile-value">')[1].split("<")[0]
 
-    assert tile("Total Products") == "2"
-    assert tile("Active Products") == "1"
-    assert tile("Total Formulations") == "2"
-    assert tile("Total Raw Materials") == "6"
-    assert tile("Low Stock Materials") == "1"
-    assert "Low stock materials" in html and "LOW-1" in html
-    for path in ("/manufacturer/products", "/manufacturer/formulations", "/manufacturer/raw-materials"):
+    # The simplified dashboard keeps one figure from these modules, with an alert.
+    assert tile("Low-stock materials") == "1"
+    assert "Low stock:" in html
+    for path in ("/manufacturer/formulations", "/manufacturer/raw-materials"):
         assert f'href="{path}"' in html
+    # Products sit under Formulations and are linked from its pages.
+    assert 'href="/manufacturer/products"' in client.get("/manufacturer/formulations").get_data(
+        as_text=True)
 
 
 def test_manufacturer_pages_render_with_empty_states(client, maker):

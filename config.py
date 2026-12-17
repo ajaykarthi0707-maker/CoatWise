@@ -53,6 +53,17 @@ class Config:
     WTF_CSRF_ENABLED = True
     WTF_CSRF_TIME_LIMIT = 3600  # seconds
 
+    # --- Batch expiry -----------------------------------------------------------
+    # A completed batch expires this many months after its manufacturing date
+    # (the manufacturer can change the date on the batch page), and shows
+    # "Expiring soon" this many days before. Expired batches are not sold.
+    BATCH_SHELF_LIFE_MONTHS = int(os.environ.get("BATCH_SHELF_LIFE_MONTHS", "24"))
+    EXPIRY_WARNING_DAYS = int(os.environ.get("EXPIRY_WARNING_DAYS", "30"))
+
+    # --- Payments (DEMO / SIMULATED: no gateway, no keys, no real money) ------
+    # GST added on top of the order value on the payment page (percent).
+    PAYMENT_TAX_PERCENT = os.environ.get("PAYMENT_TAX_PERCENT", "18")
+
     # --- Login attempt protection -------------------------------------------
     MAX_LOGIN_ATTEMPTS = int(os.environ.get("MAX_LOGIN_ATTEMPTS", "5"))
     LOGIN_LOCKOUT_MINUTES = int(os.environ.get("LOGIN_LOCKOUT_MINUTES", "15"))

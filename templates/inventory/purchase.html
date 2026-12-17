@@ -1,0 +1,46 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head, invalid, feedback %}
+{% block title %}Record purchase - {{ material.material_name }}{% endblock %}
+{% block content %}
+{{ page_head('Record purchase: ' ~ material.material_name, url_for('raw_materials.detail', material_id=material.id), material.material_name,
+             material.material_code ~ ' · current stock ' ~ (material.current_stock|qty) ~ ' ' ~ material.unit) }}
+<div class="row g-3">
+    <div class="col-xl-6">
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Purchase details</h2></div>
+            <form method="post" class="needs-validation" novalidate>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label for="quantity" class="form-label">Quantity received ({{ material.unit }})</label>
+                        <input type="number" class="form-control {{ invalid(errors, 'quantity') }}" id="quantity" name="quantity" value="{{ form.get('quantity') or '' }}" step="0.001" min="0.001" inputmode="decimal" required>
+                        {{ feedback(errors, 'quantity', 'Enter a quantity greater than zero.') }}
+                    </div>
+                    <div class="col-md-6">
+                        <label for="unit_price" class="form-label">Unit price paid (₹ per {{ material.unit }}) <span class="cw-optional">(optional)</span></label>
+                        <input type="number" class="form-control {{ invalid(errors, 'unit_price') }}" id="unit_price" name="unit_price" value="{{ form.get('unit_price') or '' }}" step="0.01" min="0" inputmode="decimal">
+                        {{ feedback(errors, 'unit_price', 'Enter a price of 0 or more.') }}
+                    </div>
+                    <div class="col-md-6">
+                        <label for="supplier_name" class="form-label">Supplier</label>
+                        <input type="text" class="form-control {{ invalid(errors, 'supplier_name') }}" id="supplier_name" name="supplier_name" value="{{ form.get('supplier_name') or '' }}" maxlength="150" required>
+                        {{ feedback(errors, 'supplier_name', 'Supplier is required.') }}
+                    </div>
+                    <div class="col-md-6">
+                        <label for="reference" class="form-label">Invoice or reference <span class="cw-optional">(optional)</span></label>
+                        <input type="text" class="form-control {{ invalid(errors, 'reference') }}" id="reference" name="reference" value="{{ form.get('reference') or '' }}" maxlength="60" placeholder="INV-1042">
+                        {{ feedback(errors, 'reference') }}
+                    </div>
+                </div>
+                <div class="cw-form-actions">
+                    <button type="submit" class="btn cw-btn-primary btn-sm" data-loading>Record purchase</button>
+                    <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('raw_materials.detail', material_id=material.id) }}">Cancel</a>
+                </div>
+            </form>
+            <p class="cw-panel-note"><i class="bi bi-info-circle" aria-hidden="true"></i> The quantity is added to stock straight away. A unit price, if given, becomes this material's purchase price for costing later production.</p>
+        </section>
+    </div>
+    <div class="col-xl-6">{% include "inventory/_stock_side.html" %}</div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

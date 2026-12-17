@@ -1,10 +1,17 @@
 {% extends "dashboards/_layout.html" %}
 {% from "catalog/_macros.html" import page_head, record_status %}
-{% block title %}Raw Material Inventory{% endblock %}
+{% block title %}Inventory{% endblock %}
 {% block content %}
 {% set filtered = q or category or low_only %}
-{{ page_head('Raw Material Inventory', url_for('dashboards.my_dashboard'), 'Dashboard', 'Current stock, quantities consumed by production, stock committed to batches in progress and what is left.') }}
+{{ page_head('Inventory', url_for('dashboards.my_dashboard'), 'Dashboard', 'Raw material and finished paint stock, with every stock movement.') }}
 {% with active = 'raw' %}{% include "inventory/_nav.html" %}{% endwith %}
+{% if low_count %}
+<div class="alert alert-warning cw-alert" role="status">
+    <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
+    {{ low_count }} raw material{{ 's are' if low_count != 1 else ' is' }} at or below the minimum stock level.
+    {% if not low_only %}<a class="cw-link" href="{{ url_for('inventory.raw_materials_stock', stock='low') }}">Show {{ 'them' if low_count != 1 else 'it' }}</a>{% endif %}
+</div>
+{% endif %}
 
 <form method="get" action="{{ url_for('inventory.raw_materials_stock') }}" class="cw-panel cw-search" role="search">
     {% if low_only %}<input type="hidden" name="stock" value="low">{% endif %}
@@ -39,8 +46,6 @@
             <thead>
                 <tr>
                     <th>Material</th>
-                    <th class="text-end">Opening</th>
-                    <th class="text-end">Consumed</th>
                     <th class="text-end">Available</th>
                     <th class="text-end">Committed</th>
                     <th class="text-end">Free</th>
@@ -53,8 +58,6 @@
                 {% for m in materials %}
                 <tr>
                     <td><a class="cw-link" href="{{ url_for('raw_materials.detail', material_id=m.id) }}">{{ m.material_name }}</a> <span class="cw-cell-sub">{{ m.material_code }} &middot; {{ m.category }}</span></td>
-                    <td class="text-end text-nowrap">{{ m.opening_stock|qty }} {{ m.unit }}</td>
-                    <td class="text-end text-nowrap">{{ m.consumed|qty }} {{ m.unit }}</td>
                     <td class="text-end text-nowrap"><strong>{{ m.current_stock|qty }} {{ m.unit }}</strong>
                         {% if m.low_stock %}<span class="cw-low-stock"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i> Low</span>{% endif %}</td>
                     <td class="text-end text-nowrap">{{ m.committed|qty }} {{ m.unit }}</td>
@@ -62,6 +65,7 @@
                     <td class="text-end text-nowrap">{{ m.minimum_stock|qty }} {{ m.unit }}</td>
                     <td>{{ record_status(m.status) }}</td>
                     <td class="text-nowrap">
+                        {% if m.status == 'ACTIVE' %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('inventory.purchase', material_id=m.id) }}"><i class="bi bi-cart-plus" aria-hidden="true"></i> Purchase</a>{% endif %}
                         <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('inventory.adjust', material_id=m.id) }}"><i class="bi bi-sliders" aria-hidden="true"></i> Adjust</a>
                         <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('inventory.movements_page', material_id=m.id) }}"><i class="bi bi-clock-history" aria-hidden="true"></i> History</a>
                     </td>
@@ -70,9 +74,9 @@
             </tbody>
         </table>
     </div>
-    <p class="cw-panel-note cw-note-pad"><i class="bi bi-info-circle" aria-hidden="true"></i> Consumed: deducted by completed production. Committed: planned for batches in progress, not yet deducted. Free = available &minus; committed.</p>
+    <p class="cw-panel-note cw-note-pad"><i class="bi bi-info-circle" aria-hidden="true"></i> Committed: planned for batches in progress, deducted when the batch is completed. Free = available &minus; committed; new batches can use only free stock.</p>
     {% elif filtered %}
-    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No raw materials match these filters.</p>
+    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No raw materials match these filters. <span class="cw-empty-action"><a class="btn btn-sm btn-outline-secondary" href="{{ request.path }}"><i class="bi bi-x-circle" aria-hidden="true"></i> Clear filters</a></span></p>
     {% else %}
     <div class="cw-empty"><i class="bi bi-droplet-half" aria-hidden="true"></i> You have not added any raw materials yet.
         <div class="mt-3"><a class="btn cw-btn-primary btn-sm" href="{{ url_for('raw_materials.create') }}">Add a raw material</a></div></div>

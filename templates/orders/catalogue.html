@@ -1,0 +1,62 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "catalog/_filters.html" import filter_fields, filter_problems, stock_badge %}
+{% from "reviews/_macros.html" import stars %}
+{% block title %}Browse Products{% endblock %}
+{% block content %}
+{% set filtered = q or category or filters.active %}
+{{ page_head('Browse Products', url_for('dashboards.my_dashboard'), 'Dashboard', 'Paint that dealers have in stock now. Open a product to see its pack sizes, dealers and prices.') }}
+
+<form method="get" action="{{ url_for('orders.dealer_products') }}" class="cw-panel cw-search" role="search">
+    <div class="cw-search-field">
+        <label for="q" class="form-label">Search</label>
+        <div class="input-group cw-input">
+            <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+            <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="100" placeholder="Product, code, category or manufacturer">
+        </div>
+    </div>
+    <div class="cw-search-role">
+        <label for="category" class="form-label">Category</label>
+        <select class="form-select" id="category" name="category" data-filter-submit>
+            <option value="">All categories</option>
+            {% for c in categories %}<option value="{{ c }}" {{ 'selected' if c == category }}>{{ c }}</option>{% endfor %}
+        </select>
+    </div>
+    {{ filter_fields(filters, 'Price per pack') }}
+    <div class="cw-search-buttons">
+        <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-search me-1" aria-hidden="true"></i>Search</button>
+        {% if filtered %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('orders.dealer_products') }}">Clear filters</a>{% endif %}
+    </div>
+</form>
+{{ filter_problems(filters) }}
+
+<section class="cw-panel cw-panel-flush">
+    {% if products %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Product name</th><th>Product code</th><th>Category</th><th class="text-end">Price per pack</th><th>Available dealers</th><th>Rating</th><th class="text-end">Stock</th><th></th></tr></thead>
+            <tbody>
+                {% set ratings = ratings_for(products|map(attribute='product_id')) %}
+                {% for p in products %}
+                <tr>
+                    <td><a class="cw-link" href="{{ url_for('orders.dealer_product', product_id=p.product_id) }}">{{ p.product_name }}</a></td>
+                    <td class="cw-mono">{{ p.product_code }}</td>
+                    <td>{{ p.category }}</td>
+                    <td class="text-end text-nowrap">{% if p.min_price == p.max_price %}{{ p.min_price|money }}{% else %}{{ p.min_price|money }} &ndash; {{ p.max_price|money }}{% endif %}</td>
+                    <td class="cw-cell-small">{{ p.dealers|join(', ') }}</td>
+                    <td class="text-nowrap">{% set r = ratings.get(p.product_id) %}{{ stars(r.avg, r.count) if r else stars(None) }}</td>
+                    <td class="text-end">{{ stock_badge(stock_state(p.free), p.free) }}</td>
+                    <td class="text-end"><a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('orders.dealer_product', product_id=p.product_id) }}">View</a></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% elif filtered %}
+    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No products match these filters. <span class="cw-empty-action"><a class="btn btn-sm btn-outline-secondary" href="{{ request.path }}"><i class="bi bi-x-circle" aria-hidden="true"></i> Clear filters</a></span></p>
+    {% else %}
+    <p class="cw-empty"><i class="bi bi-palette" aria-hidden="true"></i> No dealer has paint in stock right now.</p>
+    {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

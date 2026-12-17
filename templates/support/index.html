@@ -1,0 +1,87 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "support/_macros.html" import ticket_status %}
+{% block title %}{{ 'Support Tickets' if admin else 'Contact Support' }}{% endblock %}
+{% block content %}
+{% set list_endpoint = 'support.admin_index' if admin else 'support.index' %}
+{% if admin %}
+{{ page_head('Support Tickets', url_for('dashboards.my_dashboard'), 'Dashboard', 'Complaints, queries and technical issues raised by manufacturers, dealers and customers.') }}
+{% else %}
+{% call page_head('Contact Support', url_for('dashboards.my_dashboard'), 'Dashboard', 'Raise a complaint, a query or a technical issue and follow the replies.') %}
+    <a class="btn btn-primary btn-sm" href="{{ url_for('support.new') }}"><i class="bi bi-plus-lg" aria-hidden="true"></i> New ticket</a>
+{% endcall %}
+{% endif %}
+
+<section class="cw-tiles cw-tiles-compact" aria-label="Tickets by status">
+    <a class="cw-tile cw-tile-link {{ 'cw-tile-current' if not status }}" href="{{ url_for(list_endpoint) }}">
+        <span class="cw-tile-body"><span class="cw-tile-label">All tickets</span><span class="cw-tile-value">{{ counts.values()|sum }}</span></span>
+    </a>
+    {% for key, label in statuses.items() %}
+    <a class="cw-tile cw-tile-link {{ 'cw-tile-current' if status == key }}" href="{{ url_for(list_endpoint, status=key) }}">
+        <span class="cw-tile-body"><span class="cw-tile-label">{{ label }}</span><span class="cw-tile-value">{{ counts[key] }}</span></span>
+    </a>
+    {% endfor %}
+</section>
+
+{% if admin %}
+<form method="get" class="cw-panel cw-filter-bar row g-2 align-items-end" role="search">
+    <div class="col-sm-4">
+        <label class="form-label" for="q">Ticket ID or subject</label>
+        <input class="form-control" id="q" name="q" value="{{ q }}" maxlength="40" placeholder="e.g. TKT-00001">
+    </div>
+    <div class="col-sm-3">
+        <label class="form-label" for="status">Status</label>
+        <select class="form-select" id="status" name="status">
+            <option value="">All statuses</option>
+            {% for key, label in statuses.items() %}<option value="{{ key }}" {{ 'selected' if status == key }}>{{ label }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="col-sm-3">
+        <label class="form-label" for="category">Category</label>
+        <select class="form-select" id="category" name="category">
+            <option value="">All categories</option>
+            {% for key, label in categories.items() %}<option value="{{ key }}" {{ 'selected' if category == key }}>{{ label }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="col-sm-2 d-flex gap-2">
+        <button type="submit" class="btn btn-primary">Search</button>
+        {% if q or status or category %}<a class="btn btn-outline-secondary" href="{{ url_for('support.admin_index') }}">Clear</a>{% endif %}
+    </div>
+</form>
+{% endif %}
+
+<section class="cw-panel cw-panel-flush">
+    {% if tickets %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Ticket ID</th>{% if admin %}<th>Raised by</th>{% endif %}<th>Category</th><th>Subject</th><th>Status</th><th>Last update</th><th></th></tr></thead>
+            <tbody>
+                {% for t in tickets %}
+                {% set url = url_for('support.admin_detail' if admin else 'support.detail', number=t.ticket_number) %}
+                <tr>
+                    <td class="cw-mono"><a class="cw-link" href="{{ url }}">{{ t.ticket_number }}</a></td>
+                    {% if admin %}<td>{{ t.full_name }} <span class="cw-cell-sub">{{ t.company_name }} &middot; {{ t.role|role_label }}</span></td>{% endif %}
+                    <td>{{ categories[t.category] }}</td>
+                    <td>{{ t.subject }} <span class="cw-cell-sub">{{ t.messages }} message{{ 's' if t.messages != 1 }}{% if t.attachment_path %} &middot; attachment{% endif %}</span></td>
+                    <td>{{ ticket_status(t.status, statuses) }}</td>
+                    <td class="text-nowrap">{{ t.updated_at.strftime('%d %b %Y, %H:%M') }}</td>
+                    <td class="text-end"><a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url }}">View</a></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if pages > 1 %}
+    <nav class="cw-pager pb-3" aria-label="Pages">
+        {% if page > 1 %}<a class="btn btn-outline-secondary btn-sm" href="{{ url_for(list_endpoint, status=status or None, category=category or None, q=q or None, page=page - 1) }}">Previous</a>{% endif %}
+        <span>Page {{ page }} of {{ pages }} &middot; {{ total }} tickets</span>
+        {% if page < pages %}<a class="btn btn-outline-secondary btn-sm" href="{{ url_for(list_endpoint, status=status or None, category=category or None, q=q or None, page=page + 1) }}">Next</a>{% endif %}
+    </nav>
+    {% endif %}
+    {% elif admin %}
+    <p class="cw-empty"><i class="bi bi-life-preserver" aria-hidden="true"></i> No tickets match.</p>
+    {% else %}
+    <p class="cw-empty"><i class="bi bi-life-preserver" aria-hidden="true"></i> You have not raised any tickets{{ ' with this status' if status }}. <a class="cw-link" href="{{ url_for('support.new') }}">Contact support</a> if you need help.</p>
+    {% endif %}
+</section>
+{% endblock %}

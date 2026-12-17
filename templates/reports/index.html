@@ -1,0 +1,142 @@
+{% extends "dashboards/_layout.html" %}
+{% from "dashboards/_macros.html" import stat_card %}
+{% block title %}Reports & Analytics{% endblock %}
+{% block content %}
+<div class="cw-page-head">
+    <div>
+        <p class="cw-eyebrow">Reports &amp; Analytics</p>
+        <h1>{{ report.title }}</h1>
+        <p class="cw-page-sub">{{ report.subtitle }} · <strong>{{ period.text }}</strong></p>
+    </div>
+    <div class="cw-page-actions">
+        <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('reports.export', fmt='pdf', **period.args()) }}"><i class="bi bi-filetype-pdf" aria-hidden="true"></i> Export PDF</a>
+        <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('reports.export', fmt='xlsx', **period.args()) }}"><i class="bi bi-file-earmark-spreadsheet" aria-hidden="true"></i> Export Excel</a>
+    </div>
+</div>
+
+<form method="get" action="{{ url_for('reports.index') }}" class="cw-panel cw-report-filter" role="search" aria-label="Date range" data-report-filter>
+    <div>
+        <label for="period" class="form-label">Date range</label>
+        <select class="form-select form-select-sm" id="period" name="period">
+            {% for key, label in periods.items() %}
+            <option value="{{ key }}" {{ 'selected' if period.key == key }}>{{ label }}</option>
+            {% endfor %}
+        </select>
+    </div>
+    <div>
+        <label for="from" class="form-label">From</label>
+        <input type="date" class="form-control form-control-sm" id="from" name="from" value="{{ period.start.isoformat() if period.key == 'custom' else '' }}">
+    </div>
+    <div>
+        <label for="to" class="form-label">To</label>
+        <input type="date" class="form-control form-control-sm" id="to" name="to" value="{{ period.end.isoformat() if period.key == 'custom' else '' }}">
+    </div>
+    <div class="cw-report-filter-go">
+        <button type="submit" class="btn cw-btn-primary btn-sm"><i class="bi bi-funnel" aria-hidden="true"></i> Apply</button>
+    </div>
+    <p class="cw-report-filter-hint mb-0">Every card, chart and table below uses this range. Stock levels are current.</p>
+</form>
+
+<nav class="cw-report-nav" aria-label="Report sections">
+    {% for sec in report.sections %}
+    <a href="#{{ sec.id }}"><i class="bi bi-{{ sec.icon }}" aria-hidden="true"></i> {{ sec.title }}</a>
+    {% endfor %}
+</nav>
+
+{% for sec in report.sections %}
+<section class="cw-report-section" id="{{ sec.id }}" aria-labelledby="{{ sec.id }}-title">
+    <div class="cw-section-head d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <h2 class="cw-section-title mb-0" id="{{ sec.id }}-title"><i class="bi bi-{{ sec.icon }}" aria-hidden="true"></i> {{ sec.title }}</h2>
+        <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('reports.export', fmt='pdf', section=sec.id, **period.args()) }}"><i class="bi bi-filetype-pdf" aria-hidden="true"></i> Download PDF</a>
+    </div>
+    {% for note in sec.notes %}
+    <p class="cw-panel-note"><i class="bi bi-info-circle" aria-hidden="true"></i> {{ note }}</p>
+    {% endfor %}
+    {% if sec.kpis %}
+    <div class="cw-tiles cw-tiles-compact" aria-label="{{ sec.title }} summary">
+        {% for k in sec.kpis %}{{ stat_card(k.label, k.value, k.icon, tone=k.tone, note=k.note) }}{% endfor %}
+    </div>
+    {% endif %}
+    {% if sec.charts %}
+    <div class="row g-3 mb-3">
+        {% for c in sec.charts %}
+        <div class="{{ 'col-xl-4 col-md-6' if c.type in ('pie', 'doughnut') else 'col-xl-6' if sec.charts|length > 1 else 'col-12' }}">
+            <div class="cw-panel h-100 mb-0">
+                <div class="cw-panel-head">
+                    <h3 class="cw-report-chart-title" id="chart-{{ c.id }}-title">{{ c.title }}</h3>
+                    {% if c.grains and c.has_data %}
+                    <div class="btn-group btn-group-sm cw-grain" role="group" aria-label="Group by">
+                        {% for g, label in c.grain_labels.items() %}
+                        <button type="button" class="btn {{ 'active' if g == c.grain }}" data-grain="{{ g }}" aria-pressed="{{ 'true' if g == c.grain else 'false' }}">{{ label }}</button>
+                        {% endfor %}
+                    </div>
+                    {% endif %}
+                </div>
+                {% if c.has_data %}
+                <div class="cw-chart-box cw-report-chart {{ 'cw-report-chart-round' if c.type in ('pie', 'doughnut') }}">
+                    <canvas data-report-chart='{{ c|tojson }}' role="img" aria-labelledby="chart-{{ c.id }}-title"></canvas>
+                </div>
+                {% else %}
+                <p class="cw-empty cw-empty-sm"><i class="bi bi-bar-chart" aria-hidden="true"></i> {{ c.empty }}</p>
+                {% endif %}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+    {% for t in sec.tables %}
+    <div class="cw-panel cw-panel-flush" data-report-table>
+        <div class="cw-panel-head cw-panel-head-pad">
+            <h3 class="cw-report-chart-title">{{ t.title }}</h3>
+            {% if t.rows|length > 10 %}
+            <input type="search" class="form-control form-control-sm cw-report-search" placeholder="Search this table" aria-label="Search {{ t.title }}" data-table-search>
+            {% endif %}
+        </div>
+        {% if t.rows %}
+        <div class="table-responsive">
+            <table class="table cw-table cw-report-table align-middle mb-0">
+                <thead><tr>
+                    {% for col in t.columns %}
+                    <th scope="col" class="{{ 'text-end' if col.kind in ('int', 'qty', 'money') }}"><button type="button" class="cw-sort" data-sort-col="{{ loop.index0 }}" data-sort-num="{{ 'true' if col.kind in ('int', 'qty', 'money') else 'false' }}">{{ col.label }}</button></th>
+                    {% endfor %}
+                </tr></thead>
+                <tbody>
+                    {% for row in t.rows %}
+                    <tr>
+                        {% for col in t.columns %}{% set v = row.get(col.key) %}
+                        <td class="{{ 'text-end text-nowrap' if col.kind in ('int', 'qty', 'money') else 'text-nowrap' if col.kind in ('date', 'datetime') }}" data-sort="{{ v|report_sort }}">{% if col.kind == 'status' %}<span class="cw-status cw-status-report">{{ v|report_cell }}</span>{% else %}{{ v|report_cell(col.kind) }}{% endif %}</td>
+                        {% endfor %}
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                {% if t.totals %}
+                <tfoot><tr>
+                    {% for col in t.columns %}{% set v = t.totals.get(col.key) %}
+                    <th class="{{ 'text-end text-nowrap' if col.kind in ('int', 'qty', 'money') }}">{% if v is none %}{% elif v is string %}{{ v }}{% else %}{{ v|report_cell(col.kind) }}{% endif %}</th>
+                    {% endfor %}
+                </tr></tfoot>
+                {% endif %}
+            </table>
+        </div>
+        <div class="cw-report-pager" data-table-pager hidden>
+            <span data-pager-info></span>
+            <span>
+                <button type="button" class="btn btn-sm cw-btn-action cw-btn-neutral" data-pager-prev><i class="bi bi-chevron-left" aria-hidden="true"></i> Previous</button>
+                <button type="button" class="btn btn-sm cw-btn-action cw-btn-neutral" data-pager-next>Next <i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+            </span>
+        </div>
+        {% if t.truncated %}<p class="cw-panel-note cw-note-pad mb-0"><i class="bi bi-info-circle" aria-hidden="true"></i> Only the latest {{ t.rows|length }} rows are shown here. The Excel and PDF exports contain more.</p>{% endif %}
+        {% if t.note %}<p class="cw-panel-note cw-note-pad mb-0">{{ t.note }}</p>{% endif %}
+        {% else %}
+        <p class="cw-empty cw-empty-sm"><i class="bi bi-table" aria-hidden="true"></i> {{ t.empty }}</p>
+        {% endif %}
+    </div>
+    {% endfor %}
+</section>
+{% endfor %}
+{% endblock %}
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"
+        integrity="sha384-Sse/HDqcypGpyTDpvZOJNnG0TT3feGQUkF9H+mnRvic+LjR+K1NhTt8f51KIQ3v3" crossorigin="anonymous"></script>
+<script src="{{ url_for('static', filename='js/reports.js') }}"></script>
+{% endblock %}

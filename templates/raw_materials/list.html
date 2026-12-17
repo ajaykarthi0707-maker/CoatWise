@@ -1,12 +1,12 @@
 {% extends "dashboards/_layout.html" %}
 {% from "catalog/_macros.html" import record_status, status_chips %}
-{% block title %}Raw Material Management{% endblock %}
+{% block title %}Raw Materials{% endblock %}
 {% block content %}
 {% set filtered = q or category or status or low_only %}
 <div class="cw-page-head">
     <div>
         <p class="cw-eyebrow"><a class="cw-link" href="{{ url_for('dashboards.my_dashboard') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Dashboard</a></p>
-        <h1>Raw Material Management</h1>
+        <h1>Raw Materials</h1>
     </div>
     <div class="cw-page-actions">
         <a class="btn cw-btn-primary btn-sm" href="{{ url_for('raw_materials.create') }}"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Add raw material</a>
@@ -86,7 +86,7 @@
         </table>
     </div>
     {% elif filtered %}
-    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No raw materials match these filters.</p>
+    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No raw materials match these filters. <span class="cw-empty-action"><a class="btn btn-sm btn-outline-secondary" href="{{ request.path }}"><i class="bi bi-x-circle" aria-hidden="true"></i> Clear filters</a></span></p>
     {% else %}
     <div class="cw-empty">
         <i class="bi bi-droplet-half" aria-hidden="true"></i> You have not added any raw materials yet.

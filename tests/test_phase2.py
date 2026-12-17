@@ -16,57 +16,88 @@ DASHBOARDS = {
     "DEALER": "/dashboard/dealer",
     "ADMIN": "/dashboard/admin",
 }
-# Placeholder pages per business role. Product and Raw Material Management
-# became real modules in Phase 3, Production Management in Phase 4 and Quality
-# Control in Phase 5 (see MANUFACTURER_MODULES); the dealer's Digital Paint
-# Passport placeholder became a real page in Phase 5 (see ROLE_MODULES).
-SECTIONS = {
-    "MANUFACTURER": {
-        "/manufacturer/distributors": "Distributor Management",
-        "/manufacturer/orders": "Order Management",
-    },
-    "DISTRIBUTOR": {
-        "/distributor/manufacturers": "Manufacturer Connections",
-        "/distributor/dealers": "Dealer Management",
-        "/distributor/inventory": "Inventory",
-        "/distributor/orders": "Orders",
-        "/distributor/deliveries": "Deliveries",
-        "/distributor/payments": "Payments",
-    },
-    "DEALER": {
-        "/dealer/products": "Browse Paint Products",
-        "/dealer/place-order": "Place Orders",
-        "/dealer/order-history": "Order History",
-        "/dealer/inventory": "Inventory",
-    },
-}
-# Phase 3-5 manufacturer modules that replaced their Phase 2 placeholders.
+# Phase 2 placeholder pages for modules that were never built. The
+# simplification removed them, so they no longer exist for anyone.
+REMOVED_PLACEHOLDERS = [
+    "/manufacturer/distributors",
+    "/distributor/manufacturers", "/distributor/dealers", "/distributor/payments",
+    "/dealer/inventory",
+]
+# The pages of each role's modules (Phases 3-7). Every one stays reachable;
+# combined modules (e.g. Orders & Dispatch) list their second page as a sub-link.
 MANUFACTURER_MODULES = {
-    "/manufacturer/products": "Product Management",
-    "/manufacturer/formulations": "Formulation Management",
-    "/manufacturer/raw-materials": "Raw Material Management",
-    "/manufacturer/production": "Production Management",
-    "/manufacturer/inventory": "Inventory Management",
-    "/manufacturer/costs": "Cost Management",
-    "/manufacturer/quality-control": "Quality Control",
-    "/manufacturer/passports": "Digital Product Passports",
+    "/manufacturer/products": "Paint Products",
+    "/manufacturer/formulations": "Formulations",
+    "/manufacturer/raw-materials": "Raw Materials",
+    "/manufacturer/production": "Production",
+    "/manufacturer/inventory/raw-materials": "Inventory",  # /manufacturer/inventory opens it
+    "/manufacturer/costs": "Costs",
+    "/manufacturer/quality-control": "Quality Approval",
+    "/manufacturer/passports": "QR Paint Passport",
+    "/manufacturer/orders": "Orders &amp; Dispatch",
+    "/manufacturer/dispatches": "Dispatches",
 }
-# Phase 5 pages of the distributor and dealer (passport look-up and scanning).
+# Shown on screen: DISTRIBUTOR is the Dealer and DEALER the Customer.
+ROLE_NAMES = {"MANUFACTURER": "Manufacturer", "DISTRIBUTOR": "Dealer", "DEALER": "Customer",
+              "ADMIN": "Admin"}
 ROLE_MODULES = {
     "MANUFACTURER": MANUFACTURER_MODULES,
-    "DISTRIBUTOR": {"/distributor/paint-passport": "Digital Paint Passport"},
-    "DEALER": {"/dealer/paint-passport": "Digital Paint Passport"},
+    "DISTRIBUTOR": {
+        "/distributor/inventory": "Available Stock",
+        "/distributor/orders": "Orders",
+        "/distributor/deliveries": "Dispatches",
+        "/distributor/customers": "My Customers",
+        "/distributor/paint-passport": "QR Scanner",
+    },
+    "DEALER": {
+        "/dealer/products": "Browse Products",
+        "/dealer/order-history": "My Orders",
+        "/dealer/track-orders": "Track Orders",
+        "/dealer/paint-passport": "Scan QR Code",
+        "/dealer/notifications": "Notifications",
+    },
+}
+# Pages shared by the three business roles (each sees only their own records there).
+SHARED_PAGES = ["/payments", "/returns"]
+# The simplified dashboards: the module buttons (title -> link) and the four
+# key figures of each business role.
+DASHBOARD_MODULES = {
+    "MANUFACTURER": {
+        "Raw Materials": "/manufacturer/raw-materials",
+        "Formulations": "/manufacturer/formulations",
+        "Production": "/manufacturer/production",
+        "Inventory": "/manufacturer/inventory",
+        "QR Paint Passport": "/manufacturer/passports",
+        "Orders &amp; Dispatch": "/manufacturer/orders",
+        "Reports": "/reports",
+    },
+    "DISTRIBUTOR": {
+        "Available Stock": "/distributor/inventory",
+        "Orders": "/distributor/orders",
+        "Dispatches": "/distributor/deliveries",
+        "Payments": "/payments",
+        "Returns": "/returns",
+        "My Customers": "/distributor/customers",
+        "QR Scanner": "/distributor/paint-passport",
+        "Reports": "/reports",
+    },
+    "DEALER": {
+        "Browse Products": "/dealer/products",
+        "My Orders": "/dealer/order-history",
+        "Payments": "/payments",
+        "Returns": "/returns",
+        "Track Orders": "/dealer/track-orders",
+        "Scan QR Code": "/dealer/paint-passport",
+        "Notifications": "/dealer/notifications",
+    },
 }
 STATS = {
-    "MANUFACTURER": [
-        "Total Products", "Active Products", "Total Formulations",
-        "Total Raw Materials", "Low Stock Materials",
-        "Total Production Batches", "Completed Batches", "Ongoing Batches",
-        "Total Raw Material Stock", "Finished Goods Stock",
-        "Distributors connected",
-    ],
-    "DISTRIBUTOR": ["Dealers", "Total orders", "Pending orders"],
-    "DEALER": ["Total orders", "Pending orders"],
+    "MANUFACTURER": ["Finished paint stock", "Batches in progress",
+                     "Orders awaiting decision", "Low-stock materials"],
+    "DISTRIBUTOR": ["Available stock", "New customer orders", "Customer orders to deliver",
+                    "Orders from manufacturers"],
+    # The customer (internal DEALER) dashboard: its own orders.
+    "DEALER": ["Total orders", "Pending orders", "Orders on the way", "Delivered"],
 }
 PROFILE_PAGES = ["/profile", "/profile/edit", "/profile/password"]
 
@@ -98,65 +129,101 @@ def _activity(app, email):
 
 
 # --- Modules 2-4. Business dashboards ----------------------------------------------
+def _quick_cards(html):
+    """(title, href) of the dashboard's module buttons, in order."""
+    return re.findall(r'<a class="cw-quick" href="([^"]+)">.*?cw-quick-title">([^<]+)<',
+                      html, re.S)
+
+
+def _sidebar_modules(html):
+    nav = html.split('aria-label="Main"')[1].split("</nav>")[0]
+    group = nav.split(">Modules<")[1].split("cw-sidebar-heading")[0]
+    return re.findall(r'cw-side-label">([^<]+)<', group)
+
+
 @pytest.mark.parametrize("role", BUSINESS_ROLES)
 def test_business_dashboard_content(actions, client, role):
     _login_as(actions, role)
     page = client.get(DASHBOARDS[role])
     html = page.get_data(as_text=True)
     assert page.status_code == 200
+    assert "Welcome, ABC Paint Industries!" in html
 
-    # Profile, company and account details of the signed-in user.
-    for text in (
-        "Asha Rao", _email(role), "+919876543210", "ABC Paint Industries",
-        "12 Industrial Estate, Pune", "Account status", "APPROVED", "Registered On",
-    ):
-        assert text in html, text
+    # Exactly four key figures, all zero on an empty database.
+    labels = re.findall(r'cw-tile-label">([^<]+)<', html)
+    assert labels == STATS[role]
+    assert html.count('<span class="cw-tile-value">0</span>') == 4
 
-    # Summary counters exist and all start at zero.
-    for label in STATS[role]:
-        assert label in html, label
-    assert html.count('<span class="cw-tile-value">0</span>') == len(STATS[role])
-    if role == "MANUFACTURER":  # the one money tile starts at zero rupees
-        assert "Total Production Cost" in html
-        assert '<span class="cw-tile-value">₹0.00</span>' in html
+    # One button per module, in the approved order, and the same list in the sidebar.
+    expected = DASHBOARD_MODULES[role]
+    assert [(t, h) for h, t in _quick_cards(html)] == list(expected.items())
+    assert _sidebar_modules(html) == list(expected)
 
-    # Quick-access cards and sidebar links for every section.
-    for path, title in {**SECTIONS[role], **ROLE_MODULES[role]}.items():
-        assert title in html, title
-        assert f'href="{path}"' in html, path
-
-    assert "Recent activity" in html and "Signed in" in html
-    assert "Account registered" in html
+    # The crowded Phase 2 panels are gone.
+    for removed in ("Coming soon", "Not connected yet", "Recent activity",
+                    "profile &amp; company", "Account status", "<canvas", "chart.umd"):
+        assert removed not in html, removed
 
 
-@pytest.mark.parametrize(
-    "role, heading",
-    [("DISTRIBUTOR", "Connected manufacturer"), ("DEALER", "Connected distributor")],
-)
-def test_connection_panel_is_empty_until_connections_exist(actions, client, role, heading):
-    _login_as(actions, role)
-    html = client.get(DASHBOARDS[role]).get_data(as_text=True)
-    assert heading in html
-    assert "Not connected yet." in html
+def test_manufacturer_dashboard_shows_a_low_stock_alert_only_when_needed(actions, app, client):
+    _login_as(actions, "MANUFACTURER")
+    html = client.get("/dashboard/manufacturer").get_data(as_text=True)
+    assert "Low stock:" not in html
+
+    with app.app_context():
+        maker = db.query_one("SELECT id FROM users WHERE email = %s",
+                             (_email("MANUFACTURER"),))["id"]
+        db.execute(
+            "INSERT INTO raw_materials (manufacturer_id, material_code, material_name, "
+            "category, unit, supplier_name, current_stock, minimum_stock, unit_price, status) "
+            "VALUES (%s, 'TIO2', 'Titanium Dioxide', 'PIGMENT', 'kg', 'Acme', 2, 10, 100, "
+            "'ACTIVE')", (maker,))
+    html = client.get("/dashboard/manufacturer").get_data(as_text=True)
+    alert = html.split("Low stock:")[1].split("</div>")[0]
+    assert "Titanium Dioxide" in alert and "2 / min 10 kg" in alert
+    assert 'href="/manufacturer/raw-materials?stock=low"' in alert
+    figures = dict(re.findall(r'cw-tile-label">([^<]+)</span>\s*<span class="cw-tile-value">([^<]+)<',
+                              html))
+    assert figures["Low-stock materials"] == "1"
 
 
-def test_dealer_profile_management_card_opens_the_profile(actions, client):
+def test_dealer_dashboard_has_no_profile_card_but_the_sidebar_links_the_profile(actions, client):
     _login_as(actions, "DEALER")
     html = client.get("/dashboard/dealer").get_data(as_text=True)
-    assert "Profile Management" in html
-    assert client.get("/dealer/profile").status_code == 404  # not a placeholder
+    assert "Profile Management" not in html
+    assert 'href="/profile"' in html
+    assert client.get("/dealer/profile").status_code == 404
 
 
 @pytest.mark.parametrize("role", BUSINESS_ROLES)
-def test_placeholder_sections_open_for_their_own_role(actions, client, role):
+def test_removed_placeholder_sections_no_longer_exist(actions, client, role):
     _login_as(actions, role)
-    for path, title in SECTIONS[role].items():
-        page = client.get(path)
-        assert page.status_code == 200, path
-        assert title.encode() in page.data
-        assert b"This module is not available yet" in page.data
-    prefix = next(iter(SECTIONS[role])).rsplit("/", 1)[0]
-    assert client.get(f"{prefix}/does-not-exist").status_code == 404
+    html = client.get(DASHBOARDS[role]).get_data(as_text=True)
+    for path in REMOVED_PLACEHOLDERS:
+        assert client.get(path).status_code == 404, path
+        assert f'href="{path}"' not in html, path
+
+
+@pytest.mark.parametrize("role", BUSINESS_ROLES)
+def test_combined_modules_show_their_pages_as_sub_links(actions, client, role):
+    _login_as(actions, role)
+    combined = {
+        "MANUFACTURER": {
+            "/manufacturer/products": ("Formulations", ["Formulations", "Paint Products"]),
+            "/manufacturer/quality-control": ("QR Paint Passport",
+                                              ["Passports", "Quality Approval"]),
+            "/manufacturer/dispatches": ("Orders &amp; Dispatch",
+                                         ["Orders", "Dispatches", "Payments", "Returns"]),
+        },
+    }.get(role, {})
+    for path, (module, subs) in combined.items():
+        html = client.get(path).get_data(as_text=True)
+        active = re.findall(r'cw-side-link active"[^>]*>\s*<i[^>]*></i>\s*'
+                            r'<span class="cw-side-label">([^<]+)<', html)
+        assert active == [module], path
+        assert re.findall(r'cw-side-sublink[^>]*>([^<]+)<', html) == subs, path
+    # On the dashboard no module is open, so no sub-links are shown.
+    assert "cw-side-sublink" not in client.get(DASHBOARDS[role]).get_data(as_text=True)
 
 
 # --- Module 1. Admin dashboard ---------------------------------------------------------
@@ -186,16 +253,11 @@ def test_admin_dashboard_statistics(actions, app, client):
         assert role_counts() == {"MANUFACTURER": 3, "DISTRIBUTOR": 2, "DEALER": 1}
 
     html = client.get("/dashboard/admin").get_data(as_text=True)
-    for label in (
-        "Total registered users", "Manufacturers", "Distributors", "Dealers",
-        "Pending approval", "Approved users", "Rejected users", "Deactivated users",
-        "Pending approval requests", "Recent registrations", "Recent account activity",
-    ):
-        assert label in html, label
-
-    # The charts are fed the same real numbers (role, then status).
-    assert "data-chart-values='[3, 2, 1]'" in html
-    assert "data-chart-values='[2, 2, 1, 1]'" in html
+    figures = dict(re.findall(r'cw-tile-label">([^<]+)</span>\s*<span class="cw-tile-value">([^<]+)<',
+                              html))
+    assert figures == {"Pending approvals": "2", "Active users": "2", "Orders": "0",
+                       "Completed batches": "0"}
+    assert "6 registered in total" in html
 
     # Pending requests list shows only pending users, with decision buttons.
     pending = html.split("Pending approval requests")[1].split("</section>")[0]
@@ -203,20 +265,37 @@ def test_admin_dashboard_statistics(actions, app, client):
     assert "Maya Iyer" not in pending
     assert "Approve" in pending and "Reject" in pending
 
-    # Recent registrations lists everyone; the admin account is never counted.
-    recent = html.split("Recent registrations")[1].split("</section>")[0]
-    assert "Nina Shah" in recent and "Lata Nair" in recent
-    assert "Site Admin" not in recent
+    # Buttons for the admin's three modules; the old charts and lists are gone.
+    assert [(t, h) for h, t in _quick_cards(html)] == [
+        ("User Management", "/admin/users"), ("Reports &amp; Analytics", "/reports"),
+        ("Reset Business Data", "/admin/reset-data"),
+    ]
+    for removed in ("<canvas", "Recent registrations", "Recent account activity"):
+        assert removed not in html, removed
 
-    # Notification bell and sidebar badge report the pending requests.
+    # Notification bell and the User Management badge report the pending requests.
     assert "2 registrations awaiting approval" in html
+    users_link = html.split('href="/admin/users"')[1].split("</a>")[0]
+    assert '<span class="cw-side-badge">2</span>' in users_link
+
+
+def test_admin_sidebar_lists_only_the_kept_admin_modules(actions, client):
+    _login_as(actions, "ADMIN")
+    html = client.get("/dashboard/admin").get_data(as_text=True)
+    nav = html.split('aria-label="Main"')[1].split("</nav>")[0]
+    assert re.findall(r'cw-side-label">([^<]+)<', nav) == [
+        "Dashboard", "User Management", "Reports &amp; Analytics", "Support Tickets",
+        "Reset Business Data", "My Profile", "Change Password", "Logout",
+    ]
+    # The pages taken out of the menu still open for the admin.
+    for path in ("/admin/manufacturing", "/admin/quality", "/admin/orders"):
+        assert client.get(path).status_code == 200, path
 
 
 def test_admin_dashboard_without_users_shows_no_charts(actions, client):
     _login_as(actions, "ADMIN")
     html = client.get("/dashboard/admin").get_data(as_text=True)
     assert "No registrations are waiting for approval." in html
-    assert "No users have registered yet." in html
     assert "No new notifications." in html
     assert "chart.umd" not in html and "<canvas" not in html
 
@@ -232,8 +311,10 @@ def test_admin_can_decide_from_the_dashboard(actions, app, client):
     assert actions.user("dealer@example.com")["account_status"] == "APPROVED"
 
     html = client.get("/dashboard/admin").get_data(as_text=True)
-    activity = html.split("Recent account activity")[1]
-    assert "Account approved by the administrator" in activity
+    assert "No registrations are waiting for approval." in html
+    # The decision appears in the user's history.
+    detail = client.get(f"/admin/users/{user_id}").get_data(as_text=True)
+    assert "Account approved by the administrator" in detail
 
     # The decision is recorded against the user, with the admin as the actor.
     admin_id = actions.user(ADMIN_EMAIL)["id"]
@@ -345,14 +426,12 @@ def test_role_change_is_recorded(actions, app, client):
 
     rows = _activity(app, "dealer@example.com")
     assert [(r["action"], r["detail"]) for r in rows] == [
-        ("ROLE_CHANGED", "Dealer to Distributor")
+        ("ROLE_CHANGED", "Customer to Dealer")
     ]
 
 
 # --- Module 7. Access control ------------------------------------------------------------------
-ALL_SECTION_PATHS = [path for paths in SECTIONS.values() for path in paths] + [
-    path for paths in ROLE_MODULES.values() for path in paths
-]
+ALL_SECTION_PATHS = [path for paths in ROLE_MODULES.values() for path in paths] + SHARED_PAGES
 ADMIN_PAGES = ["/admin/users", "/admin/users?q=a&role=DEALER", "/admin/users/1"]
 
 
@@ -377,12 +456,13 @@ def test_each_role_reaches_only_its_own_pages(actions, client, role):
 
     for other, path in DASHBOARDS.items():
         assert client.get(path).status_code == (200 if other == role else 403), path
-    for other, paths in SECTIONS.items():
-        for path in paths:
-            assert client.get(path).status_code == (200 if other == role else 403), path
+    for path in REMOVED_PLACEHOLDERS:
+        assert client.get(path).status_code == 404, path
     for owner, paths in ROLE_MODULES.items():
         for path in paths:
             assert client.get(path).status_code == (200 if owner == role else 403), path
+    for path in SHARED_PAGES:
+        assert client.get(path).status_code == (403 if role == "ADMIN" else 200), path
 
     admin_status = 200 if role == "ADMIN" else 403
     assert client.get("/admin/users").status_code == admin_status
@@ -402,7 +482,7 @@ def test_navigation_lists_only_the_users_own_role(actions, client, role):
     _login_as(actions, role)
     html = client.get(DASHBOARDS[role]).get_data(as_text=True)
     assert "/admin/users" not in html
-    for other, paths in SECTIONS.items():
+    for other, paths in ROLE_MODULES.items():
         if other != role:
             prefix = next(iter(paths)).rsplit("/", 1)[0]
             assert f'href="{prefix}/' not in html, prefix
@@ -443,7 +523,7 @@ def test_profile_page_shows_account_details(actions, client, role):
 
     for text in (
         user["full_name"], email, user["phone"], user["company_name"],
-        user["company_address"], role.title(), "APPROVED", "Registered On",
+        user["company_address"], ROLE_NAMES[role], "APPROVED", "Registered On",
         user["created_at"].strftime("%d %b %Y"),
     ):
         assert text in html, text
@@ -578,7 +658,7 @@ def test_shared_layout_on_every_role(actions, client, role):
         html = page.get_data(as_text=True)
         for text in (
             'id="cwSidebar"', "cw-topbar", "Notifications", "My Profile",
-            "Change Password", "Logout", f"{role.title()} workspace",
+            "Change Password", "Logout", f"{ROLE_NAMES[role]} workspace",
         ):
             assert text in html, (path, text)
         # The Content-Security-Policy allows no inline styles or scripts.

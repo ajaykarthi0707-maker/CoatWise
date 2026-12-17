@@ -1,0 +1,137 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "catalog/_filters.html" import filter_fields, filter_problems, expiry_badge, expiry_tabs %}
+{% from "reviews/_macros.html" import stars %}
+{% block title %}Inventory{% endblock %}
+{% block content %}
+{% call page_head('Inventory', url_for('dashboards.my_dashboard'), 'Dashboard', 'Paint received from manufacturers. Free stock can be ordered by customers; committed stock is reserved for accepted customer orders until it is dispatched.') %}
+    <a class="btn cw-btn-primary btn-sm" href="{{ url_for('orders.distributor_new_order') }}"><i class="bi bi-cart-plus me-1" aria-hidden="true"></i>Order from a manufacturer</a>
+{% endcall %}
+
+<section class="cw-tiles cw-tiles-compact" aria-label="Stock summary">
+    <div class="cw-tile"><span class="cw-tile-body"><span class="cw-tile-label">Stock on hand</span><span class="cw-tile-value">{{ stats.on_hand }}</span><span class="cw-tile-note">packs</span></span></div>
+    <div class="cw-tile"><span class="cw-tile-body"><span class="cw-tile-label">Committed</span><span class="cw-tile-value">{{ stats.committed }}</span><span class="cw-tile-note">reserved for customer orders</span></span></div>
+    <div class="cw-tile"><span class="cw-tile-body"><span class="cw-tile-label">Free stock</span><span class="cw-tile-value">{{ stats.free }}</span><span class="cw-tile-note">on hand minus committed</span></span></div>
+    <div class="cw-tile"><span class="cw-tile-body"><span class="cw-tile-label">Products and sizes</span><span class="cw-tile-value">{{ stats['items'] }}</span></span></div>
+</section>
+
+<form method="get" action="{{ url_for('orders.distributor_inventory') }}" class="cw-panel cw-search" role="search">
+    <div class="cw-search-field">
+        <label for="q" class="form-label">Search</label>
+        <div class="input-group cw-input">
+            <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+            <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="100" placeholder="Product, code or manufacturer">
+        </div>
+    </div>
+    <div class="cw-search-role">
+        <label for="category" class="form-label">Category</label>
+        <select class="form-select" id="category" name="category" data-filter-submit>
+            <option value="">All categories</option>
+            {% for c in categories %}<option value="{{ c }}" {{ 'selected' if c == category }}>{{ c }}</option>{% endfor %}
+        </select>
+    </div>
+    {{ filter_fields(filters, 'Selling price') }}
+    <div class="cw-search-buttons">
+        <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-search me-1" aria-hidden="true"></i>Search</button>
+        {% if q or category or filters.active %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('orders.distributor_inventory') }}">Clear filters</a>{% endif %}
+    </div>
+</form>
+{{ filter_problems(filters) }}
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Stock by product</h2></div>
+    {% if summary %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Product</th><th>Pack size</th><th class="text-end">Received</th><th class="text-end">On hand</th><th class="text-end">Committed</th><th class="text-end">Free</th><th class="text-end">Dispatched</th><th>Price customers pay</th></tr></thead>
+            <tbody>
+                {% set ratings = ratings_for(summary|map(attribute='product_id')) %}
+                {% for s in summary %}
+                <tr>
+                    <td>{{ s.product_name }} <span class="cw-cell-sub">{{ s.product_code }} &middot; {{ s.manufacturer_name }}</span>
+                        {% set r = ratings.get(s.product_id) %}<a class="text-decoration-none small" href="{{ url_for('reviews.product', product_id=s.product_id) }}">{{ stars(r.avg, r.count) if r else stars(None) }}</a></td>
+                    <td class="text-nowrap">{{ s.pack_size }}</td>
+                    <td class="text-end">{{ s.received }}</td>
+                    <td class="text-end">{{ s.on_hand }}</td>
+                    <td class="text-end">{{ s.reserved }}</td>
+                    <td class="text-end"><strong>{{ s.available }}</strong></td>
+                    <td class="text-end">{{ s.dispatched }}</td>
+                    <td>
+                        <form method="post" action="{{ url_for('orders.distributor_price') }}" class="cw-inline-form needs-validation" novalidate>
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="hidden" name="product_id" value="{{ s.product_id }}">
+                            <input type="hidden" name="pack_size" value="{{ s.pack_size }}">
+                            <label class="visually-hidden" for="price_{{ loop.index }}">Price per {{ s.pack_size }} pack of {{ s.product_name }}</label>
+                            <input type="number" class="form-control form-control-sm cw-price-input" id="price_{{ loop.index }}" name="selling_price" value="{{ '%.2f'|format(s.selling_price) }}" min="0" step="0.01" inputmode="decimal" required>
+                            <button type="submit" class="btn btn-sm cw-btn-action cw-btn-neutral" data-loading>Save</button>
+                            <div class="invalid-feedback">Enter a price.</div>
+                        </form>
+                        <span class="cw-cell-sub">Bought at {{ s.purchase_price|money }}</span>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% elif q or category or filters.active %}
+    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No stock matches your search or filters. <span class="cw-empty-action"><a class="btn btn-sm btn-outline-secondary" href="{{ request.path }}"><i class="bi bi-x-circle" aria-hidden="true"></i> Clear filters</a></span></p>
+    {% else %}
+    <div class="cw-empty"><i class="bi bi-box-seam" aria-hidden="true"></i> No stock yet. Packs appear here when an order from a manufacturer is delivered.
+        <div class="mt-3"><a class="btn cw-btn-primary btn-sm" href="{{ url_for('orders.distributor_new_order') }}">Order from a manufacturer</a></div></div>
+    {% endif %}
+</section>
+
+{% if lots or expiry %}
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Stock by production batch</h2>
+        <span class="cw-panel-hint">Expiring soon = within {{ config.EXPIRY_WARNING_DAYS }} days. Expired batches cannot be sold or dispatched.</span></div>
+    <div class="cw-panel-head-pad pt-0">{{ expiry_tabs('orders.distributor_inventory', expiry, expiry_counts) }}</div>
+    {% if not lots %}<p class="cw-empty"><i class="bi bi-calendar-check" aria-hidden="true"></i> No batches {{ 'expiring soon' if expiry == 'soon' else 'past their expiry date' }}.</p>{% else %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Product</th><th>Batch</th><th>Passport</th><th class="text-end">Received</th><th class="text-end">Free</th><th class="text-end">Committed</th><th class="text-end">Dispatched</th><th>First received</th><th>Expiry</th></tr></thead>
+            <tbody>
+                {% for l in lots %}
+                <tr>
+                    <td>{{ l.product_name }} <span class="cw-cell-sub">{{ l.pack_size }}</span></td>
+                    <td class="cw-mono">{{ l.batch_code }}</td>
+                    <td>{% if l.passport_code %}<a class="cw-link cw-mono" href="{{ url_for('passports.view', code=l.passport_code) }}">{{ l.passport_code }}</a>{% else %}<span class="cw-cell-sub">None</span>{% endif %}</td>
+                    <td class="text-end">{{ l.quantity_received }}</td>
+                    <td class="text-end">{{ l.quantity_available }}</td>
+                    <td class="text-end">{{ l.quantity_reserved }}</td>
+                    <td class="text-end">{{ l.quantity_dispatched }}</td>
+                    <td class="cw-cell-small text-nowrap">{{ l.first_received_at.strftime('%d %b %Y') }}</td>
+                    <td class="text-nowrap">{{ expiry_badge(l.expiry_date) }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+</section>
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Stock movement history</h2><span class="cw-panel-hint">Latest 30</span></div>
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>When</th><th>Movement</th><th>Product</th><th>Batch</th><th class="text-end">Change</th><th class="text-end">Free after</th><th>Order</th><th>By</th></tr></thead>
+            <tbody>
+                {% for m in movements %}
+                <tr>
+                    <td class="cw-cell-small text-nowrap">{{ m.created_at.strftime('%d %b %Y, %H:%M') }}</td>
+                    <td><i class="bi bi-{{ m.icon }}" aria-hidden="true"></i> {{ m.label }}</td>
+                    <td>{{ m.product_name }} <span class="cw-cell-sub">{{ m.pack_size }}</span></td>
+                    <td class="cw-mono cw-cell-small">{{ m.batch_code }}</td>
+                    <td class="text-end"><span class="{{ 'cw-change-in' if m.quantity_change > 0 else 'cw-change-out' }}">{{ '+' if m.quantity_change > 0 }}{{ m.quantity_change }}</span></td>
+                    <td class="text-end">{{ m.balance_after }}</td>
+                    <td class="cw-mono cw-cell-small">{% if m.order_number %}<a class="cw-link" href="{{ url_for('orders.detail', number=m.order_number) }}">{{ m.order_number }}</a>{% else %}&mdash;{% endif %}</td>
+                    <td class="cw-cell-small">{{ m.performed_by_name or '—' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

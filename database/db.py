@@ -68,15 +68,31 @@ def transaction():
 
     The connection normally autocommits; START TRANSACTION suspends that until
     COMMIT or ROLLBACK. Any exception rolls everything back and is re-raised.
+
+    Nested use joins the transaction already open (a second START TRANSACTION
+    would silently commit the first), so a service that runs in its own
+    transaction can also be one step of a larger one, such as reserving the
+    stock of every line of an order.
     """
     conn = get_db()
+    if g.get("tx_depth"):
+        g.tx_depth += 1
+        try:
+            yield conn
+        finally:
+            g.tx_depth -= 1
+        return
     conn.begin()
+    g.tx_depth = 1
     try:
         yield conn
     except BaseException:
         conn.rollback()
         raise
-    conn.commit()
+    else:
+        conn.commit()
+    finally:
+        g.tx_depth = 0
 
 
 def init_db():
@@ -98,8 +114,80 @@ def init_db():
         with conn.cursor() as cur:
             for statement in statements:
                 cur.execute(statement)
+            _upgrade(cur, db_name)
     finally:
         conn.close()
+
+
+# Additive changes for databases created before a column or value existed.
+# Each runs only when needed and never removes or rewrites existing data.
+MOVEMENT_TYPES_SQL = (
+    "ENUM('OPENING', 'STOCK_EDIT', 'ADJUSTMENT_IN', 'ADJUSTMENT_OUT', "
+    "'PRODUCTION_CONSUMPTION', 'PRODUCTION_OUTPUT', 'RESERVATION', 'RESERVATION_RELEASE', "
+    "'DISPATCH', 'PURCHASE', 'RETURN') NOT NULL"
+)
+DEALER_MOVEMENT_TYPES_SQL = (
+    "ENUM('RECEIPT', 'RESERVATION', 'RESERVATION_RELEASE', 'DISPATCH', 'RETURN') NOT NULL"
+)
+
+
+def _upgrade(cur, db_name):
+    # Simplification Stage 3: raw material purchases get their own movement type.
+    cur.execute(
+        "SELECT COLUMN_TYPE AS t FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = %s "
+        "AND TABLE_NAME = 'inventory_transactions' AND COLUMN_NAME = 'movement_type'",
+        (db_name,),
+    )
+    row = cur.fetchone()
+    if row and "'RETURN'" not in row["t"]:
+        cur.execute(f"ALTER TABLE `{db_name}`.inventory_transactions "
+                    f"MODIFY movement_type {MOVEMENT_TYPES_SQL}")
+    # Batch expiry: completed batches get an expiry date. Existing completed batches
+    # take their passport's expiry date, or else the default shelf life from completion.
+    cur.execute("SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = %s AND "
+                "TABLE_NAME = 'production_batches' AND COLUMN_NAME = 'expiry_date'", (db_name,))
+    if cur.fetchone() is None:
+        cur.execute(f"ALTER TABLE `{db_name}`.production_batches "
+                    "ADD COLUMN expiry_date DATE NULL AFTER completed_at")
+        months = int(current_app.config.get("BATCH_SHELF_LIFE_MONTHS", 24))
+        cur.execute(
+            f"UPDATE `{db_name}`.production_batches b LEFT JOIN `{db_name}`."
+            "digital_product_passports p ON p.batch_id = b.id "
+            "SET b.expiry_date = COALESCE(p.expiry_date, "
+            "DATE_ADD(DATE(b.completed_at), INTERVAL %s MONTH)) "
+            "WHERE b.status = 'COMPLETED' AND b.completed_at IS NOT NULL", (months,))
+    # Return requests: returned packs move back into stock as 'RETURN'.
+    cur.execute(
+        "SELECT COLUMN_TYPE AS t FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = %s "
+        "AND TABLE_NAME = 'distributor_stock_movements' AND COLUMN_NAME = 'movement_type'",
+        (db_name,),
+    )
+    row = cur.fetchone()
+    if row and "'RETURN'" not in row["t"]:
+        cur.execute(f"ALTER TABLE `{db_name}`.distributor_stock_movements "
+                    f"MODIFY movement_type {DEALER_MOVEMENT_TYPES_SQL}")
+    # Payments: orders get a payment status (existing orders start unpaid).
+    _add_column(cur, db_name, "orders", "payment_status",
+                "ENUM('UNPAID', 'PAID', 'REFUND_REQUESTED', 'REFUNDED') NOT NULL "
+                "DEFAULT 'UNPAID' AFTER total_amount")
+    # Cancellation requests for confirmed orders.
+    previous = "closed_reason"
+    for column, definition in (
+            ("cancel_request_status", "ENUM('PENDING', 'APPROVED', 'REJECTED') NULL"),
+            ("cancel_request_reason", "VARCHAR(500) NULL"),
+            ("cancel_request_response", "VARCHAR(500) NULL"),
+            ("cancel_requested_at", "DATETIME NULL"),
+            ("cancel_decided_at", "DATETIME NULL")):
+        _add_column(cur, db_name, "orders", column, f"{definition} AFTER {previous}")
+        previous = column
+
+
+def _add_column(cur, db_name, table, column, definition):
+    """Add a column only when it is missing; existing rows get its default."""
+    cur.execute("SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = %s "
+                "AND TABLE_NAME = %s AND COLUMN_NAME = %s", (db_name, table, column))
+    if cur.fetchone() is None:
+        cur.execute(f"ALTER TABLE `{db_name}`.`{table}` ADD COLUMN `{column}` {definition}")
 
 
 def init_app(app):

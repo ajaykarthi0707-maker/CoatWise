@@ -1,0 +1,97 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "orders/_macros.html" import order_table, dispatch_status %}
+{% block title %}Orders &amp; Dispatch{% endblock %}
+{% block content %}
+{% set filtered = q or group or order_type %}
+{{ page_head('Orders & Dispatch', url_for('dashboards.admin_dashboard'), 'Dashboard', 'Every order between manufacturers, dealers and customers. Read-only: the suppliers and buyers act on their own orders.') }}
+
+<section class="cw-tiles cw-tiles-compact" aria-label="Orders by status">
+    <a class="cw-tile cw-tile-link {{ 'cw-tile-current' if not group }}" href="{{ url_for('orders.admin_orders', type=order_type or None) }}">
+        <span class="cw-tile-body"><span class="cw-tile-label">All orders</span><span class="cw-tile-value">{{ stats.total }}</span></span></a>
+    {% for key, label in groups.items() %}
+    <a class="cw-tile cw-tile-link {{ 'cw-tile-current' if group == key }}" href="{{ url_for('orders.admin_orders', status=key, type=order_type or None) }}">
+        <span class="cw-tile-body"><span class="cw-tile-label">{{ label }}</span><span class="cw-tile-value">{{ stats[key|lower] }}</span></span></a>
+    {% endfor %}
+    <div class="cw-tile"><span class="cw-tile-body"><span class="cw-tile-label">Order value</span><span class="cw-tile-value">{{ stats.order_value|money }}</span><span class="cw-tile-note">excluding rejected and cancelled</span></span></div>
+    <div class="cw-tile"><span class="cw-tile-body"><span class="cw-tile-label">Dispatches</span><span class="cw-tile-value">{{ stats.dispatches }}</span></span></div>
+</section>
+
+<form method="get" action="{{ url_for('orders.admin_orders') }}" class="cw-panel cw-search" role="search">
+    {% if group %}<input type="hidden" name="status" value="{{ group }}">{% endif %}
+    <div class="cw-search-field">
+        <label for="q" class="form-label">Search</label>
+        <div class="input-group cw-input">
+            <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+            <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="100" placeholder="Order ID, dispatch ID, company or product">
+        </div>
+    </div>
+    <div class="cw-search-role">
+        <label for="type" class="form-label">Order type</label>
+        <select class="form-select" id="type" name="type" data-filter-submit>
+            <option value="">All orders</option>
+            {% for code, label in type_labels.items() %}<option value="{{ code }}" {{ 'selected' if order_type == code }}>{{ label }} ({{ stats.by_type[code] }})</option>{% endfor %}
+        </select>
+    </div>
+    <div class="cw-search-buttons">
+        <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-search me-1" aria-hidden="true"></i>Search</button>
+        {% if filtered %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('orders.admin_orders') }}">Clear</a>{% endif %}
+    </div>
+</form>
+
+<section class="cw-panel cw-panel-flush">
+    {% if orders_list %}
+    {{ order_table(orders_list, 'admin') }}
+    {% else %}
+    <p class="cw-empty"><i class="bi bi-receipt" aria-hidden="true"></i> {{ 'No orders match these filters.' if filtered else 'No orders have been placed yet.' }}</p>
+    {% endif %}
+</section>
+
+<div class="row g-3">
+    <div class="col-xl-6">
+        <section class="cw-panel h-100">
+            <div class="cw-panel-head"><h2>Order activity</h2></div>
+            {% if activity %}
+            <ul class="cw-activity">
+                {% for a in activity %}
+                <li>
+                    <span class="cw-activity-icon"><i class="bi bi-receipt" aria-hidden="true"></i></span>
+                    <span class="cw-activity-body">
+                        <span class="cw-activity-label"><a class="cw-link cw-mono" href="{{ url_for('orders.detail', number=a.order_number) }}">{{ a.order_number }}</a> {{ status_labels[a.status] }}{% if a.note %} <span class="cw-activity-detail">({{ a.note }})</span>{% endif %}</span>
+                        <time datetime="{{ a.created_at.isoformat() }}">{{ a.created_at.strftime('%d %b %Y, %H:%M') }}{% if a.performed_by_company %} &middot; {{ a.performed_by_company }}{% endif %}</time>
+                    </span>
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="cw-empty cw-empty-sm"><i class="bi bi-clock-history" aria-hidden="true"></i> No order activity yet.</p>
+            {% endif %}
+        </section>
+    </div>
+    <div class="col-xl-6">
+        <section class="cw-panel cw-panel-flush h-100">
+            <div class="cw-panel-head cw-panel-head-pad"><h2>Latest dispatches</h2></div>
+            {% if dispatches %}
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead><tr><th>Dispatch</th><th>Order</th><th>Customer</th><th>Status</th></tr></thead>
+                    <tbody>
+                        {% for d in dispatches %}
+                        <tr>
+                            <td class="cw-mono cw-cell-small">{{ d.dispatch_number }}</td>
+                            <td class="cw-mono cw-cell-small"><a class="cw-link" href="{{ url_for('orders.detail', number=d.order_number) }}">{{ d.order_number }}</a></td>
+                            <td class="cw-cell-small">{{ d.buyer_name }}</td>
+                            <td>{{ dispatch_status(d.status) }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="cw-empty cw-empty-sm"><i class="bi bi-truck" aria-hidden="true"></i> No dispatches yet.</p>
+            {% endif %}
+        </section>
+    </div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

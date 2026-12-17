@@ -1,11 +1,20 @@
+{# Server messages as toasts (top right). Without JavaScript they stay visible. #}
 {% with messages = get_flashed_messages(with_categories=true) %}
 {% if messages %}
-<div class="cw-flashes" aria-live="polite">
+<div class="toast-container cw-toasts" aria-live="polite" aria-atomic="false">
     {% for category, message in messages %}
-    {% set icon = {'success': 'check-circle-fill', 'danger': 'exclamation-octagon-fill', 'warning': 'exclamation-triangle-fill'}.get(category, 'info-circle-fill') %}
-    <div class="alert alert-{{ category }} alert-dismissible fade show cw-alert" role="alert">
-        <i class="bi bi-{{ icon }} me-2" aria-hidden="true"></i><span>{{ message }}</span>
-        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    {% set kind = category if category in ('success', 'danger', 'warning') else 'info' %}
+    {% set icon = {'success': 'check-circle-fill', 'danger': 'exclamation-octagon-fill', 'warning': 'exclamation-triangle-fill'}.get(kind, 'info-circle-fill') %}
+    {% set heading = {'success': 'Success', 'danger': 'Something went wrong', 'warning': 'Please note'}.get(kind, 'Information') %}
+    <div class="toast show cw-toast cw-toast-{{ kind }}" role="{{ 'alert' if kind == 'danger' else 'status' }}" aria-atomic="true">
+        <div class="cw-toast-body">
+            <i class="bi bi-{{ icon }} cw-toast-icon" aria-hidden="true"></i>
+            <div class="cw-toast-text">
+                <strong>{{ heading }}</strong>
+                <span>{{ message }}</span>
+            </div>
+            <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Close"></button>
+        </div>
     </div>
     {% endfor %}
 </div>

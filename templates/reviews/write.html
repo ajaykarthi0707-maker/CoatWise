@@ -1,0 +1,29 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head, invalid, feedback %}
+{% block title %}{{ 'Edit review' if existing else 'Write a review' }}{% endblock %}
+{% block content %}
+{{ page_head('Edit your review' if existing else 'Write a review', url_for('orders.detail', number=purchase.order_number), 'Order ' ~ purchase.order_number, purchase.product_name ~ ' (' ~ purchase.product_code ~ ')') }}
+
+<section class="cw-panel cw-narrow">
+    <form method="post" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <fieldset class="mb-3">
+            <legend class="form-label fs-6">Your rating <span class="text-danger">*</span></legend>
+            <div class="cw-star-input {{ 'is-invalid' if errors.get('rating') }}">
+                {% for value in range(5, 0, -1) %}
+                <input type="radio" id="rating{{ value }}" name="rating" value="{{ value }}" {{ 'checked' if form.rating == value|string }} required>
+                <label for="rating{{ value }}" title="{{ value }} star{{ 's' if value != 1 }}"><i class="bi bi-star-fill" aria-hidden="true"></i><span class="visually-hidden">{{ value }} star{{ 's' if value != 1 }}</span></label>
+                {% endfor %}
+            </div>
+            {% if errors.get('rating') %}<div class="invalid-feedback d-block">{{ errors.rating }}</div>{% endif %}
+        </fieldset>
+        <div class="mb-3">
+            <label class="form-label" for="review_text">Your review <span class="cw-cell-sub d-inline">(optional)</span></label>
+            <textarea class="form-control {{ invalid(errors, 'review_text') }}" id="review_text" name="review_text" rows="5" maxlength="{{ text_max }}" placeholder="How did the paint perform? Coverage, finish, drying time...">{{ form.review_text }}</textarea>
+            {{ feedback(errors, 'review_text') }}
+        </div>
+        <button type="submit" class="btn btn-primary">{{ 'Save changes' if existing else 'Publish review' }}</button>
+        <a class="btn btn-outline-secondary" href="{{ url_for('reviews.product', product_id=purchase.product_id) }}">Cancel</a>
+    </form>
+</section>
+{% endblock %}

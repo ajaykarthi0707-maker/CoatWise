@@ -1,0 +1,54 @@
+{# Landing sections shown below the sign-in and registration cards. #}
+<section class="cw-land-section" id="how-it-works" aria-labelledby="how-title">
+    <div class="cw-land-container">
+        <p class="cw-land-eyebrow">How it works</p>
+        <h2 class="cw-land-title" id="how-title">One connected chain: Manufacturer &rarr; Dealer &rarr; Customer</h2>
+        <p class="cw-land-lead">Every tin of paint is traceable from its raw materials to the customer who receives it.</p>
+        <ol class="cw-flow">
+            <li class="cw-flow-step">
+                <span class="cw-flow-icon"><i class="bi bi-buildings" aria-hidden="true"></i></span>
+                <span class="cw-flow-num">Step 1</span>
+                <h3>Manufacturer</h3>
+                <p>Buys raw materials, defines paint recipes, runs production batches, approves quality and issues a QR Paint Passport for every batch. Accepts dealer orders and dispatches stock.</p>
+            </li>
+            <li class="cw-flow-step">
+                <span class="cw-flow-icon"><i class="bi bi-truck" aria-hidden="true"></i></span>
+                <span class="cw-flow-num">Step 2</span>
+                <h3>Dealer</h3>
+                <p>Orders paint from manufacturers, receives it into stock, sets selling prices, accepts customer orders and delivers them. Scans passports to verify every batch.</p>
+            </li>
+            <li class="cw-flow-step">
+                <span class="cw-flow-icon"><i class="bi bi-shop" aria-hidden="true"></i></span>
+                <span class="cw-flow-num">Step 3</span>
+                <h3>Customer</h3>
+                <p>Browses products and dealers, places and pays for orders, tracks each delivery, downloads invoices, verifies the QR passport and rates the products received.</p>
+            </li>
+        </ol>
+    </div>
+</section>
+
+<section class="cw-land-section cw-land-section-alt" id="features" aria-labelledby="features-title">
+    <div class="cw-land-container">
+        <p class="cw-land-eyebrow">Features</p>
+        <h2 class="cw-land-title" id="features-title">Everything a paint business needs, in one place</h2>
+        <div class="cw-feature-grid">
+            <article class="cw-feature"><i class="bi bi-box-seam" aria-hidden="true"></i><h3>Raw materials &amp; recipes</h3><p>Stock levels, purchases, low-stock alerts and predefined paint formulations.</p></article>
+            <article class="cw-feature"><i class="bi bi-gear-wide-connected" aria-hidden="true"></i><h3>Production batches</h3><p>Material checks before starting, automatic stock deduction and finished-goods entry.</p></article>
+            <article class="cw-feature"><i class="bi bi-qr-code" aria-hidden="true"></i><h3>QR Paint Passport</h3><p>A unique QR code per approved batch, scannable by camera or image upload.</p></article>
+            <article class="cw-feature"><i class="bi bi-cart-check" aria-hidden="true"></i><h3>Orders &amp; dispatch</h3><p>Stock reservation, dispatch, delivery tracking, cancellations and returns.</p></article>
+            <article class="cw-feature"><i class="bi bi-credit-card-2-front" aria-hidden="true"></i><h3>Secure payments</h3><p>UPI, cards and net banking through Razorpay, verified on the server, with receipts.</p></article>
+            <article class="cw-feature"><i class="bi bi-calendar2-x" aria-hidden="true"></i><h3>Batch expiry</h3><p>Expiring-soon and expired batches flagged, and expired stock blocked from sale.</p></article>
+            <article class="cw-feature"><i class="bi bi-graph-up-arrow" aria-hidden="true"></i><h3>Reports &amp; analytics</h3><p>Production, stock, sales and order reports with charts, PDF and Excel export.</p></article>
+            <article class="cw-feature"><i class="bi bi-bell" aria-hidden="true"></i><h3>Notifications &amp; support</h3><p>Instant updates on every order and payment, ratings, reviews and support tickets.</p></article>
+        </div>
+        <div class="cw-land-cta">
+            <a class="btn cw-btn-primary" href="{{ url_for('registration.register') }}"><i class="bi bi-person-plus me-2" aria-hidden="true"></i>Create your account</a>
+            <a class="btn btn-outline-secondary" href="{{ url_for('auth.login') }}">I already have an account</a>
+        </div>
+    </div>
+</section>
+
+<footer class="cw-land-footer">
+    <span class="cw-land-brand">COAT<span>WISE</span></span>
+    <span>Smart Paint Manufacturing &amp; Supply Chain Management</span>
+</footer>

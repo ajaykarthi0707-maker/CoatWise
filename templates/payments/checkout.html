@@ -1,0 +1,56 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "payments/_macros.html" import demo_badge %}
+{% block title %}Demo checkout {{ payment.transaction_id }}{% endblock %}
+{% block content %}
+{% call page_head('Demo checkout', url_for('payments.pay', number=payment.order_number), 'Payment page',
+                  flow_label ~ ' · order ' ~ payment.order_number) %}
+    {{ demo_badge() }}
+{% endcall %}
+
+<div class="alert alert-warning cw-alert cw-demo-alert" role="note"><i class="bi bi-cone-striped" aria-hidden="true"></i>
+    <span><strong>{{ demo_label }} payment.</strong> This checkout is for demonstration only: no payment gateway is used,
+    no money moves and no card, UPI or bank details are asked for. Choose an outcome below to see how CoatWise handles it.</span></div>
+
+<div class="row g-3">
+    <div class="col-lg-7">
+        <section class="cw-panel h-100">
+            <div class="cw-panel-head"><h2>Order {{ payment.order_number }}</h2>
+                <span class="cw-panel-hint">{{ items|length }} product{{ 's' if items|length != 1 }}</span></div>
+            <ul class="list-unstyled cw-demo-items mb-3">
+                {% for i in items %}
+                <li><span>{{ i.product_name }} <span class="cw-cell-sub">{{ i.pack_size }} × {{ i.quantity }}</span></span>
+                    <span class="text-nowrap">{{ i.line_total|money }}</span></li>
+                {% endfor %}
+            </ul>
+            <dl class="row cw-details mb-0">
+                <dt class="col-6">Transaction ID</dt><dd class="col-6 cw-mono">{{ payment.transaction_id }}</dd>
+                <dt class="col-6">Paying to</dt><dd class="col-6">{{ payment.payee_company }}</dd>
+                <dt class="col-6">Subtotal</dt><dd class="col-6">{{ payment.subtotal|money }}</dd>
+                <dt class="col-6">GST ({{ '%g'|format(payment.tax_percent|float) }}%)</dt><dd class="col-6">{{ payment.tax_amount|money }}</dd>
+                <dt class="col-6">Amount payable</dt><dd class="col-6"><strong class="cw-demo-total">{{ payment.amount|money }}</strong></dd>
+            </dl>
+        </section>
+    </div>
+    <div class="col-lg-5">
+        <section class="cw-panel h-100 cw-demo-actions">
+            <div class="cw-panel-head"><h2>Choose the outcome</h2></div>
+            <form method="post" action="{{ url_for('payments.simulate', transaction_id=payment.transaction_id, outcome='success') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn cw-btn-primary w-100" data-loading><i class="bi bi-check-circle" aria-hidden="true"></i> Simulate successful payment</button>
+                <p class="cw-panel-note">The payment and the order are marked <strong>Paid</strong>.</p>
+            </form>
+            <form method="post" action="{{ url_for('payments.simulate', transaction_id=payment.transaction_id, outcome='failure') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn cw-btn-action cw-btn-reject w-100" data-loading><i class="bi bi-x-circle" aria-hidden="true"></i> Simulate failed payment</button>
+                <p class="cw-panel-note">The attempt is marked <strong>Failed</strong>; the order shows <strong>Payment failed</strong> and can be paid again.</p>
+            </form>
+            <form method="post" action="{{ url_for('payments.simulate', transaction_id=payment.transaction_id, outcome='cancel') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn cw-btn-action cw-btn-neutral w-100" data-loading><i class="bi bi-arrow-left-circle" aria-hidden="true"></i> Cancel payment</button>
+                <p class="cw-panel-note mb-0">Nothing changes: the order stays <strong>Unpaid</strong> and this attempt stays <strong>Pending</strong>.</p>
+            </form>
+        </section>
+    </div>
+</div>
+{% endblock %}

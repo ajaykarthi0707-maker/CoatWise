@@ -1,0 +1,9 @@
+{# Supplier's reject form. Expects: order #}
+<form method="post" action="{{ url_for('orders.reject', number=order.order_number) }}" class="cw-inline-form needs-validation" novalidate>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label class="visually-hidden" for="reject_reason">Reason for rejecting order {{ order.order_number }}</label>
+    <input type="text" class="form-control form-control-sm" id="reject_reason" name="reason" maxlength="255" required placeholder="Reason for rejecting">
+    <button type="submit" class="btn btn-sm cw-btn-action cw-btn-reject" data-loading
+            data-confirm="Reject order {{ order.order_number }}?{{ ' Its reserved stock is released.' if order.status != 'PENDING' }}"><i class="bi bi-x-octagon" aria-hidden="true"></i> Reject</button>
+    <div class="invalid-feedback">Enter the reason.</div>
+</form>

@@ -16,8 +16,8 @@ ALL_ROLES = BUSINESS_ROLES + (ROLE_ADMIN,)
 
 ROLE_LABELS = {
     ROLE_MANUFACTURER: "Manufacturer",
-    ROLE_DISTRIBUTOR: "Distributor",
-    ROLE_DEALER: "Dealer",
+    ROLE_DISTRIBUTOR: "Dealer",
+    ROLE_DEALER: "Customer",
     ROLE_ADMIN: "Admin",
 }
 
@@ -100,32 +100,23 @@ def dealer_dashboard():
 
 
 def _business_dashboard(template):
-    from modules.activity import recent_for_user
     from modules.workspace import dashboard_context
 
-    return render_template(
-        template,
-        activities=recent_for_user(current_user.id, current_user.created_at),
-        **dashboard_context(current_user.role),
-    )
+    return render_template(template, **dashboard_context(current_user.role))
 
 
 @dashboards_bp.route("/dashboard/admin")
 @role_required(ROLE_ADMIN)
 def admin_dashboard():
-    from modules.activity import recent_account_events
-    from modules.user_management import (
-        pending_users,
-        recent_registrations,
-        role_counts,
-        status_counts,
-    )
+    from database.db import query_one
+    from modules.orders import admin_stats
+    from modules.user_management import pending_users, status_counts
 
+    batches = query_one("SELECT COUNT(*) AS n FROM production_batches WHERE status = 'COMPLETED'")
     return render_template(
         "dashboards/admin_dashboard.html",
         counts=status_counts(),
-        role_counts=role_counts(),
+        orders=admin_stats(),
+        completed_batches=batches["n"],
         pending_users=pending_users(),
-        recent_registrations=recent_registrations(),
-        account_events=recent_account_events(),
     )

@@ -226,7 +226,7 @@ def assign_role(user_id):
 
     # Only the three business roles may be assigned - never ADMIN.
     if new_role not in BUSINESS_ROLES:
-        flash("Only Manufacturer, Distributor or Dealer can be assigned.", "danger")
+        flash("Only Manufacturer, Dealer or Customer can be assigned.", "danger")
         return _back_to_list(user_id)
 
     affected, _ = execute(

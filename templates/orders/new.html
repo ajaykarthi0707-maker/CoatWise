@@ -1,0 +1,124 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head, invalid, feedback %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+{% set supplier_word = 'manufacturer' if supplier_role == 'MANUFACTURER' else 'dealer' %}
+{% call page_head(title, url_for('orders.distributor_orders', view='purchases') if current_user.role == 'DISTRIBUTOR' else url_for('orders.dealer_orders'), 'Orders',
+                  'Choose a ' ~ supplier_word ~ ', enter the number of packs you need and send the order. Nothing is reserved until the ' ~ supplier_word ~ ' accepts it.') %}{% endcall %}
+
+{% if reorder %}
+<div class="alert alert-info cw-alert" role="status"><i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>
+    Reorder of {{ reorder.number }}: the packs below are filled in from that order. Change the quantities if you like, then place the order. Stock is checked again when you place it.
+    {% for l in reorder.lines if not l.available %}
+    <br><strong>{{ l.product_name }} {{ l.pack_size }}:</strong> {% if l.free %}only {{ l.free }} pack(s) available now (you ordered {{ l.quantity }} before), so {{ l.free }} is filled in.{% else %}not available from this dealer right now.{% endif %}
+    {% endfor %}
+</div>
+{% endif %}
+{% if errors.get('items') or errors.get('supplier_id') %}
+<div class="alert alert-danger cw-alert" role="alert"><i class="bi bi-exclamation-octagon-fill me-1" aria-hidden="true"></i>{{ errors.get('items') or errors.get('supplier_id') }}</div>
+{% endif %}
+
+<form method="get" action="{{ url_for(endpoint) }}" class="cw-panel cw-search" role="search">
+    <div class="cw-search-role">
+        <label for="supplier_pick" class="form-label">{{ supplier_word|capitalize }}</label>
+        <select class="form-select" id="supplier_pick" name="supplier_id" data-filter-submit>
+            <option value="">Choose a {{ supplier_word }}</option>
+            {% for s in suppliers %}
+            <option value="{{ s.id }}" {{ 'selected' if supplier and s.id == supplier.id }}>{{ s.company_name }} ({{ s['items'] }} item{{ 's' if s['items'] != 1 }} in stock)</option>
+            {% endfor %}
+        </select>
+    </div>
+    {% if supplier %}
+    <div class="cw-search-field">
+        <label for="q" class="form-label">Search products</label>
+        <div class="input-group cw-input">
+            <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+            <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="100" placeholder="Product name, code or category">
+        </div>
+    </div>
+    {% endif %}
+    <div class="cw-search-buttons">
+        <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-arrow-right me-1" aria-hidden="true"></i>Show products</button>
+    </div>
+</form>
+
+{% if not suppliers %}
+<section class="cw-panel"><p class="cw-empty"><i class="bi bi-buildings" aria-hidden="true"></i> There are no approved {{ supplier_word }}s yet.</p></section>
+{% elif supplier %}
+<form method="post" action="{{ url_for(endpoint, supplier_id=supplier.id) }}" class="needs-validation" novalidate data-order-form>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="supplier_id" value="{{ supplier.id }}">
+    <section class="cw-panel cw-panel-flush">
+        <div class="cw-panel-head cw-panel-head-pad">
+            <h2>Available from {{ supplier.company_name }}</h2>
+            <span class="cw-panel-hint">{{ supplier.full_name }} &middot; {{ supplier.phone }}</span>
+        </div>
+        {% if items %}
+        <div class="table-responsive">
+            <table class="table cw-table align-middle mb-0">
+                <thead>
+                    <tr><th>Product</th><th>Pack size</th>{% if supplier_role == 'DISTRIBUTOR' %}<th>Manufacturer</th>{% endif %}<th class="text-end">Free stock</th><th class="text-end">Price per pack</th><th class="cw-col-qty">Packs to order</th><th class="text-end">Line total</th></tr>
+                </thead>
+                <tbody>
+                    {% for item in items %}
+                    {% set key = item.product_id ~ '|' ~ item.pack_size %}
+                    <tr>
+                        <td>{{ item.product_name }} <span class="cw-cell-sub">{{ item.product_code }} &middot; {{ item.category }} &middot; {{ item.paint_type }}</span></td>
+                        <td class="text-nowrap">{{ item.pack_size }}</td>
+                        {% if supplier_role == 'DISTRIBUTOR' %}<td class="cw-cell-small">{{ item.manufacturer_name }}</td>{% endif %}
+                        <td class="text-end">{{ item.free }} <span class="cw-cell-sub">packs</span></td>
+                        <td class="text-end text-nowrap">{{ item.price|money }}</td>
+                        <td>
+                            <input type="hidden" name="product_id" value="{{ item.product_id }}">
+                            <input type="hidden" name="pack_size" value="{{ item.pack_size }}">
+                            <label class="visually-hidden" for="qty_{{ loop.index }}">Packs of {{ item.product_name }} {{ item.pack_size }}</label>
+                            <input type="number" class="form-control form-control-sm" id="qty_{{ loop.index }}" name="quantity" min="0" max="{{ item.free }}" step="1" inputmode="numeric" placeholder="0"
+                                   value="{{ quantities.get(key, '') }}" data-order-qty data-price="{{ item.price }}">
+                            <div class="invalid-feedback">Whole number, at most {{ item.free }}.</div>
+                        </td>
+                        <td class="text-end text-nowrap" data-order-line>&mdash;</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot>
+                    <tr><th colspan="{{ 6 if supplier_role == 'DISTRIBUTOR' else 5 }}" class="text-end">Order total</th><th class="text-end text-nowrap" data-order-total>&mdash;</th></tr>
+                </tfoot>
+            </table>
+        </div>
+        {% else %}
+        <p class="cw-empty"><i class="bi bi-box-seam" aria-hidden="true"></i> {{ supplier.company_name }} has no free stock{{ ' matching your search' if q }} right now.</p>
+        {% endif %}
+    </section>
+
+    {% if items %}
+    <section class="cw-panel">
+        <div class="cw-panel-head"><h2>Delivery</h2></div>
+        <div class="row g-3">
+            <div class="col-md-8">
+                <label for="delivery_address" class="form-label">Delivery address <span class="cw-optional">(optional)</span></label>
+                <textarea class="form-control {{ invalid(errors, 'delivery_address') }}" id="delivery_address" name="delivery_address" rows="2" maxlength="500" placeholder="{{ default_address }}">{{ form.get('delivery_address', '') }}</textarea>
+                {{ feedback(errors, 'delivery_address', 'At most 500 characters.') }}
+                <div class="form-text">Leave empty to use your company address.</div>
+            </div>
+            <div class="col-md-4">
+                <label for="requested_delivery_date" class="form-label">Requested delivery date <span class="cw-optional">(optional)</span></label>
+                <input type="date" class="form-control {{ invalid(errors, 'requested_delivery_date') }}" id="requested_delivery_date" name="requested_delivery_date" value="{{ form.get('requested_delivery_date', '') }}">
+                {{ feedback(errors, 'requested_delivery_date', 'Choose today or a later date.') }}
+            </div>
+            <div class="col-12">
+                <label for="notes" class="form-label">Notes for the {{ supplier_word }} <span class="cw-optional">(optional)</span></label>
+                <input type="text" class="form-control {{ invalid(errors, 'notes') }}" id="notes" name="notes" maxlength="500" value="{{ form.get('notes', '') }}">
+                {{ feedback(errors, 'notes', 'At most 500 characters.') }}
+            </div>
+        </div>
+        <div class="cw-form-actions">
+            <button type="submit" class="btn cw-btn-primary btn-sm" data-loading data-confirm="Send this order to {{ supplier.company_name }}?"><i class="bi bi-send me-1" aria-hidden="true"></i>Place order</button>
+        </div>
+    </section>
+    {% endif %}
+</form>
+{% else %}
+<section class="cw-panel"><p class="cw-empty"><i class="bi bi-hand-index" aria-hidden="true"></i> Choose a {{ supplier_word }} to see what they can supply.</p></section>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script><script src="{{ url_for('static', filename='js/orders.js') }}"></script>{% endblock %}

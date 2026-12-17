@@ -2,6 +2,9 @@
 {% block body_class %}cw-shell{% endblock %}
 {% block body %}
 {% set pending = pending_approvals() if current_user.role == 'ADMIN' else 0 %}
+{% set open_tickets = open_support_tickets() if current_user.role == 'ADMIN' else 0 %}
+{% set notes = notification_bell() %}
+{% set bell_count = pending + open_tickets + notes.count %}
 {% set name_parts = current_user.full_name.split() %}
 {% set initials = (name_parts[0][:1] ~ (name_parts[-1][:1] if name_parts|length > 1 else ''))|upper if name_parts else '?' %}
 <a class="visually-hidden-focusable cw-skip" href="#cw-main">Skip to content</a>
@@ -20,13 +23,30 @@
                 <ul>
                     {% for item in items %}
                     <li>
+                        {% if item.post %}
+                        <form method="post" action="{{ item.url }}" class="m-0"{% if item.url == url_for('auth.logout') %} data-logout{% endif %}>
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="cw-side-link cw-side-button">
+                                <i class="bi bi-{{ item.icon }}" aria-hidden="true"></i>
+                                <span class="cw-side-label">{{ item.label }}</span>
+                            </button>
+                        </form>
+                        {% else %}
                         <a class="cw-side-link {{ 'active' if item.active }}" href="{{ item.url }}"
                            {% if item.active %}aria-current="page"{% endif %}>
                             <i class="bi bi-{{ item.icon }}" aria-hidden="true"></i>
                             <span class="cw-side-label">{{ item.label }}</span>
-                            {% if item.badge %}<span class="cw-side-badge">{{ item.badge }}</span>
-                            {% elif item.soon %}<span class="cw-side-soon">Soon</span>{% endif %}
+                            {% if item.badge %}<span class="cw-side-badge">{{ item.badge }}</span>{% endif %}
                         </a>
+                        {% endif %}
+                        {% if item.children %}
+                        <ul class="cw-side-sub">
+                            {% for child in item.children %}
+                            <li><a class="cw-side-sublink {{ 'active' if child.active }}" href="{{ child.url }}"
+                                   {% if child.active %}aria-current="page"{% endif %}>{{ child.label }}</a></li>
+                            {% endfor %}
+                        </ul>
+                        {% endif %}
                     </li>
                     {% endfor %}
                 </ul>
@@ -50,12 +70,13 @@
             <div class="cw-topbar-actions">
                 <div class="dropdown">
                     <button type="button" class="cw-icon-btn" data-bs-toggle="dropdown" aria-expanded="false"
-                            aria-label="Notifications{{ ' (' ~ pending ~ ' new)' if pending }}">
+                            aria-label="Notifications{{ ' (' ~ bell_count ~ ' new)' if bell_count }}">
                         <i class="bi bi-bell" aria-hidden="true"></i>
-                        {% if pending %}<span class="cw-bell-count">{{ pending }}</span>{% endif %}
+                        {% if bell_count %}<span class="cw-bell-count">{{ bell_count if bell_count < 100 else '99+' }}</span>{% endif %}
                     </button>
                     <div class="dropdown-menu dropdown-menu-end cw-menu">
                         <p class="cw-menu-title">Notifications</p>
+                        {% if current_user.role == 'ADMIN' %}
                         {% if pending %}
                         <a class="dropdown-item cw-menu-notice" href="{{ url_for('user_management.users', status='PENDING') }}">
                             <i class="bi bi-person-check" aria-hidden="true"></i>
@@ -64,8 +85,33 @@
                                 <small>Review and approve or reject.</small>
                             </span>
                         </a>
+                        {% endif %}
+                        {% if open_tickets %}
+                        <a class="dropdown-item cw-menu-notice" href="{{ url_for('support.admin_index', status='OPEN') }}">
+                            <i class="bi bi-life-preserver" aria-hidden="true"></i>
+                            <span>
+                                <strong>{{ open_tickets }} open support ticket{{ 's' if open_tickets != 1 }}</strong>
+                                <small>Reply and update their status.</small>
+                            </span>
+                        </a>
+                        {% endif %}
+                        {% if not pending and not open_tickets %}
+                        <p class="cw-menu-empty">No new notifications.</p>
+                        {% endif %}
+                        {% else %}
+                        {% set centre = url_for('orders.dealer_notifications') if current_user.role == 'DEALER' else url_for('notifications.index') %}
+                        {% if notes.count %}
+                        <a class="dropdown-item cw-menu-notice" href="{{ centre }}?state=unread">
+                            <i class="bi bi-bell" aria-hidden="true"></i>
+                            <span>
+                                <strong>{{ notes.count }} unread notification{{ 's' if notes.count != 1 }}</strong>
+                                <small>Orders, payments, returns, stock alerts and support replies.</small>
+                            </span>
+                        </a>
                         {% else %}
                         <p class="cw-menu-empty">No new notifications.</p>
+                        {% endif %}
+                        <a class="cw-menu-footer cw-link" href="{{ centre }}">View all notifications{% if notes.count %} ({{ notes.count }} unread){% endif %}</a>
                         {% endif %}
                     </div>
                 </div>
@@ -88,7 +134,7 @@
                         <a class="dropdown-item" href="{{ url_for('profile.edit') }}"><i class="bi bi-pencil-square" aria-hidden="true"></i> Edit Profile</a>
                         <a class="dropdown-item" href="{{ url_for('profile.change_password') }}"><i class="bi bi-key" aria-hidden="true"></i> Change Password</a>
                         <hr class="dropdown-divider">
-                        <form method="post" action="{{ url_for('auth.logout') }}" class="m-0">
+                        <form method="post" action="{{ url_for('auth.logout') }}" class="m-0" data-logout>
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <button type="submit" class="dropdown-item cw-menu-logout">
                                 <i class="bi bi-box-arrow-right" aria-hidden="true"></i> Logout
@@ -105,6 +151,23 @@
         </main>
 
         <footer class="cw-app-footer">COATWISE &middot; Smart Manufacturing. Smarter Decisions.</footer>
+    </div>
+</div>
+
+{# Logout confirmation: "Yes, Logout" submits the existing logout form. #}
+<div class="modal fade cw-confirm" id="cwLogoutModal" tabindex="-1" aria-labelledby="cwLogoutTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-body">
+                <div class="cw-confirm-icon cw-confirm-icon-logout"><i class="bi bi-box-arrow-right" aria-hidden="true"></i></div>
+                <h2 class="h5 mb-2" id="cwLogoutTitle">Confirm Logout</h2>
+                <p class="mb-0">Are you sure you want to log out of your CoatWise account?</p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-danger" data-logout-confirm>Yes, Logout</button>
+            </div>
+        </div>
     </div>
 </div>
 {% endblock %}

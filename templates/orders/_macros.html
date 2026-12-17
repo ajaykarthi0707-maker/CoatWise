@@ -1,0 +1,74 @@
+{# Shared pieces of the Phase 6 order and dispatch pages. #}
+
+{% macro order_status(status, customer=False) %}
+{# The detailed stored steps are shown as one of seven simple statuses; a customer
+   sees "Confirmed" for an order that is accepted or being processed. #}
+{% set labels = {'PENDING': 'Pending', 'ACCEPTED': 'Accepted', 'STOCK_RESERVED': 'Accepted', 'PROCESSING': 'Processing', 'READY_FOR_DISPATCH': 'Processing', 'DISPATCHED': 'Dispatched', 'IN_TRANSIT': 'Dispatched', 'DELIVERED': 'Delivered', 'REJECTED': 'Rejected', 'CANCELLED': 'Cancelled'} %}
+{% if customer %}{% set labels = dict(labels, ACCEPTED='Confirmed', STOCK_RESERVED='Confirmed', PROCESSING='Confirmed', READY_FOR_DISPATCH='Confirmed') %}{% endif %}
+<span class="cw-status cw-status-order-{{ status|lower }}">{{ labels.get(status, status) }}</span>
+{% endmacro %}
+
+{% macro dispatch_status(status) %}
+{% set labels = {'PENDING': 'Pending', 'READY_FOR_DISPATCH': 'Ready for dispatch', 'DISPATCHED': 'Dispatched', 'IN_TRANSIT': 'In transit', 'DELIVERED': 'Delivered', 'CANCELLED': 'Cancelled'} %}
+<span class="cw-status cw-status-dispatch-{{ status|lower }}">{{ labels.get(status, status) }}</span>
+{% endmacro %}
+
+{# Order Created -> ... -> Delivered, with when each step was reached. #}
+{% macro tracking(steps, order) %}
+{% if order.status in ('REJECTED', 'CANCELLED') %}
+<p class="cw-track-closed"><i class="bi bi-x-octagon" aria-hidden="true"></i>
+    {{ 'Rejected by the supplier' if order.status == 'REJECTED' else 'Cancelled' }}{% if order.closed_at %} on {{ order.closed_at.strftime('%d %b %Y, %H:%M') }}{% endif %}{% if order.closed_reason %}: {{ order.closed_reason }}{% endif %}</p>
+{% endif %}
+<ol class="cw-track" aria-label="Order tracking">
+    {% for step in steps %}
+    <li class="cw-track-step cw-track-{{ step.state }}" {% if step.state == 'current' %}aria-current="step"{% endif %}>
+        <span class="cw-track-dot" aria-hidden="true">{% if step.state == 'done' %}<i class="bi bi-check-lg"></i>{% else %}{{ loop.index }}{% endif %}</span>
+        <span class="cw-track-label">{{ step.label }}</span>
+        <span class="cw-track-time">{{ step.at.strftime('%d %b, %H:%M') if step.at else '' }}</span>
+    </li>
+    {% endfor %}
+</ol>
+{% endmacro %}
+
+{# Order table. perspective: 'supplier' (show buyer), 'buyer' (show supplier) or 'admin' (both). #}
+{# customer: a customer's own orders - customer status names, Reorder and Invoice. #}
+{% macro order_table(rows, perspective, customer=False) %}
+<div class="table-responsive">
+    <table class="table cw-table align-middle mb-0">
+        <thead>
+            <tr>
+                <th>Order number</th>
+                {% if perspective != 'buyer' %}<th>Buyer</th>{% endif %}
+                {% if perspective != 'supplier' %}<th>Seller</th>{% endif %}
+                <th>Products</th>
+                <th class="text-end">Packs</th>
+                <th class="text-end">Total</th>
+                <th>Order date</th>
+                <th>Status</th>
+                {% if customer %}<th class="text-end">Actions</th>{% endif %}
+            </tr>
+        </thead>
+        <tbody>
+            {% for o in rows %}
+            <tr>
+                <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('orders.detail', number=o.order_number) }}">{{ o.order_number }}</a></td>
+                {% if perspective != 'buyer' %}<td>{{ o.buyer_name }} <span class="cw-cell-sub">{{ o.buyer_role|role_label }}</span></td>{% endif %}
+                {% if perspective != 'supplier' %}<td>{{ o.supplier_name }} <span class="cw-cell-sub">{{ o.supplier_role|role_label }}</span></td>{% endif %}
+                <td class="cw-cell-small">{{ o.item_summary }}</td>
+                <td class="text-end">{{ o.pack_count }}</td>
+                <td class="text-end text-nowrap">{{ o.total_amount|money }}</td>
+                <td class="cw-cell-small text-nowrap">{{ o.created_at.strftime('%d %b %Y') }}</td>
+                <td>{{ order_status(o.status, customer) }}{% if o.cancel_request_status %} <span class="cw-cell-sub">{{ {'PENDING': 'Cancellation requested', 'APPROVED': 'Cancelled on request', 'REJECTED': 'Cancellation rejected'}[o.cancel_request_status] }}</span>{% endif %}</td>
+                {% if customer %}
+                <td class="text-end text-nowrap">
+                    {% if o.payment_status == 'UNPAID' and o.status in ('ACCEPTED', 'STOCK_RESERVED', 'PROCESSING', 'READY_FOR_DISPATCH', 'DISPATCHED', 'IN_TRANSIT', 'DELIVERED') %}<a class="btn btn-sm cw-btn-primary" href="{{ url_for('payments.pay', number=o.order_number) }}"><i class="bi bi-credit-card" aria-hidden="true"></i> Pay</a>{% endif %}
+                    <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('orders.reorder', number=o.order_number) }}"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> Reorder</a>
+                    {% if o.status not in ('REJECTED', 'CANCELLED') %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('orders.invoice', number=o.order_number) }}"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Invoice</a>{% endif %}
+                </td>
+                {% endif %}
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endmacro %}
