@@ -181,6 +181,19 @@
         CW.progress.done();
     });
 
+    // --- No chart hover while scrolling ------------------------------------------------------------
+    // Charts slide under a still cursor while the page scrolls; their tooltips would pop in and
+    // out on every frame (seen as flicker). Charts ignore the pointer until scrolling stops.
+    var scrollIdle = null;
+    window.addEventListener("scroll", function () {
+        if (!document.querySelector("canvas")) { return; }
+        document.documentElement.classList.add("cw-scrolling");
+        clearTimeout(scrollIdle);
+        scrollIdle = setTimeout(function () {
+            document.documentElement.classList.remove("cw-scrolling");
+        }, 150);
+    }, { passive: true });
+
     // --- Chart skeletons: shown until the chart has been drawn ----------------------------------
     window.addEventListener("load", function () {
         document.querySelectorAll(".cw-chart-box").forEach(function (box) {
