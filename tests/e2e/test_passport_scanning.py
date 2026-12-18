@@ -107,7 +107,7 @@ def test_uploading_a_valid_passport_qr(browser, live, qr_files, role, picture):
     upload(session, qr_files[picture])
     expect_passport(session, live["valid"], "Genuine and valid")
     html = session.page.content()
-    assert live["valid"]["batch_code"] in html and "Quality test results" in html
+    assert live["valid"]["batch_code"] in html and "Quality approved" in html
     for secret in ("₹", "Titanium", "Supplier", live["valid"]["verify_token"]):
         assert secret not in html, secret  # nothing confidential is shown
     assert session.errors == []

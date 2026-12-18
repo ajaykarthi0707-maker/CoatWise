@@ -2234,6 +2234,7 @@ body {
 .btn.cw-busy { cursor: progress; opacity: 0.85; pointer-events: none; }
 
 .cw-chart-box { position: relative; }
+.cw-scrolling canvas { pointer-events: none; }  /* see ui.js: no tooltip flicker while scrolling */
 .cw-chart-box:not(.cw-chart-ready)::before {
     content: "";
     position: absolute;
@@ -2290,6 +2291,9 @@ body {
 /* --- Responsive: tablets and phones ---------------------------------------------------- */
 body { overflow-x: clip; }
 .cw-main, .cw-panel, .cw-content { min-width: 0; }
+/* Keep absolutely positioned items (screen-reader labels) inside the table scroller,
+   otherwise they widen the page on phones. */
+.table-responsive { position: relative; }
 .cw-main img, .cw-main canvas { max-width: 100%; }
 @media (max-width: 991.98px) {
     .cw-shell .cw-main { padding-left: 1rem; padding-right: 1rem; }
