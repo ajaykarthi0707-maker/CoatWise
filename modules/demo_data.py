@@ -136,16 +136,16 @@ GOOD = {"VISC": 101, "DENS": "1.36", "PH": "8.4", "DRY": 35, "COVER": 12, "ADH":
 # completed), packs produced, quality outcome and passport.
 BATCHES = [
     dict(key="PIE", qty=500, days=118, packs={"20 L": 10, "10 L": 25, "4 L": 12},
-         quality="PASS", passport="ACTIVE", expiry_years=3),
+         quality="PASS", passport="ACTIVE"),
     dict(key="EXT", qty=400, days=96, packs={"20 L": 12, "10 L": 10, "4 L": 14},
-         quality="PASS", passport="ACTIVE", expiry_years=3),
+         quality="PASS", passport="ACTIVE"),
     dict(key="DIS", qty=300, days=74, packs={"20 kg": 10, "10 kg": 6, "5 kg": 7},
          quality="FAIL", values={"VISC": 124, "DENS": "1.55"}),
     dict(key="ENA", qty=200, days=55, packs={"20 L": 6, "4 L": 18},
          quality="PASS", values={"DENS": "1.22", "PH": "", "DRY": 180},
          passport="REVOKED", revoke="Recall: gloss below specification in retained sample"),
     dict(key="PIE", qty=600, days=33, packs={"20 L": 15, "10 L": 20, "1 L": 96},
-         quality="PASS", passport="ACTIVE", expiry_years=3),
+         quality="PASS", passport="ACTIVE"),
     dict(key="PRI", qty=400, days=14, packs={"20 L": 12, "10 L": 10, "4 L": 10},
          quality="IN_PROGRESS"),
     dict(key="WPR", qty=250, days=5, packs={"20 L": 8, "10 L": 8}, quality=None),
@@ -179,7 +179,8 @@ def _shift_batch(batch_id, days):
     """Move a finished batch and everything recorded for it ``days`` into the past."""
     interval = f"INTERVAL {int(days)} DAY"
     for table, columns, key in (
-        ("production_batches", ("created_at", "started_at", "completed_at", "cancelled_at"), "id"),
+        ("production_batches", ("created_at", "started_at", "completed_at", "cancelled_at",
+                                "expiry_date"), "id"),
         ("production_events", ("created_at",), "batch_id"),
         ("finished_goods_inventory", ("manufactured_at", "created_at"), "batch_id"),
         ("inventory_transactions", ("created_at",), "batch_id"),
@@ -319,12 +320,9 @@ def seed(client_factory, log=print):
         execute("UPDATE quality_tests SET submitted_at = %s + INTERVAL 15 HOUR WHERE id = %s",
                 (tested_on, test["id"]))
         if spec.get("passport"):
-            expiry = None
-            if spec.get("expiry_years"):
-                made = date.today() - timedelta(days=spec["days"])
-                expiry = made.replace(year=made.year + spec["expiry_years"]).isoformat()
+            # No expiry date sent: the passport takes the batch's (manufacture + shelf life).
             passport = _check(client.post("/api/passports", json={
-                "batch_id": batch["id"], "expiry_date": expiry}), "passport")
+                "batch_id": batch["id"]}), "passport")
             counts["passports"] += 1
             if spec["passport"] == "REVOKED":
                 _check(client.post(f"/api/passports/{passport['passport_code']}/revoke",
@@ -537,7 +535,8 @@ def remove(log=print):
         execute(f"DELETE FROM distributor_stock WHERE distributor_id IN ({marks}) "
                 f"OR manufacturer_id IN ({marks})", user_ids + user_ids)
         if maker:
-            for table in ("digital_product_passports", "quality_test_results", "quality_tests",
+            for table in ("packaging_runs", "digital_product_passports", "quality_test_results",
+                          "quality_tests",
                           "quality_parameters", "inventory_transactions",
                           "finished_goods_inventory", "production_costs", "production_expenses",
                           "production_events", "production_consumption", "production_batches",

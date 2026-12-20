@@ -1,0 +1,96 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head, invalid, feedback %}
+{% from "dashboards/_macros.html" import stat_card %}
+{% from "receivables/_macros.html" import invoice_badge, payment_badge, simulated_note %}
+{% block title %}Invoices to pay{% endblock %}
+{% block content %}
+{{ page_head('Invoices to pay', url_for('dashboards.my_dashboard'), 'Dashboard', 'Invoices from manufacturers for orders delivered to you. Pay in full or in parts.') }}
+{{ simulated_note() }}
+
+<section class="cw-tiles" aria-label="Your invoices">
+    {{ stat_card('Total invoiced', totals.to_receive|money, 'receipt') }}
+    {{ stat_card('Paid (verified)', totals.received|money, 'cash-coin', tone='approved') }}
+    {{ stat_card('Outstanding balance', totals.pending|money, 'hourglass-split', tone='pending' if totals.pending > 0 else '', note=(totals.awaiting|money ~ ' awaiting verification') if totals.awaiting_count else None) }}
+    {{ stat_card('Unpaid / paid invoices', totals.pending_invoices ~ ' / ' ~ totals.paid_invoices, 'files') }}
+</section>
+
+<section class="cw-panel">
+    <div class="cw-panel-head"><h2>Submit a payment</h2></div>
+    {% set payable = outstanding|selectattr('order_payment_status', 'equalto', 'UNPAID')|list %}
+    {% if payable %}
+    <form method="post" action="{{ url_for('receivables.dealer_pay') }}" class="needs-validation" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="row g-3 mb-3">
+            <div class="col-md-8">
+                <label for="invoice_number" class="form-label">Invoice being paid</label>
+                <select class="form-select {{ invalid(errors, 'invoice_number') }}" id="invoice_number" name="invoice_number" required>
+                    <option value="">Choose an invoice</option>
+                    {% for r in payable %}
+                    <option value="{{ r.invoice_number }}" {{ 'selected' if form.get('invoice_number') == r.invoice_number }}>{{ r.invoice_number }} · {{ r.manufacturer_name }} · balance {{ r.balance|money }}{{ ' (' ~ r.awaiting|money ~ ' awaiting verification)' if r.awaiting_count }}</option>
+                    {% endfor %}
+                </select>
+                {{ feedback(errors, 'invoice_number', 'Choose the invoice you are paying.') }}
+            </div>
+        </div>
+        {% include "receivables/_payment_fields.html" %}
+    </form>
+    {% else %}
+    <p class="cw-empty cw-empty-sm"><i class="bi bi-check2-all" aria-hidden="true"></i> You have no outstanding invoices.</p>
+    {% endif %}
+</section>
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>My invoices</h2><span class="cw-panel-hint">{{ rows|length }} invoice{{ 's' if rows|length != 1 }}</span></div>
+    {% if rows %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Invoice Number</th><th>Manufacturer</th><th>Order ID</th><th class="text-end">Invoice Amount</th><th class="text-end">Paid</th><th class="text-end">Balance</th><th>Payment Date</th><th>Status</th><th class="text-end">Action</th></tr></thead>
+            <tbody>
+                {% for r in rows %}
+                <tr>
+                    <td class="cw-mono text-nowrap">{{ r.invoice_number }}<span class="cw-cell-sub">Delivered {{ r.delivered_at.strftime('%d %b %Y') }}</span></td>
+                    <td>{{ r.manufacturer_name }}</td>
+                    <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('orders.detail', number=r.order_number) }}">{{ r.order_number }}</a></td>
+                    <td class="text-end text-nowrap">{{ r.invoice_amount|money }}</td>
+                    <td class="text-end text-nowrap">{{ r.amount_received|money }}</td>
+                    <td class="text-end text-nowrap"><strong>{{ r.balance|money }}</strong>{% if r.awaiting_count %}<span class="cw-cell-sub">{{ r.awaiting|money }} awaiting verification</span>{% endif %}</td>
+                    <td class="text-nowrap cw-cell-small">{{ r.last_payment_at.strftime('%d %b %Y') if r.last_payment_at else '—' }}</td>
+                    <td>{{ invoice_badge(r.status, labels) }}</td>
+                    <td class="text-end"><a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('receivables.dealer_detail', invoice=r.invoice_number) }}">View Details</a></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="cw-empty"><i class="bi bi-receipt" aria-hidden="true"></i> No invoices yet. An invoice appears here when a manufacturer delivers an order to you.</div>
+    {% endif %}
+</section>
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>My payment history</h2></div>
+    {% if history %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Receipt</th><th>Invoice</th><th>Payment date</th><th>Reference</th><th class="text-end">Amount</th><th>Status</th><th></th></tr></thead>
+            <tbody>
+                {% for p in history %}
+                <tr>
+                    <td class="cw-mono text-nowrap">{{ p.receipt_number }}</td>
+                    <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('receivables.dealer_detail', invoice=p.invoice_number) }}">{{ p.invoice_number }}</a></td>
+                    <td class="text-nowrap">{{ p.payment_date.strftime('%d %b %Y') }}</td>
+                    <td class="cw-mono">{{ p.payment_reference }}</td>
+                    <td class="text-end text-nowrap">{{ p.amount|money }}</td>
+                    <td>{{ payment_badge(p.status, payment_labels) }}{% if p.reject_reason %}<span class="cw-cell-sub">{{ p.reject_reason }}</span>{% endif %}</td>
+                    <td class="text-end">{% if p.status == 'VERIFIED' %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('receivables.receipt', receipt=p.receipt_number) }}"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Receipt</a>{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="cw-empty cw-empty-sm"><i class="bi bi-credit-card" aria-hidden="true"></i> No payments submitted yet.</p>
+    {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

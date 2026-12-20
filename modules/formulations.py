@@ -22,6 +22,7 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 
 from database.db import execute, query_all, query_one, transaction
 from modules.catalog_common import (
+    BASE_UNIT,
     MAX_QUANTITY,
     QUANTITY_PLACES,
     RECORD_STATUSES,
@@ -32,6 +33,7 @@ from modules.catalog_common import (
     Validator,
     compatible,
     convert,
+    dimension,
     like_pattern,
     normalize_unit,
     owner_id,
@@ -354,6 +356,34 @@ def base_totals(items):
     return totals_by_dimension((i["quantity"], i["unit"]) for i in items)
 
 
+_SMALLER = {"kg": "g", "L": "ml"}
+
+
+def per_base_unit(quantity, unit, batch_quantity, batch_unit):
+    """An ingredient's amount for 1 L (or 1 kg / 1 pc) of product.
+
+    ``quantity`` ``unit`` is the recipe amount for ``batch_quantity``
+    ``batch_unit``. Example: 10 kg per 100 L -> (100, 'g', 'L'), i.e. 100 g per
+    1 L. Amounts under 1 kg or 1 L are shown in g or ml so they stay readable.
+    Returns (amount, unit, base unit of the product).
+    """
+    base = BASE_UNIT[dimension(batch_unit)]
+    value = Decimal(quantity) * convert(1, base, batch_unit) / Decimal(batch_quantity)
+    if unit in _SMALLER and value < 1:
+        value, unit = convert(value, unit, _SMALLER[unit]), _SMALLER[unit]
+    return round_quantity(value), unit, base
+
+
+def add_per_unit(items, batch_quantity, batch_unit, quantity_key="quantity", unit_key="unit"):
+    """Set ``per_unit_quantity``/``per_unit_unit``/``per_unit_base`` on each item."""
+    for item in items:
+        value, value_unit, base = per_base_unit(
+            item[quantity_key], item[unit_key], batch_quantity, batch_unit)
+        item["per_unit_quantity"], item["per_unit_unit"], item["per_unit_base"] = (
+            value, value_unit, base)
+    return items
+
+
 def parse_requirement_request(source, formulation):
     """Read ``quantity`` and ``unit`` for a scaled calculation.
 
@@ -392,7 +422,13 @@ def scale(formulation, items, quantity, unit):
         required = Decimal(item["quantity"]) * factor
         in_stock_unit = convert(required, item["unit"], item["material_unit"])
         available = Decimal(item["current_stock"])
+        per_unit, per_unit_unit, base = per_base_unit(
+            item["quantity"], item["unit"], formulation["batch_quantity"],
+            formulation["batch_unit"])
         lines.append({
+            "per_unit_quantity": per_unit,
+            "per_unit_unit": per_unit_unit,
+            "per_unit_base": base,
             "raw_material_id": item["raw_material_id"],
             "material_name": item["material_name"],
             "material_code": item["material_code"],
@@ -410,6 +446,7 @@ def scale(formulation, items, quantity, unit):
         "batch_quantity": formulation["batch_quantity"],
         "batch_unit": formulation["batch_unit"],
         "scale_factor": factor.quantize(Decimal("0.000001")),
+        "per_unit_base": BASE_UNIT[dimension(formulation["batch_unit"])],
         "lines": lines,
         "totals": totals_by_dimension(
             (line["required_quantity"], line["unit"]) for line in lines
@@ -442,7 +479,8 @@ def _form_context(form, items, errors, formulation=None):
         ),
         "materials": query_all(
             "SELECT id, material_name, material_code, unit FROM raw_materials "
-            "WHERE manufacturer_id = %s AND status = %s ORDER BY material_name",
+            "WHERE manufacturer_id = %s AND status = %s AND bucket_litres IS NULL "
+            "ORDER BY material_name",
             (mine, STATUS_ACTIVE),
         ),
     }
@@ -502,7 +540,8 @@ def detail(formulation_id):
 
     mine = owner_id()
     formulation = _get_or_404(formulation_id)
-    items = get_items(formulation_id)
+    items = add_per_unit(get_items(formulation_id), formulation["batch_quantity"],
+                         formulation["batch_unit"])
     result, calc_errors = None, {}
     calc = {"quantity": request.args.get("quantity", ""), "unit": request.args.get("unit", "")}
     if calc["quantity"]:

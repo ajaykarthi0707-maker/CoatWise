@@ -39,7 +39,8 @@
                     <thead>
                         <tr>
                             <th>Raw Material</th>
-                            <th class="text-end">Required</th>
+                            <th class="text-end">Per 1 {{ lines[0].per_unit_base if lines else batch.unit }}</th>
+                            <th class="text-end">Required for {{ batch.planned_quantity|qty }} {{ batch.unit }}</th>
                             {% if editable or running %}<th class="text-end">Free stock</th>{% endif %}
                             {% if editable %}<th>Availability</th>{% endif %}
                             {% if not editable %}<th class="text-end">Actual used</th>{% endif %}
@@ -50,6 +51,7 @@
                         <tr>
                             <td><a class="cw-link" href="{{ url_for('raw_materials.detail', material_id=line.raw_material_id) }}">{{ line.material_name }}</a>
                                 <span class="cw-cell-sub">{{ line.material_code }}</span></td>
+                            <td class="text-end text-nowrap">{{ line.per_unit_quantity|qty }} {{ line.per_unit_unit }}</td>
                             <td class="text-end text-nowrap"><strong>{{ line.planned_quantity|qty }} {{ line.unit }}</strong></td>
                             {% if editable or running %}
                             <td class="text-end text-nowrap">{{ line.free|qty }} {{ line.unit }}{% if line.committed %}<span class="cw-cell-sub">{{ line.committed|qty }} {{ line.unit }} needed by batches in progress</span>{% endif %}</td>
@@ -70,7 +72,8 @@
         {% if running %}
         <section class="cw-panel" id="complete">
             <div class="cw-panel-head"><h2>Complete production</h2></div>
-            <form method="post" action="{{ url_for('production.consumption', batch_id=batch.id) }}" class="needs-validation" novalidate>
+            <form method="post" action="{{ url_for('production.consumption', batch_id=batch.id) }}" class="needs-validation" novalidate
+                  {% if bucket_stock %}data-bucket-calc data-quantity-input="produced_quantity" data-quantity-unit="{{ batch.unit }}"{% endif %}>
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="action" value="complete">
                 <h3 class="cw-subhead">Raw material actually used</h3>
@@ -99,6 +102,45 @@
                     {% endfor %}
                 </div>
                 <p class="form-text">The quantity produced is calculated from the packs filled and added to finished paint stock.</p>
+
+                <div class="cw-pack-later">
+                    <h3 class="cw-subhead">Or: total quantity produced and buckets filled</h3>
+                    <label for="produced_quantity" class="form-label">Total quantity produced ({{ batch.unit }}) <span class="cw-optional">(leave the packs above empty)</span></label>
+                    <input type="number" class="form-control cw-pack-input" id="produced_quantity" name="produced_quantity" min="0" step="0.001" inputmode="decimal" placeholder="e.g. 100" aria-describedby="produced_help">
+                    <div class="form-text" id="produced_help">Paint not filled into buckets now stays unpacked in finished paint stock; pack it later in <a class="cw-link" href="{{ url_for('packaging.index') }}">Packaging</a>.</div>
+                    <div class="invalid-feedback">Enter a quantity above zero.</div>
+                    {% if bucket_stock %}
+                    <div class="table-responsive mt-3">
+                        <table class="table cw-table align-middle mb-0">
+                            <thead><tr><th>Bucket size</th><th class="text-end">Empty buckets in stock</th><th>Buckets to fill <span class="cw-optional">(optional)</span></th><th class="text-end">Capacity</th><th>Stock check</th></tr></thead>
+                            <tbody>
+                                {% for size, row in bucket_stock.items() %}
+                                <tr>
+                                    <td><strong>{{ size }} L</strong></td>
+                                    <td class="text-end">{{ '{:,}'.format(row.available) }}</td>
+                                    <td>
+                                        <label class="visually-hidden" for="buckets_{{ size }}">Number of {{ size }} L buckets</label>
+                                        <input type="number" class="form-control form-control-sm cw-pack-input" id="buckets_{{ size }}" name="buckets_{{ size }}" min="0" step="1" inputmode="numeric" placeholder="0" data-size="{{ size }}" data-available="{{ row.available }}">
+                                        <div class="invalid-feedback">Whole number, 0 or more.</div>
+                                    </td>
+                                    <td class="text-end text-nowrap" id="cap_{{ size }}">0 L</td>
+                                    <td id="check_{{ size }}"></td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                            <tfoot><tr><th>Total</th><th></th><th id="total_buckets">0 buckets</th><th class="text-end text-nowrap" id="total_capacity">0 L</th><th></th></tr></tfoot>
+                        </table>
+                    </div>
+                    <div class="cw-pack-summary mt-3" aria-live="polite">
+                        <div><span class="cw-tile-label">Total bucket capacity</span><strong id="sum_capacity">0 L</strong></div>
+                        <div><span class="cw-tile-label">Paint filled in buckets</span><strong id="sum_packed">0 L</strong></div>
+                        <div><span class="cw-tile-label">Remaining, stays unpacked</span><strong id="sum_remaining">0 L</strong></div>
+                        <div><span class="cw-tile-label">Total buckets</span><strong id="sum_buckets">0</strong></div>
+                    </div>
+                    <div id="pack-warnings" class="mt-2" aria-live="polite"></div>
+                    <p class="form-text">The total bucket capacity may not be more than the quantity produced. Buckets are checked and deducted from stock only when the batch is completed.</p>
+                    {% endif %}
+                </div>
 
                 <label for="complete_note" class="form-label">Note <span class="cw-optional">(optional)</span></label>
                 <input type="text" class="form-control" id="complete_note" name="note" maxlength="200">
@@ -183,6 +225,10 @@
                 <dt class="col-6">Created</dt><dd class="col-6">{{ batch.created_at.strftime('%d %b %Y') }}</dd>
                 <dt class="col-6">Started</dt><dd class="col-6">{{ batch.started_at.strftime('%d %b %Y, %H:%M') if batch.started_at else '—' }}</dd>
                 <dt class="col-6">Production date</dt><dd class="col-6">{{ batch.completed_at.strftime('%d %b %Y, %H:%M') if batch.completed_at else '—' }}</dd>
+                {% if packing and packing.volume %}
+                <dt class="col-6">Packaging</dt><dd class="col-6">{{ packing.packed_l|qty }} L packed, <strong>{{ packing.unpacked_l|qty }} L unpacked</strong>
+                    {% if packing.unpacked_l > 0 %}<div class="mt-1"><a class="btn btn-sm cw-btn-primary" href="{{ url_for('packaging.pack', batch_id=batch.id) }}"><i class="bi bi-box2" aria-hidden="true"></i> Pack in buckets</a></div>{% endif %}</dd>
+                {% endif %}
                 {% if batch.status == 'COMPLETED' %}
                 <dt class="col-6">Expiry date</dt><dd class="col-6">{{ expiry_badge(batch.expiry_date) }}
                     <form method="post" action="{{ url_for('production.set_expiry', batch_id=batch.id) }}" class="d-flex gap-1 mt-1">
@@ -229,4 +275,5 @@
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/catalog.js') }}"></script>
 <script src="{{ url_for('static', filename='js/production.js') }}"></script>
+<script src="{{ url_for('static', filename='js/packaging.js') }}"></script>
 {% endblock %}

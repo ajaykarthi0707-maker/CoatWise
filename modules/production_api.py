@@ -249,20 +249,34 @@ def record_consumption(batch_id):
 @production_api_bp.route("/production/batches/<int:batch_id>/complete", methods=["POST"])
 @api_access(*WRITE)
 def complete(batch_id):
-    """{"packaging": [{"pack_size": "20 L", "packs": 10}], "consumption": [...], "note": ""}"""
+    """{"packaging": [{"pack_size": "20 L", "packs": 10}], "consumption": [...], "note": ""}
+
+    Or {"produced_quantity": 100, ...} without packaging: the paint is packed later."""
     _own_batch(batch_id)
     body = _body_or_400()
-    packaging = body.get("packaging")
+    produced = body.get("produced_quantity")
+    packaging = body.get("packaging", [] if produced is not None else None)
     if not isinstance(packaging, list) or not all(isinstance(p, dict) for p in packaging):
         return _invalid({"packaging": "packaging must be a list of {pack_size, packs}."})
+    if isinstance(produced, bool):
+        return _invalid({"packaging": "produced_quantity must be a number."})
     values = None
     if body.get("consumption") is not None:
         values, errors = _consumption_values(body.get("consumption"), batch_id)
         if errors:
             return _invalid(errors)
     note = body.get("note")
+    buckets = body.get("buckets")
+    if buckets is not None:
+        if not isinstance(buckets, dict):
+            return _invalid({"buckets": 'buckets must be an object such as {"20": 4, "10": 2}.'})
+        from modules import packaging as bucket_packaging
+        unknown = [k for k in buckets if str(k) not in {str(s) for s in bucket_packaging.BUCKET_SIZES}]
+        if unknown:
+            return _invalid({"buckets": "Bucket sizes are 1, 2, 4, 10 and 20 (litres)."})
+        buckets = bucket_packaging.parse_counts({f"buckets_{k}": v for k, v in buckets.items()})
     production.complete_batch(current_user.id, current_user.id, batch_id, packaging,
-                              str(note)[:200] if note else None, values)
+                              str(note)[:200] if note else None, values, produced, buckets)
     return ok(_batch_json(current_user.id, production.get_batch(current_user.id, batch_id)))
 
 

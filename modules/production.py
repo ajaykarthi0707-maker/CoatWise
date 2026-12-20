@@ -9,7 +9,9 @@ Workflow and statuses
   IN_PROGRESS  started. Starting checks that every material has enough *free*
                stock (stock not already committed to other batches in progress)
   COMPLETED    finished: the confirmed actual consumption is deducted from raw
-               material stock and the packs produced are added to finished goods
+               material stock and the packs produced are added to finished goods.
+               Instead of packs, the quantity produced may be recorded alone: the
+               paint is then packed into buckets later (modules/packaging.py)
   CANCELLED    stopped. A batch in progress may be cancelled with the
                materials it really used written off (deducted); otherwise no
                stock changes
@@ -26,7 +28,7 @@ import re
 from datetime import date, datetime
 from decimal import Decimal
 
-from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
 from database.db import execute, query_all, query_one, transaction
 from modules import costs, formulations, inventory, passports, products, quality
@@ -36,10 +38,12 @@ from modules.catalog_common import (
     STATUS_ACTIVE,
     UNIT_CHOICES,
     UNITS,
+    VOLUME,
     CatalogError,
     Validator,
     compatible,
     convert,
+    dimension,
     fmt_quantity,
     like_pattern,
     normalize_unit,
@@ -510,9 +514,31 @@ def _deduct(manufacturer_id, user_id, batch, lines):
         )
 
 
-def complete_batch(manufacturer_id, user_id, batch_id, packaging, note=None, consumption=None):
+def parse_produced(value, unit):
+    """The quantity produced, entered without packs (paint packed later)."""
+    amount, problem = parse_number(value, "Quantity produced", places=QUANTITY_PLACES,
+                                   maximum=MAX_QUANTITY, positive=True)
+    if problem:
+        raise CatalogError(problem, field="packaging", http_status=400)
+    return round_quantity(amount)
+
+
+def complete_batch(manufacturer_id, user_id, batch_id, packaging, note=None, consumption=None,
+                   produced=None, buckets=None):
     """Finish production: deduct the confirmed consumption once, add the packs
-    produced to finished goods and record the batch cost. All or nothing."""
+    produced to finished goods and record the batch cost. All or nothing.
+
+    ``produced`` (instead of packs) records the total quantity made. ``buckets``
+    ({1: n, 2: n, 4: n, 10: n, 20: n}, optional, with ``produced``) fills empty
+    buckets at once: their total capacity may not exceed ``produced``, the bucket
+    stock is checked and deducted, and any paint left over stays unpacked (shown in
+    finished paint stock) for the Packaging module. If any check fails, the batch
+    is not completed."""
+    from modules import packaging as bucket_packaging
+
+    if bucket_packaging.has_buckets(buckets) and produced in (None, ""):
+        raise CatalogError("Enter the total quantity produced before choosing buckets.",
+                           field="packaging", http_status=400)
     with transaction():
         batch = _lock_batch(manufacturer_id, batch_id)
         if batch["status"] == COMPLETED:
@@ -528,9 +554,17 @@ def complete_batch(manufacturer_id, user_id, batch_id, packaging, note=None, con
             raise CatalogError("Record the actual quantity used of every raw material before "
                                f"completing: {', '.join(missing)}.", field="consumption",
                                http_status=400)
-        product = query_one("SELECT product_name, packaging_sizes FROM products WHERE id = %s",
-                            (batch["product_id"],))
-        lots, produced = parse_packaging(packaging, product, batch["unit"])
+        product = query_one("SELECT product_name, category, paint_type, packaging_sizes, "
+                            "shelf_life_months FROM products WHERE id = %s", (batch["product_id"],))
+        has_packs = any(str(p.get("packs") or "").strip() not in ("", "0")
+                        for p in packaging or [] if isinstance(p, dict))
+        if produced not in (None, "") and has_packs:
+            raise CatalogError("Enter either the packs filled or the quantity produced to pack "
+                               "later, not both.", field="packaging", http_status=400)
+        if produced not in (None, ""):
+            lots, produced = [], parse_produced(produced, batch["unit"])
+        else:
+            lots, produced = parse_packaging(packaging or [], product, batch["unit"])
 
         _deduct(manufacturer_id, user_id, batch, lines)
         for lot in lots:
@@ -546,18 +580,27 @@ def complete_batch(manufacturer_id, user_id, batch_id, packaging, note=None, con
                 lot["packs"], lot["packs"], inventory.PACK_UNIT, finished_good_id=lot_id,
                 batch_id=batch_id, reason=f"Batch {batch['batch_code']}",
             )
+        # Manufacturing date = completion date; expiry = that date + the product's shelf life.
         execute(
             "UPDATE production_batches SET status = %s, actual_quantity = %s, completed_at = NOW(), "
             "expiry_date = DATE_ADD(CURDATE(), INTERVAL %s MONTH), "
             "completed_by = %s, progress_percent = 100 WHERE id = %s",
-            (COMPLETED, produced, current_app.config.get("BATCH_SHELF_LIFE_MONTHS", 24),
-             user_id, batch_id),
+            (COMPLETED, produced, products.shelf_life(product), user_id, batch_id),
         )
         yield_note = (f"{fmt_quantity(produced)} {batch['unit']} produced "
                       f"({fmt_quantity(produced * 100 / Decimal(batch['planned_quantity']))}% of plan)")
+        if not lots:
+            yield_note += ", to be packed in buckets"
         _event(manufacturer_id, batch_id, user_id, "COMPLETED",
                yield_note + (f". {note}" if note else ""), 100)
         costs.save_cost_record(manufacturer_id, batch_id)
+        if bucket_packaging.has_buckets(buckets):
+            if dimension(batch["unit"]) != VOLUME:
+                raise CatalogError(f"This batch is made in {batch['unit']}. Only paint measured "
+                                   "in litres can be filled into buckets.", field="buckets",
+                                   http_status=400)
+            bucket_packaging.pack_batch(manufacturer_id, user_id, batch_id, buckets,
+                                        f"Filled when batch {batch['batch_code']} was completed")
     return produced
 
 
@@ -799,7 +842,9 @@ def set_expiry(batch_id):
 def detail(batch_id):
     mine = owner_id()
     batch = _get_or_404(batch_id)
-    lines = consumption_lines(batch_id)
+    lines = formulations.add_per_unit(
+        consumption_lines(batch_id), batch["formulation_batch_quantity"],
+        batch["formulation_batch_unit"], "formula_quantity", "formula_unit")
     committed = committed_by_material(mine, batch_id)
     for line in lines:
         line["committed"] = committed.get(line["raw_material_id"], Decimal("0"))
@@ -813,8 +858,26 @@ def detail(batch_id):
         lots=inventory.finished_goods_lots(mine, batch_id=batch_id),
         pack_sizes=[s for s in (batch["packaging_sizes"] or "").split(", ") if s],
         qr=passport_state(mine, batch) if batch["status"] == COMPLETED else None,
+        bucket_stock=_bucket_stock(mine, batch) if batch["status"] == IN_PROGRESS else None,
+        packing=_packing_state(mine, batch_id) if batch["status"] == COMPLETED else None,
         errors={},
     )
+
+
+def _bucket_stock(manufacturer_id, batch):
+    """Empty bucket stock for the completion form (only for batches made in litres)."""
+    if dimension(batch["unit"]) != VOLUME:
+        return None
+    from modules import packaging
+
+    return packaging.bucket_stock(manufacturer_id)
+
+
+def _packing_state(manufacturer_id, batch_id):
+    """Produced / packed / unpacked litres of a completed batch (Packaging module)."""
+    from modules import packaging
+
+    return packaging.batch_state(manufacturer_id, batch_id)
 
 
 def passport_state(manufacturer_id, batch):
@@ -907,11 +970,23 @@ def consumption(batch_id):
         packaging = [{"pack_size": s, "packs": c} for s, c in zip(
             request.form.getlist("pack_size"), request.form.getlist("pack_count"))]
         note = (request.form.get("note") or "").strip()[:200] or None
+        produced = (request.form.get("produced_quantity") or "").strip() or None
+        from modules import packaging as bucket_packaging
+        try:
+            buckets = bucket_packaging.parse_counts(request.form)
+        except CatalogError as exc:
+            flash(exc.message, "danger")
+            return redirect(url_for("production.detail", batch_id=batch_id) + "#complete")
+        filled = bucket_packaging.has_buckets(buckets)
         return _run(
             batch_id,
-            lambda: complete_batch(owner_id(), owner_id(), batch_id, packaging, note, values),
-            f"Batch {batch['batch_code']} has been completed. Raw material stock and "
-            "finished goods are updated.",
+            lambda: complete_batch(owner_id(), owner_id(), batch_id, packaging, note, values,
+                                   produced, buckets),
+            f"Batch {batch['batch_code']} has been completed. "
+            + ("Raw material stock, empty bucket stock and finished paint stock are updated; any "
+               "paint not filled stays unpacked in finished paint stock." if filled else
+               "Raw material stock is updated; pack the paint in Packaging."
+               if produced else "Raw material stock and finished goods are updated."),
         )
     return _run(batch_id, lambda: record_consumption(owner_id(), owner_id(), batch_id, values),
                 "Actual consumption has been saved. Stock is deducted when the batch is completed.")

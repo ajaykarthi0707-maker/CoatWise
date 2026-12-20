@@ -1,0 +1,75 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "receivables/_macros.html" import invoice_badge, payment_badge, simulated_note, verify_actions %}
+{% block title %}Invoice {{ r.invoice_number }}{% endblock %}
+{% block content %}
+{% if dealer_view %}
+{{ page_head('Invoice ' ~ r.invoice_number, url_for('receivables.dealer_invoices'), 'Invoices to pay', 'From ' ~ r.manufacturer_name ~ ' · order ' ~ r.order_number) }}
+{% else %}
+{{ page_head('Invoice ' ~ r.invoice_number, url_for('receivables.index'), 'Dealer Receivables', r.dealer_name ~ ' · order ' ~ r.order_number) }}
+{% endif %}
+{{ simulated_note() }}
+
+<section class="cw-panel">
+    <div class="cw-panel-head"><h2>Invoice summary</h2>{{ invoice_badge(r.status, labels) }}</div>
+    <div class="cw-pack-summary">
+        <div><span class="cw-tile-label">Invoice amount</span><strong>{{ r.invoice_amount|money }}</strong></div>
+        <div><span class="cw-tile-label">Amount received (verified)</span><strong>{{ r.amount_received|money }}</strong></div>
+        <div><span class="cw-tile-label">Balance amount</span><strong>{{ r.balance|money }}</strong></div>
+        <div><span class="cw-tile-label">Awaiting verification</span><strong>{{ r.awaiting|money }}</strong></div>
+    </div>
+    <dl class="row cw-details mb-0 mt-3">
+        <dt class="col-sm-4">Dealer</dt><dd class="col-sm-8">{{ r.dealer_name }} <span class="cw-cell-sub">{{ r.dealer_contact }} · {{ r.dealer_phone or r.dealer_email }}</span></dd>
+        <dt class="col-sm-4">Manufacturer</dt><dd class="col-sm-8">{{ r.manufacturer_name }}</dd>
+        <dt class="col-sm-4">Order ID</dt><dd class="col-sm-8 cw-mono"><a class="cw-link" href="{{ url_for('orders.detail', number=r.order_number) }}">{{ r.order_number }}</a></dd>
+        <dt class="col-sm-4">Delivery date</dt><dd class="col-sm-8">{{ r.delivered_at.strftime('%d %b %Y') }}</dd>
+        <dt class="col-sm-4">Last verified payment</dt><dd class="col-sm-8">{{ r.last_payment_at.strftime('%d %b %Y') if r.last_payment_at else '—' }}</dd>
+    </dl>
+</section>
+
+{% if dealer_view and r.status != 'PAID' and r.order_payment_status == 'UNPAID' %}
+<section class="cw-panel">
+    <div class="cw-panel-head"><h2>Submit a payment</h2></div>
+    {% set room = r.balance - r.awaiting %}
+    {% if room > 0 %}
+    <form method="post" action="{{ url_for('receivables.dealer_pay') }}" class="needs-validation" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="invoice_number" value="{{ r.invoice_number }}">
+        {% include "receivables/_payment_fields.html" %}
+    </form>
+    {% else %}
+    <p class="cw-panel-note mb-0"><i class="bi bi-hourglass-split" aria-hidden="true"></i> Payments covering the whole balance are waiting for the manufacturer to verify them.</p>
+    {% endif %}
+</section>
+{% endif %}
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Payment history</h2></div>
+    {% if payments %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Receipt</th><th>Payment date</th><th>Reference</th><th class="text-end">Amount</th><th>Status</th><th>Verified</th><th class="text-end"></th></tr></thead>
+            <tbody>
+                {% for p in payments %}
+                <tr>
+                    <td class="cw-mono text-nowrap">{{ p.receipt_number }}{% if p.source == 'CHECKOUT' %}<span class="cw-cell-sub">Demo checkout</span>{% endif %}</td>
+                    <td class="text-nowrap">{{ p.payment_date.strftime('%d %b %Y') }}<span class="cw-cell-sub">Submitted {{ p.submitted_at.strftime('%d %b %Y') }}</span></td>
+                    <td class="cw-mono">{{ p.payment_reference }}{% if p.note %}<span class="cw-cell-sub">{{ p.note }}</span>{% endif %}</td>
+                    <td class="text-end text-nowrap"><strong>{{ p.amount|money }}</strong></td>
+                    <td>{{ payment_badge(p.status, payment_labels) }}{% if p.reject_reason %}<span class="cw-cell-sub">{{ p.reject_reason }}</span>{% endif %}</td>
+                    <td class="text-nowrap cw-cell-small">{{ p.verified_at.strftime('%d %b %Y') if p.verified_at else '—' }}{% if p.verified_by_name %}<span class="cw-cell-sub">{{ p.verified_by_name }}</span>{% endif %}</td>
+                    <td class="text-end">
+                        {% if p.status == 'VERIFIED' %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('receivables.receipt', receipt=p.receipt_number) }}"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Receipt</a>
+                        {% elif p.status == 'SUBMITTED' and not dealer_view %}{{ verify_actions(p) }}{% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="cw-empty cw-empty-sm"><i class="bi bi-credit-card" aria-hidden="true"></i> No payments yet for this invoice.</p>
+    {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

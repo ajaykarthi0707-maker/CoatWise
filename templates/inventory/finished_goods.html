@@ -28,6 +28,31 @@
     </div>
 </form>
 
+{% if unpacked %}
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Unpacked paint (not yet in buckets)</h2>
+        <span class="cw-panel-hint">{{ unpacked|sum(attribute='unpacked_l')|qty }} L in total</span></div>
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Batch</th><th>Product</th><th class="text-end">Produced</th><th class="text-end">In buckets</th><th class="text-end">Unpacked</th><th></th></tr></thead>
+            <tbody>
+                {% for b in unpacked %}
+                <tr>
+                    <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('production.detail', batch_id=b.id) }}">{{ b.batch_code }}</a></td>
+                    <td>{{ b.product_name }} <span class="cw-cell-sub">{{ b.product_code }}</span></td>
+                    <td class="text-end text-nowrap">{{ b.produced_l|qty }} L</td>
+                    <td class="text-end text-nowrap">{{ b.packed_l|qty }} L</td>
+                    <td class="text-end text-nowrap"><strong>{{ b.unpacked_l|qty }} L</strong></td>
+                    <td class="text-end"><a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('packaging.pack', batch_id=b.id) }}"><i class="bi bi-box2" aria-hidden="true"></i> Pack</a></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p class="cw-panel-note cw-note-pad"><i class="bi bi-info-circle" aria-hidden="true"></i> This paint is kept in stock in bulk. It becomes orderable once it is filled into buckets.</p>
+</section>
+{% endif %}
+
 <section class="cw-panel cw-panel-flush">
     <div class="cw-panel-head cw-panel-head-pad"><h2>Stock by product and pack size</h2></div>
     {% if summary %}

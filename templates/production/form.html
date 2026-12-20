@@ -71,11 +71,12 @@
         {% endif %}
         <div class="table-responsive">
             <table class="table cw-table align-middle mb-0">
-                <thead><tr><th>Raw Material</th><th class="text-end">Required</th><th class="text-end">In stock</th><th class="text-end">Free</th><th>Availability</th></tr></thead>
+                <thead><tr><th>Raw Material</th><th class="text-end">Per 1 {{ preview.per_unit_base }}</th><th class="text-end">Required for {{ preview.requested_quantity|qty }} {{ preview.requested_unit }}</th><th class="text-end">In stock</th><th class="text-end">Free</th><th>Availability</th></tr></thead>
                 <tbody>
                     {% for line in preview.lines %}
                     <tr>
                         <td>{{ line.material_name }} <span class="cw-cell-sub">{{ line.material_code }}</span></td>
+                        <td class="text-end text-nowrap">{{ line.per_unit_quantity|qty }} {{ line.per_unit_unit }}</td>
                         <td class="text-end text-nowrap"><strong>{{ line.required_in_stock_unit|qty }} {{ line.stock_unit }}</strong></td>
                         <td class="text-end text-nowrap">{{ line.available_stock|qty }} {{ line.stock_unit }}</td>
                         <td class="text-end text-nowrap">{{ line.free|qty }} {{ line.stock_unit }}{% if line.committed %}<span class="cw-cell-sub">{{ line.committed|qty }} {{ line.stock_unit }} needed by batches in progress</span>{% endif %}</td>

@@ -1,0 +1,104 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "dashboards/_macros.html" import stat_card %}
+{% from "packaging/_macros.html" import packing_badge, bucket_badge %}
+{% block title %}Packaging{% endblock %}
+{% block content %}
+{{ page_head('Paint Packaging', url_for('dashboards.my_dashboard'), 'Dashboard', 'Pack the paint of completed batches into 1, 2, 4, 10 and 20 litre buckets.') }}
+{% with active = 'dashboard' %}{% include "packaging/_nav.html" %}{% endwith %}
+
+<section class="cw-tiles" aria-label="Packaging figures">
+    {{ stat_card('Total paint produced', figures.produced|qty ~ ' L', 'droplet', note='Completed batches made in litres') }}
+    {{ stat_card('Total paint packaged', figures.packed|qty ~ ' L', 'box2-fill', tone='approved') }}
+    {{ stat_card('Total buckets used', '{:,}'.format(figures.buckets_used), 'bucket', note='Through Packaging') }}
+    {{ stat_card('Remaining unpacked paint', figures.unpacked|qty ~ ' L', 'hourglass-split', tone='pending' if figures.unpacked > 0 else '', note=figures.waiting|length ~ ' batch' ~ ('es' if figures.waiting|length != 1 else '') ~ ' waiting') }}
+</section>
+
+{% if low %}
+<div class="alert alert-warning cw-alert" role="status">
+    <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
+    Empty bucket stock is low or out for: {% for s in low %}<strong>{{ s }} L</strong> ({{ stock[s].available }}){{ ', ' if not loop.last }}{% endfor %}. Record a purchase before packing.
+</div>
+{% endif %}
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Available empty bucket stock</h2>
+        <span class="cw-panel-hint">Kept as raw materials (category Packaging)</span></div>
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Bucket size</th><th>Material</th><th class="text-end">Available</th><th>Status</th><th class="text-end">Actions</th></tr></thead>
+            <tbody>
+                {% for size, row in stock.items() %}
+                <tr>
+                    <td><strong>{{ size }} L</strong></td>
+                    <td>{{ row.material_name }} <span class="cw-cell-sub cw-mono">{{ row.material_code }}</span></td>
+                    <td class="text-end"><strong>{{ '{:,}'.format(row.available) }}</strong> <span class="cw-cell-sub">buckets</span></td>
+                    <td>{{ bucket_badge(row) }}{% if row.status != 'ACTIVE' %} <span class="cw-status cw-status-inactive">Inactive</span>{% endif %}</td>
+                    <td class="text-end text-nowrap">
+                        <a class="btn btn-sm cw-btn-action cw-btn-approve" href="{{ url_for('inventory.purchase', material_id=row.id) }}"><i class="bi bi-cart-plus" aria-hidden="true"></i> Add stock</a>
+                        <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('inventory.adjust', material_id=row.id) }}">Adjust</a>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Batches waiting for packaging</h2>
+        <span class="cw-panel-hint">{{ figures.waiting|length }} batch{{ 'es' if figures.waiting|length != 1 }}</span></div>
+    {% if figures.waiting %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Batch</th><th>Product</th><th class="text-end">Produced</th><th class="text-end">Packed</th><th class="text-end">Unpacked</th><th>Status</th><th></th></tr></thead>
+            <tbody>
+                {% for b in figures.waiting %}
+                <tr>
+                    <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('production.detail', batch_id=b.id) }}">{{ b.batch_code }}</a></td>
+                    <td>{{ b.product_name }} <span class="cw-cell-sub">{{ b.product_code }}</span></td>
+                    <td class="text-end text-nowrap">{{ b.produced_l|qty }} L</td>
+                    <td class="text-end text-nowrap">{{ b.packed_l|qty }} L</td>
+                    <td class="text-end text-nowrap"><strong>{{ b.unpacked_l|qty }} L</strong></td>
+                    <td>{{ packing_badge(b.packing_state, labels) }}</td>
+                    <td class="text-end"><a class="btn btn-sm cw-btn-primary" href="{{ url_for('packaging.pack', batch_id=b.id) }}"><i class="bi bi-box2" aria-hidden="true"></i> Pack</a></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="cw-empty"><i class="bi bi-check2-all" aria-hidden="true"></i> No paint is waiting to be packed. When you complete a batch with "quantity produced, to pack later", it appears here.
+        <div class="mt-3"><a class="btn cw-btn-primary btn-sm" href="{{ url_for('production.index') }}">Go to production</a></div></div>
+    {% endif %}
+    {% if figures.other_units %}
+    <p class="cw-panel-note cw-note-pad"><i class="bi bi-info-circle" aria-hidden="true"></i> {{ figures.other_units|length }} completed batch{{ 'es were' if figures.other_units|length != 1 else ' was' }} made in kilograms or pieces; only paint measured in litres is packed in buckets.</p>
+    {% endif %}
+</section>
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Recent packaging activity</h2><a class="cw-link cw-cell-small" href="{{ url_for('packaging.history_page') }}">View all</a></div>
+    {% if recent %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Packaging ID</th><th>Date</th><th>Batch</th><th>Product</th><th class="text-end">Buckets</th><th class="text-end">Packed</th><th class="text-end">Unpacked after</th></tr></thead>
+            <tbody>
+                {% for r in recent %}
+                <tr>
+                    <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('packaging.run', code=r.packaging_code) }}">{{ r.packaging_code }}</a></td>
+                    <td class="text-nowrap cw-cell-small">{{ r.packed_at.strftime('%d %b %Y, %H:%M') }}</td>
+                    <td class="cw-mono text-nowrap">{{ r.batch_code }}</td>
+                    <td>{{ r.product_name }}</td>
+                    <td class="text-end">{{ '{:,}'.format(r.total_buckets) }}</td>
+                    <td class="text-end text-nowrap">{{ r.total_litres|qty }} L</td>
+                    <td class="text-end text-nowrap">{{ r.unpacked_after|qty }} L</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="cw-empty cw-empty-sm"><i class="bi bi-box2" aria-hidden="true"></i> No packaging recorded yet.</p>
+    {% endif %}
+</section>
+{% endblock %}

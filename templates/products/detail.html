@@ -23,6 +23,7 @@
                 <dd class="col-sm-8">{% for size in product.packaging_sizes.split(', ') %}<span class="cw-chip">{{ size }}</span>{% endfor %}</dd>
                 <dt class="col-sm-4">Unit of Measurement</dt><dd class="col-sm-8">{{ product.unit }}</dd>
                 <dt class="col-sm-4">Base Selling Price</dt><dd class="col-sm-8">{{ product.base_price|money }} per {{ product.unit }}</dd>
+                <dt class="col-sm-4">Shelf Life</dt><dd class="col-sm-8">{{ shelf_life_months }} months{% if not product.shelf_life_months %} <span class="cw-cell-sub">(default for this category)</span>{% endif %}</dd>
                 <dt class="col-sm-4">Customer Rating</dt><dd class="col-sm-8">{{ summary(product.id, rating_of(product.id)) }}</dd>
                 <dt class="col-sm-4">Description</dt><dd class="col-sm-8 cw-prewrap">{{ product.description or '—' }}</dd>
                 <dt class="col-sm-4">Created</dt><dd class="col-sm-8">{{ product.created_at.strftime('%d %b %Y, %H:%M') }}</dd>

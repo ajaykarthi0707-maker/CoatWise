@@ -1,0 +1,28 @@
+{# Amount, reference, date and note of a dealer payment. Expects: form, errors, today #}
+{% from "catalog/_macros.html" import invalid, feedback %}
+<div class="row g-3">
+    <div class="col-md-4">
+        <label for="amount" class="form-label">Payment amount (₹)</label>
+        <input type="number" class="form-control {{ invalid(errors, 'amount') }}" id="amount" name="amount" min="0.01" step="0.01" inputmode="decimal" required value="{{ form.get('amount', '') }}">
+        {{ feedback(errors, 'amount', 'Enter an amount above zero.') }}
+    </div>
+    <div class="col-md-4">
+        <label for="payment_reference" class="form-label">Payment reference</label>
+        <input type="text" class="form-control {{ invalid(errors, 'payment_reference') }}" id="payment_reference" name="payment_reference" maxlength="60" required placeholder="UTR / cheque / transfer no." value="{{ form.get('payment_reference', '') }}">
+        {{ feedback(errors, 'payment_reference', 'Enter the payment reference.') }}
+    </div>
+    <div class="col-md-4">
+        <label for="payment_date" class="form-label">Payment date</label>
+        <input type="date" class="form-control {{ invalid(errors, 'payment_date') }}" id="payment_date" name="payment_date" max="{{ today }}" required value="{{ form.get('payment_date') or today }}">
+        {{ feedback(errors, 'payment_date', 'Enter the payment date.') }}
+    </div>
+    <div class="col-12">
+        <label for="note" class="form-label">Note <span class="cw-optional">(optional)</span></label>
+        <input type="text" class="form-control" id="note" name="note" maxlength="255" value="{{ form.get('note', '') }}">
+    </div>
+</div>
+<div class="cw-form-actions">
+    <button type="submit" class="btn btn-sm cw-btn-primary" data-loading
+            data-confirm="Submit this payment? It counts as paid only after the manufacturer verifies it."><i class="bi bi-send me-1" aria-hidden="true"></i>Submit payment</button>
+</div>
+<p class="form-text mb-0">The payment is marked <strong>Awaiting verification</strong> until the manufacturer checks it. It cannot be more than the outstanding balance.</p>

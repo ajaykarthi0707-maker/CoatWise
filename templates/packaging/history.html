@@ -1,0 +1,73 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% block title %}Packaging history{% endblock %}
+{% block content %}
+{% set filtered = product_id or batch_id %}
+{% call page_head('Packaging history', url_for('dashboards.my_dashboard'), 'Dashboard', 'Every confirmed packaging, with the buckets used of each size.') %}
+    <a class="btn btn-sm cw-btn-primary" href="{{ url_for('packaging.history_pdf', product_id=product_id or None, batch_id=batch_id or None) }}"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Download PDF</a>
+{% endcall %}
+{% with active = 'history' %}{% include "packaging/_nav.html" %}{% endwith %}
+
+<form method="get" action="{{ url_for('packaging.history_page') }}" class="cw-panel cw-search" role="search">
+    <div class="cw-search-role">
+        <label for="product_id" class="form-label">Product</label>
+        <select class="form-select" id="product_id" name="product_id" data-filter-submit>
+            <option value="">All products</option>
+            {% for p in products %}<option value="{{ p.id }}" {{ 'selected' if p.id == product_id }}>{{ p.product_name }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="cw-search-role">
+        <label for="batch_id" class="form-label">Production batch</label>
+        <select class="form-select" id="batch_id" name="batch_id" data-filter-submit>
+            <option value="">All batches</option>
+            {% for b in batches %}<option value="{{ b.id }}" {{ 'selected' if b.id == batch_id }}>{{ b.batch_code }} · {{ b.product_name }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="cw-search-buttons">
+        <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-funnel me-1" aria-hidden="true"></i>Filter</button>
+        {% if filtered %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('packaging.history_page') }}">Clear</a>{% endif %}
+    </div>
+</form>
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Bucket usage by size</h2></div>
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Bucket size</th><th class="text-end">Buckets used</th><th class="text-end">Paint packed</th></tr></thead>
+            <tbody>{% for u in usage %}<tr><td>{{ u.size }} L</td><td class="text-end">{{ '{:,}'.format(u.buckets) }}</td><td class="text-end">{{ u.litres|qty }} L</td></tr>{% endfor %}</tbody>
+            <tfoot><tr><th>Total</th><th class="text-end">{{ '{:,}'.format(usage|sum(attribute='buckets')) }}</th><th class="text-end">{{ usage|sum(attribute='litres')|qty }} L</th></tr></tfoot>
+        </table>
+    </div>
+</section>
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Packaging history</h2><span class="cw-panel-hint">{{ runs|length }} record{{ 's' if runs|length != 1 }}</span></div>
+    {% if runs %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Packaging ID</th><th>Date</th><th>Batch</th><th>Product</th>{% for s in sizes %}<th class="text-end">{{ s }} L</th>{% endfor %}<th class="text-end">Buckets</th><th class="text-end">Packed</th><th class="text-end">Unpacked after</th></tr></thead>
+            <tbody>
+                {% for r in runs %}
+                <tr>
+                    <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('packaging.run', code=r.packaging_code) }}">{{ r.packaging_code }}</a></td>
+                    <td class="text-nowrap cw-cell-small">{{ r.packed_at.strftime('%d %b %Y, %H:%M') }}</td>
+                    <td class="cw-mono text-nowrap">{{ r.batch_code }}</td>
+                    <td>{{ r.product_name }}</td>
+                    {% for s in sizes %}<td class="text-end">{{ r.buckets[s] or '—' }}</td>{% endfor %}
+                    <td class="text-end">{{ '{:,}'.format(r.total_buckets) }}</td>
+                    <td class="text-end text-nowrap">{{ r.total_litres|qty }} L</td>
+                    <td class="text-end text-nowrap">{{ r.unpacked_after|qty }} L</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% elif filtered %}
+    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No packaging matches these filters. <span class="cw-empty-action"><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('packaging.history_page') }}">Clear filters</a></span></p>
+    {% else %}
+    <div class="cw-empty"><i class="bi bi-box2" aria-hidden="true"></i> No packaging recorded yet.
+        <div class="mt-3"><a class="btn cw-btn-primary btn-sm" href="{{ url_for('packaging.index') }}">Go to packaging</a></div></div>
+    {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

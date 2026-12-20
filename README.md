@@ -335,6 +335,55 @@ Payments never change stock: stock is reserved and deducted only by the order wo
 receipt for each paid one. The payer can request a refund; the supplier approves it (a
 simulated refund) or rejects it with a reason.
 
+### Dealer Payment Tracking & Receivables
+
+**Manufacturer → Orders & Dispatch → Dealer Receivables** (`/receivables`, also open to
+the Admin for every manufacturer). When an order is **delivered** to a dealer, a payment
+record is created automatically, once per order: invoice number (`INV-…`, as on the
+invoice), dealer, order ID, delivery date and invoice amount (the order total), status
+**Pending**. Orders delivered before this feature get their record the first time the
+page is opened.
+
+The page shows the total amount to receive, the total received, the pending amount, the
+number of pending and paid invoices, the payments waiting for verification and a table of
+every invoice (invoice amount, amount received, balance, payment date, status, View
+Details). **Download PDF report** exports it.
+
+The dealer (**Payments → Invoices to pay**, `/invoices`, plus a panel on the dealer
+dashboard) chooses an invoice and submits a payment: amount, payment reference and date.
+A submitted payment is **not** counted as received until the manufacturer (or an Admin)
+**verifies** it; it can also be **rejected** with a reason. Status follows the verified
+payments: Pending → Partially Paid → Paid (the order's payment status then becomes Paid).
+A payment can never exceed the outstanding balance (payments still waiting for
+verification are taken into account). Every payment keeps its receipt number, reference,
+dates and status; a verified one has a **PDF payment confirmation receipt**.
+
+An order already paid in full with the demo checkout counts as paid automatically; once
+instalments have been reported for an invoice, the full checkout is closed for that order
+so it cannot be paid twice. Everything is simulated: no payment gateway, no real money.
+
+### Paint Packaging & bucket requirements
+
+**Manufacturer → Packaging** (`/manufacturer/packaging`). Paint from completed batches is
+packed into **1, 2, 4, 10 and 20 litre buckets**.
+
+- When completing a batch you can fill packs as before, **or** enter only the
+  *quantity produced, to pack later*. That paint is then waiting for packaging.
+- The **bucket requirement calculator** takes the number of buckets of each size and
+  shows the capacity per size, total buckets, total packaging capacity, paint packed and
+  remaining unpacked paint, live as you type (100 L = 10×1 + 10×2 + 5×4 + 3×10 + 1×20 L,
+  29 buckets). It refuses more than the unpacked quantity of the batch.
+- **Empty buckets** are kept as raw materials (category *Packaging*, created automatically,
+  codes `BKT-01L` … `BKT-20L`). Add stock with the usual Purchase / Adjust pages. The
+  dashboard warns when a size is low or out. Stock is checked before packing and deducted
+  only when packaging is **confirmed**, in one transaction, never below zero.
+- Confirming adds the packs to **finished paint stock** (one lot per batch and size) and
+  records the packaging (ID `PKG-…`) with the buckets used per size.
+- The dashboard shows paint produced, packaged and still unpacked, buckets used, bucket
+  stock and recent activity. **History & Reports** filters by product and batch, shows
+  bucket usage by size and downloads a **PDF report**.
+- Only batches made in litres (or ml) can be packed in buckets.
+
 ### Cancellation requests
 
 A buyer can cancel an order instantly while it is still Pending. Once the supplier has
@@ -354,8 +403,17 @@ stock, damaged packs are written off. Every step is kept in the request's histor
 
 ### Batch expiry
 
-Completed batches get an expiry date (`BATCH_SHELF_LIFE_MONTHS`, default 24 months),
-which the manufacturer can change on the batch page. Finished stock and the dealer's stock
+When a batch is completed, its manufacturing date is the completion date and its
+expiry date is **manufacturing date + the product's shelf life**. Each product can have its
+own shelf life (Shelf Life field on the product form, 1–120 months). A product without one
+uses a sample default by category, paint type or name: Primer and Distemper 12 months,
+Interior/Exterior Emulsion and Enamel 24 months, anything else `BATCH_SHELF_LIFE_MONTHS`
+(default 24). The manufacturer can change a batch's expiry date on the batch page.
+
+The QR Paint Passport shows its batch's expiry date. When issuing a passport the
+manufacturer can enter a different date, but leaving it empty uses the batch's date.
+(Passports issued before this used to show "Not applicable" when no date was typed; the
+`flask --app app init-db` upgrade fills those in once from their batch.) Finished stock and the dealer's stock
 show each batch as Normal, Expiring soon (within `EXPIRY_WARNING_DAYS`, default 30) or
 Expired, with tabs to list each group. Expired batches cannot be ordered or dispatched.
 

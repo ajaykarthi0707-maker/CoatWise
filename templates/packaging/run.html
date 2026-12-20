@@ -1,0 +1,46 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "packaging/_macros.html" import packing_badge %}
+{% block title %}Packaging {{ run.packaging_code }}{% endblock %}
+{% block content %}
+{{ page_head('Packaging ' ~ run.packaging_code, url_for('packaging.history_page'), 'Packaging history', run.product_name ~ ' · batch ' ~ run.batch_code) }}
+
+<div class="alert alert-success cw-alert" role="status"><i class="bi bi-check2-circle" aria-hidden="true"></i>
+    <span><strong>Packaging completed</strong> on {{ run.packed_at.strftime('%d %b %Y, %H:%M') }}{% if run.packed_by_name %} by {{ run.packed_by_name }}{% endif %}. {{ '{:,}'.format(run.total_buckets) }} bucket{{ 's' if run.total_buckets != 1 }} filled with {{ run.total_litres|qty }} L; the packs are in finished paint stock.</span></div>
+
+<div class="row g-3">
+    <div class="col-lg-7">
+        <section class="cw-panel cw-panel-flush h-100">
+            <div class="cw-panel-head cw-panel-head-pad"><h2>Buckets used</h2></div>
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead><tr><th>Bucket size</th><th class="text-end">Buckets</th><th class="text-end">Total capacity</th></tr></thead>
+                    <tbody>
+                        {% for s in sizes %}
+                        <tr><td>{{ s }} L</td><td class="text-end">{{ '{:,}'.format(run.buckets[s]) }}</td><td class="text-end">{{ s * run.buckets[s] }} L</td></tr>
+                        {% endfor %}
+                    </tbody>
+                    <tfoot><tr><th>Total</th><th class="text-end">{{ '{:,}'.format(run.total_buckets) }}</th><th class="text-end">{{ run.total_litres|qty }} L</th></tr></tfoot>
+                </table>
+            </div>
+        </section>
+    </div>
+    <div class="col-lg-5">
+        <section class="cw-panel h-100">
+            <div class="cw-panel-head"><h2>Batch</h2>{% if batch %}{{ packing_badge(batch.packing_state, labels) }}{% endif %}</div>
+            <dl class="row cw-details mb-0">
+                <dt class="col-6">Batch</dt><dd class="col-6 cw-mono"><a class="cw-link" href="{{ url_for('production.detail', batch_id=run.batch_id) }}">{{ run.batch_code }}</a></dd>
+                <dt class="col-6">Product</dt><dd class="col-6">{{ run.product_name }}</dd>
+                <dt class="col-6">Unpacked before</dt><dd class="col-6">{{ run.unpacked_before|qty }} L</dd>
+                <dt class="col-6">Packed now</dt><dd class="col-6">{{ run.total_litres|qty }} L</dd>
+                <dt class="col-6">Unpacked after</dt><dd class="col-6">{{ run.unpacked_after|qty }} L</dd>
+                {% if run.note %}<dt class="col-6">Note</dt><dd class="col-6">{{ run.note }}</dd>{% endif %}
+            </dl>
+            <div class="cw-form-actions">
+                {% if batch and batch.unpacked_l > 0 %}<a class="btn btn-sm cw-btn-primary" href="{{ url_for('packaging.pack', batch_id=run.batch_id) }}"><i class="bi bi-box2" aria-hidden="true"></i> Pack the rest</a>{% endif %}
+                <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('inventory.finished_goods', q=run.batch_code) }}">Finished paint stock</a>
+            </div>
+        </section>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,114 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "packaging/_macros.html" import packing_badge, bucket_badge %}
+{% block title %}Pack batch {{ batch.batch_code }}{% endblock %}
+{% block content %}
+{{ page_head('Pack batch ' ~ batch.batch_code, url_for('packaging.index'), 'Packaging', batch.product_name ~ ' · ' ~ batch.product_code) }}
+
+<section class="cw-panel">
+    <div class="cw-panel-head"><h2>Production batch</h2>{{ packing_badge(batch.packing_state, labels) }}</div>
+    <div class="cw-pack-summary">
+        <div><span class="cw-tile-label">Paint produced</span><strong>{{ (batch.produced_l|qty ~ ' L') if batch.volume else (batch.actual_quantity|qty ~ ' ' ~ batch.unit) }}</strong></div>
+        <div><span class="cw-tile-label">Already packed</span><strong>{{ batch.packed_l|qty }} L</strong></div>
+        <div><span class="cw-tile-label">Unpacked, available to pack</span><strong>{{ batch.unpacked_l|qty }} L</strong></div>
+        <div><span class="cw-tile-label">Completed</span><strong>{{ batch.completed_at.strftime('%d %b %Y') }}</strong></div>
+    </div>
+</section>
+
+{% if not batch.volume %}
+<div class="alert alert-info cw-alert" role="note"><i class="bi bi-info-circle" aria-hidden="true"></i> This batch was made in {{ batch.unit }}. Only paint measured in litres can be packed in buckets.</div>
+{% elif batch.unpacked_l <= 0 %}
+<div class="alert alert-success cw-alert" role="status"><i class="bi bi-check2-circle" aria-hidden="true"></i> All the paint of this batch has been packed. <a class="cw-link" href="{{ url_for('inventory.finished_goods', q=batch.batch_code) }}">View finished paint stock</a>.</div>
+{% else %}
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Bucket requirement calculator</h2>
+        <span class="cw-panel-hint">Enter the number of buckets of each size</span></div>
+    <form method="post" id="pack-form" class="needs-validation" novalidate data-bucket-calc data-unpacked="{{ batch.unpacked_l }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="table-responsive">
+            <table class="table cw-table align-middle mb-0 cw-pack-table">
+                <thead><tr><th>Bucket size</th><th class="text-end">Empty buckets in stock</th><th>Number of buckets</th><th class="text-end">Total capacity</th><th>Stock check</th></tr></thead>
+                <tbody>
+                    {% for size in sizes %}
+                    {% set row = stock.get(size) %}
+                    {% set line = result.lines[loop.index0] if result else none %}
+                    <tr>
+                        <td><strong>{{ size }} L</strong></td>
+                        <td class="text-end">{{ '{:,}'.format(row.available) if row else 0 }}</td>
+                        <td>
+                            <label class="visually-hidden" for="buckets_{{ size }}">Number of {{ size }} L buckets</label>
+                            <input type="number" class="form-control form-control-sm cw-pack-input" id="buckets_{{ size }}" name="buckets_{{ size }}"
+                                   min="0" step="1" inputmode="numeric" placeholder="0" value="{{ counts[size] if counts[size] else '' }}"
+                                   data-size="{{ size }}" data-available="{{ row.available if row else 0 }}">
+                            <div class="invalid-feedback">Whole number, 0 or more.</div>
+                        </td>
+                        <td class="text-end text-nowrap" id="cap_{{ size }}">{{ (line.capacity|qty) if line else '0' }} L</td>
+                        <td id="check_{{ size }}">
+                            {% if line and line.short %}<span class="cw-status cw-status-rejected">{{ '{:,}'.format(line.short) }} short</span>
+                            {% elif line and line.buckets %}<span class="cw-status cw-status-active">Available</span>
+                            {% else %}{{ bucket_badge(row) if row else '' }}{% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot>
+                    <tr><th>Total</th><th></th><th id="total_buckets">{{ '{:,}'.format(result.total_buckets) if result else 0 }} buckets</th><th class="text-end text-nowrap" id="total_capacity">{{ (result.capacity|qty) if result else '0' }} L</th><th></th></tr>
+                </tfoot>
+            </table>
+        </div>
+
+        <div class="cw-pack-summary cw-note-pad" aria-live="polite">
+            <div><span class="cw-tile-label">Total packaging capacity</span><strong id="sum_capacity">{{ (result.capacity|qty) if result else '0' }} L</strong></div>
+            <div><span class="cw-tile-label">Total paint packed</span><strong id="sum_packed">{{ (result.packed|qty) if result else '0' }} L</strong></div>
+            <div><span class="cw-tile-label">Remaining unpacked paint</span><strong id="sum_remaining">{{ (result.remaining|qty) if result else batch.unpacked_l|qty }} L</strong></div>
+            <div><span class="cw-tile-label">Total buckets</span><strong id="sum_buckets">{{ '{:,}'.format(result.total_buckets) if result else 0 }}</strong></div>
+        </div>
+
+        <div id="pack-warnings" class="cw-note-pad" aria-live="polite">
+            {% if checked and result and result.problems %}
+            <div class="alert alert-warning cw-alert mb-0" role="alert"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+                <ul class="mb-0">{% for p in result.problems %}<li>{{ p }}</li>{% endfor %}</ul></div>
+            {% elif checked and result and result.ok %}
+            <div class="alert alert-success cw-alert mb-0" role="status"><i class="bi bi-check2-circle" aria-hidden="true"></i> Buckets are available and the quantity fits. Confirm to pack.</div>
+            {% endif %}
+        </div>
+
+        <div class="cw-note-pad">
+            <label for="note" class="form-label">Note <span class="cw-optional">(optional)</span></label>
+            <input type="text" class="form-control" id="note" name="note" maxlength="200" value="{{ note }}">
+            <div class="cw-form-actions">
+                <button type="submit" name="action" value="check" class="btn btn-sm cw-btn-action cw-btn-neutral" data-loading><i class="bi bi-calculator me-1" aria-hidden="true"></i>Calculate &amp; check stock</button>
+                <button type="submit" name="action" value="confirm" class="btn btn-sm cw-btn-primary" data-loading
+                        data-confirm="Confirm packaging of batch {{ batch.batch_code }}? The empty buckets are deducted from stock and the packs are added to finished paint stock."><i class="bi bi-box2 me-1" aria-hidden="true"></i>Confirm packaging</button>
+            </div>
+            <p class="form-text">Empty buckets are deducted only when you confirm. Stock never goes below zero, and you cannot pack more than the unpacked paint.</p>
+        </div>
+    </form>
+</section>
+{% endif %}
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Packaging of this batch</h2></div>
+    {% if runs %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Packaging ID</th><th>Date</th>{% for s in sizes %}<th class="text-end">{{ s }} L</th>{% endfor %}<th class="text-end">Buckets</th><th class="text-end">Packed</th></tr></thead>
+            <tbody>
+                {% for r in runs %}
+                <tr>
+                    <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('packaging.run', code=r.packaging_code) }}">{{ r.packaging_code }}</a></td>
+                    <td class="text-nowrap cw-cell-small">{{ r.packed_at.strftime('%d %b %Y, %H:%M') }}</td>
+                    {% for s in sizes %}<td class="text-end">{{ r.buckets[s] or '—' }}</td>{% endfor %}
+                    <td class="text-end">{{ r.total_buckets }}</td>
+                    <td class="text-end text-nowrap">{{ r.total_litres|qty }} L</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="cw-empty cw-empty-sm"><i class="bi bi-box2" aria-hidden="true"></i> This batch has not been packed in buckets yet.</p>
+    {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script><script src="{{ url_for('static', filename='js/packaging.js') }}"></script>{% endblock %}

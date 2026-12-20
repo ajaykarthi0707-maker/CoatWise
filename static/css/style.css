@@ -2324,3 +2324,28 @@ body { overflow-x: clip; }
 .cw-demo-total { font-size: 1.15rem; }
 .cw-demo-actions form + form { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--cw-grey-100, #eef1f4); }
 .cw-demo-actions .cw-panel-note { margin: .4rem 0 0; }
+
+/* --- Paint Packaging & Dealer receivables -------------------------------------------- */
+.cw-pack-summary {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.75rem;
+}
+.cw-pack-summary > div {
+    background: var(--cw-grey-100, #f3f5f8);
+    border-radius: 0.5rem;
+    padding: 0.6rem 0.8rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+}
+.cw-pack-summary strong { font-size: 1.1rem; }
+.cw-pack-input { max-width: 9rem; }
+.cw-pack-later { margin: 1rem 0; padding-top: 0.75rem; border-top: 1px dashed var(--cw-grey-200, #dfe3ea); }
+@media (max-width: 991.98px) {
+    .cw-pack-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 575.98px) {
+    .cw-pack-summary { grid-template-columns: minmax(0, 1fr); }
+    .cw-pack-input { max-width: none; }
+}

@@ -27,6 +27,8 @@ BUSINESS_TABLES = {
     "payments", "return_requests", "return_request_events",
     # Notification centre, product reviews and support tickets.
     "notifications", "product_reviews", "review_reports", "support_tickets", "support_messages",
+    # Paint packaging runs and dealer receivables.
+    "packaging_runs", "packaging_run_items", "receivables", "receivable_payments",
 }
 ROUTES = [("get", "/admin/reset-data"), ("post", "/admin/reset-data/backup"),
           ("post", "/admin/reset-data/skip-backup"), ("get", "/admin/reset-data/confirm"),
@@ -144,7 +146,9 @@ def test_backup_then_reset_then_restore(app, admin, seeded, backups):
     # The demo fills every table except online payments, return requests, reviews and
     # support tickets, which need a real test payment or a user's own request.
     optional = {"payments", "return_requests", "return_request_events", "product_reviews",
-                "review_reports", "support_tickets", "support_messages"}
+                "review_reports", "support_tickets", "support_messages",
+                # Filled only by packing a batch or delivering an order, not by the demo.
+                "packaging_runs", "packaging_run_items", "receivables", "receivable_payments"}
     assert all(v for t, v in business_before.items() if t not in optional), business_before
 
     response = admin.post("/admin/reset-data/backup")

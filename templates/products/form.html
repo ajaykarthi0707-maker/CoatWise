@@ -21,6 +21,9 @@
             {{ text_field(form, errors, 'paint_type', 'Paint Type', 'Paint type is required.', maxlength=80, list='paint_type_options', placeholder='Water-based') }}
             {{ unit_select(form, errors, 'unit', 'Unit of Measurement', unit_choices) }}
             {{ number_field(form, errors, 'base_price', 'Base Selling Price (₹ per unit)', 'Enter a price of 0 or more.', step='0.01') }}
+            {{ text_field(form, errors, 'shelf_life_months', 'Shelf Life (months)', 'Enter a whole number of months from 1 to 120.', required=False, col='col-md-4', type='number',
+                          extra='step="1" min="1" max="120" inputmode="numeric"', placeholder='e.g. 24',
+                          help='Expiry date = manufacturing date + shelf life. Leave empty for the default: Primer and Distemper 12 months, others 24 months.') }}
             {{ status_select(form, errors) }}
             {{ text_field(form, errors, 'packaging_sizes', 'Available Packaging Sizes', 'Enter at least one size, such as 1 L, 4 L.', col='col-12', placeholder='1 L, 4 L, 10 L, 20 L',
                           help='Separate sizes with commas. Each size needs a unit of the same kind as the product unit.') }}
