@@ -4,9 +4,10 @@ Every query is limited to the signed-in manufacturer's own records
 (``manufacturer_id``); another manufacturer's product answers 404.
 """
 import re
+from datetime import date
 
 import pymysql
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
 
 from database.db import execute, query_all, query_one
 from modules.catalog_common import (
@@ -44,10 +45,53 @@ SUGGESTED_PAINT_TYPES = (
 MAX_PACK_SIZES = 20
 _PACK_SIZE = re.compile(r"^(\d+(?:\.\d+)?)\s*([A-Za-z]+)$")
 
+# --- Shelf life ----------------------------------------------------------------------
+# A completed batch expires its product's shelf life after its manufacturing date.
+# A product's own shelf life (set on the product form) always wins. Without one,
+# these sample values apply by the first word found in its category, paint type or
+# name, and otherwise BATCH_SHELF_LIFE_MONTHS (24 months by default).
+MAX_SHELF_LIFE_MONTHS = 120
+DEFAULT_SHELF_LIFE_MONTHS = (
+    ("primer", 12),
+    ("distemper", 12),
+    ("enamel", 24),
+    ("emulsion", 24),
+)
+
+
+def default_shelf_life(product):
+    """Sample shelf life (months) for a product that has none of its own."""
+    text = " ".join(str(product.get(k) or "") for k in ("category", "paint_type", "product_name"))
+    text = text.lower()
+    for word, months in DEFAULT_SHELF_LIFE_MONTHS:
+        if word in text:
+            return months
+    return int(current_app.config.get("BATCH_SHELF_LIFE_MONTHS", 24))
+
+
+def shelf_life(product):
+    """The product's shelf life in months: its own value, or the default."""
+    return int(product.get("shelf_life_months") or 0) or default_shelf_life(product)
+
+
+def add_months(day, months):
+    """``day`` plus whole months, like MySQL DATE_ADD (31 Jan + 1 month = 28/29 Feb)."""
+    total = day.year * 12 + day.month - 1 + months
+    year, month = divmod(total, 12)
+    month += 1
+    leap = year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+    last = (31, 29 if leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)[month - 1]
+    return date(year, month, min(day.day, last))
+
+
+def expiry_for(product, manufactured_on):
+    """Expiry date = manufacturing date + the product's shelf life."""
+    return add_months(manufactured_on, shelf_life(product))
+
 COLUMNS = (
     "p.id, p.manufacturer_id, p.product_code, p.product_name, p.category, "
     "p.paint_type, p.description, p.packaging_sizes, p.unit, p.base_price, "
-    "p.status, p.created_at, p.updated_at"
+    "p.shelf_life_months, p.status, p.created_at, p.updated_at"
 )
 
 
@@ -92,6 +136,21 @@ def parse_packaging(value, product_unit):
     return text, None
 
 
+def _shelf_life_field(v):
+    """Optional whole number of months (1-120); empty means the category default."""
+    text = v.raw("shelf_life_months")
+    value = None
+    if text:
+        if isinstance(v.source.get("shelf_life_months"), bool) or not text.isdigit():
+            v.error("shelf_life_months", "Shelf life must be a whole number of months.")
+        elif not 1 <= int(text) <= MAX_SHELF_LIFE_MONTHS:
+            v.error("shelf_life_months",
+                    f"Shelf life must be between 1 and {MAX_SHELF_LIFE_MONTHS} months.")
+        else:
+            value = int(text)
+    v.data["shelf_life_months"] = value
+
+
 def validate(source):
     v = Validator(source)
     v.text("product_name", "Product name", 150)
@@ -101,6 +160,7 @@ def validate(source):
     v.text("description", "Description", 1000, required=False)
     unit = v.unit("unit")
     v.price("base_price", "Base selling price")
+    _shelf_life_field(v)
     v.status()
     sizes, problem = parse_packaging(source.get("packaging_sizes"), unit)
     if problem:
@@ -155,7 +215,7 @@ def paint_types(manufacturer_id):
 
 _WRITE_FIELDS = (
     "product_code", "product_name", "category", "paint_type", "description",
-    "packaging_sizes", "unit", "base_price", "status",
+    "packaging_sizes", "unit", "base_price", "shelf_life_months", "status",
 )
 
 
@@ -307,6 +367,7 @@ def detail(product_id):
     return render_template(
         "products/detail.html",
         product=product,
+        shelf_life_months=shelf_life(product),
         formulation=current[0] if current else None,
     )
 

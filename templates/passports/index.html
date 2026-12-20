@@ -20,20 +20,21 @@
     {% if ready %}
     <div class="table-responsive">
         <table class="table cw-table align-middle mb-0">
-            <thead><tr><th>Batch ID</th><th>Product</th><th class="text-end">Produced</th><th>Quality test</th><th>Issue passport</th></tr></thead>
+            <thead><tr><th>Batch ID</th><th>Product</th><th class="text-end">Produced</th><th>Expiry date</th><th>Quality test</th><th>Issue passport</th></tr></thead>
             <tbody>
                 {% for r in ready %}
                 <tr>
                     <td class="cw-mono text-nowrap">{{ r.batch_code }}</td>
                     <td>{{ r.product_name }} <span class="cw-cell-sub">{{ r.product_code }}</span></td>
                     <td class="text-end text-nowrap">{{ r.actual_quantity|qty }} {{ r.unit }}</td>
+                    <td class="cw-cell-small text-nowrap">{{ r.expiry_date.strftime('%d %b %Y') if r.expiry_date else '—' }}</td>
                     <td><a class="cw-link cw-mono" href="{{ url_for('quality.test', test_id=r.test_id) }}">{{ r.test_code }}</a> <span class="cw-status cw-status-qc-passed">Passed</span></td>
                     <td>
                         <form method="post" action="{{ url_for('passports.issue') }}" class="cw-inline-form needs-validation" novalidate>
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <input type="hidden" name="batch_id" value="{{ r.batch_id }}">
-                            <label class="visually-hidden" for="expiry_{{ r.batch_id }}">Expiry date of {{ r.batch_code }} (optional)</label>
-                            <input type="date" class="form-control form-control-sm" id="expiry_{{ r.batch_id }}" name="expiry_date" min="{{ today }}" title="Expiry date (optional)">
+                            <label class="visually-hidden" for="expiry_{{ r.batch_id }}">Different expiry date for {{ r.batch_code }} (optional)</label>
+                            <input type="date" class="form-control form-control-sm" id="expiry_{{ r.batch_id }}" name="expiry_date" min="{{ today }}" title="Different expiry date (optional)">
                             <button type="submit" class="btn btn-sm cw-btn-primary" data-loading
                                     data-confirm="Issue the passport of batch {{ r.batch_code }}? Each batch has one passport."><i class="bi bi-qr-code" aria-hidden="true"></i> Issue</button>
                         </form>
@@ -43,7 +44,7 @@
             </tbody>
         </table>
     </div>
-    <p class="cw-panel-note cw-note-pad"><i class="bi bi-info-circle" aria-hidden="true"></i> The expiry date is optional; leave it empty when the paint does not expire.</p>
+    <p class="cw-panel-note cw-note-pad"><i class="bi bi-info-circle" aria-hidden="true"></i> Leave the date empty to use the batch's expiry date (manufacturing date + the product's shelf life). Enter a date only to give this passport a different one.</p>
     {% else %}
     <p class="cw-empty cw-empty-sm"><i class="bi bi-patch-check" aria-hidden="true"></i> Every batch that passed quality testing already has its passport. Failed and untested batches cannot receive one.</p>
     {% endif %}

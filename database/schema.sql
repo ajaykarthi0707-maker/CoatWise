@@ -87,6 +87,8 @@ CREATE TABLE IF NOT EXISTS products (
     packaging_sizes  VARCHAR(255) NOT NULL,
     unit             ENUM('kg', 'g', 'L', 'ml', 'pcs') NOT NULL,
     base_price       DECIMAL(12, 2) NOT NULL,
+    -- Months from manufacture to expiry; NULL = the default for the category.
+    shelf_life_months SMALLINT UNSIGNED NULL,
     status           ENUM('ACTIVE', 'INACTIVE') NOT NULL DEFAULT 'ACTIVE',
     created_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -118,11 +120,14 @@ CREATE TABLE IF NOT EXISTS raw_materials (
     supplier_name    VARCHAR(150) NOT NULL,
     supplier_contact VARCHAR(150) NULL,
     storage_location VARCHAR(120) NULL,
+    -- Set only on the five empty-bucket materials of the Packaging module (1, 2, 4, 10, 20 L).
+    bucket_litres    TINYINT UNSIGNED NULL,
     status           ENUM('ACTIVE', 'INACTIVE') NOT NULL DEFAULT 'ACTIVE',
     created_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     UNIQUE KEY uq_materials_code (manufacturer_id, material_code),
+    UNIQUE KEY uq_materials_bucket (manufacturer_id, bucket_litres),
     UNIQUE KEY uq_materials_owner (id, manufacturer_id),
     KEY idx_materials_category (manufacturer_id, category),
     KEY idx_materials_status (manufacturer_id, status),
@@ -1086,4 +1091,129 @@ CREATE TABLE IF NOT EXISTS support_messages (
     KEY idx_support_messages_ticket (ticket_id, created_at),
     CONSTRAINT fk_support_messages_ticket FOREIGN KEY (ticket_id) REFERENCES support_tickets (id) ON DELETE CASCADE,
     CONSTRAINT fk_support_messages_author FOREIGN KEY (author_id) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  packaging_runs  (Paint Packaging: one row per confirmed
+--  packaging of a completed batch into empty buckets. The packs
+--  go to finished_goods_inventory and the buckets are deducted
+--  from their raw material stock in the same transaction.)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS packaging_runs (
+    id                 INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    manufacturer_id    INT UNSIGNED NOT NULL,
+    run_number         INT UNSIGNED NOT NULL,
+    packaging_code     VARCHAR(30)  NOT NULL,
+    batch_id           INT UNSIGNED NOT NULL,
+    product_id         INT UNSIGNED NOT NULL,
+    total_buckets      INT UNSIGNED NOT NULL,
+    total_litres       DECIMAL(14, 3) NOT NULL,
+    unpacked_before    DECIMAL(14, 3) NOT NULL,
+    unpacked_after     DECIMAL(14, 3) NOT NULL,
+    note               VARCHAR(200) NULL,
+    packed_by          INT UNSIGNED NULL,
+    packed_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_packaging_code (packaging_code),
+    UNIQUE KEY uq_packaging_number (manufacturer_id, run_number),
+    KEY idx_packaging_batch (batch_id),
+    KEY idx_packaging_product (manufacturer_id, product_id, packed_at),
+    CONSTRAINT fk_packaging_manufacturer FOREIGN KEY (manufacturer_id)
+        REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_packaging_batch FOREIGN KEY (batch_id, manufacturer_id)
+        REFERENCES production_batches (id, manufacturer_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_packaging_product FOREIGN KEY (product_id, manufacturer_id)
+        REFERENCES products (id, manufacturer_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_packaging_user FOREIGN KEY (packed_by)
+        REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT chk_packaging_totals CHECK (total_buckets > 0 AND total_litres > 0),
+    CONSTRAINT chk_packaging_unpacked CHECK (unpacked_after >= 0 AND unpacked_before >= unpacked_after)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  packaging_run_items  (buckets used per size in one run)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS packaging_run_items (
+    id                INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    run_id            INT UNSIGNED NOT NULL,
+    bucket_litres     TINYINT UNSIGNED NOT NULL,
+    buckets           INT UNSIGNED NOT NULL,
+    litres            DECIMAL(14, 3) NOT NULL,
+    raw_material_id   INT UNSIGNED NULL,
+    finished_good_id  INT UNSIGNED NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_packaging_items (run_id, bucket_litres),
+    CONSTRAINT fk_packaging_items_run FOREIGN KEY (run_id)
+        REFERENCES packaging_runs (id) ON DELETE CASCADE,
+    CONSTRAINT fk_packaging_items_material FOREIGN KEY (raw_material_id)
+        REFERENCES raw_materials (id) ON DELETE SET NULL,
+    CONSTRAINT fk_packaging_items_lot FOREIGN KEY (finished_good_id)
+        REFERENCES finished_goods_inventory (id) ON DELETE SET NULL,
+    CONSTRAINT chk_packaging_items CHECK (buckets > 0 AND litres > 0
+        AND bucket_litres IN (1, 2, 4, 10, 20))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  receivables  (Dealer Payment Tracking: one invoice per order
+--  a manufacturer delivered to a dealer, created automatically
+--  on delivery. amount_received counts VERIFIED payments only.)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS receivables (
+    id               INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    invoice_number   VARCHAR(30)  NOT NULL,
+    order_id         INT UNSIGNED NOT NULL,
+    manufacturer_id  INT UNSIGNED NOT NULL,
+    dealer_id        INT UNSIGNED NOT NULL,
+    invoice_amount   DECIMAL(14, 2) NOT NULL,
+    amount_received  DECIMAL(14, 2) NOT NULL DEFAULT 0,
+    status           ENUM('PENDING', 'PARTIALLY_PAID', 'PAID') NOT NULL DEFAULT 'PENDING',
+    delivered_at     DATETIME NOT NULL,
+    last_payment_at  DATETIME NULL,
+    created_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_receivables_invoice (invoice_number),
+    UNIQUE KEY uq_receivables_order (order_id),
+    KEY idx_receivables_manufacturer (manufacturer_id, status, delivered_at),
+    KEY idx_receivables_dealer (dealer_id, status),
+    CONSTRAINT fk_receivables_order FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE CASCADE,
+    CONSTRAINT fk_receivables_manufacturer FOREIGN KEY (manufacturer_id)
+        REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_receivables_dealer FOREIGN KEY (dealer_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT chk_receivables_amounts CHECK (invoice_amount >= 0 AND amount_received >= 0
+        AND amount_received <= invoice_amount)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  receivable_payments  (payments a dealer reports against an
+--  invoice. SUBMITTED ones are not counted until the manufacturer
+--  or an Admin VERIFIES them. source CHECKOUT = the order was paid
+--  in full through the demo checkout of the Payments module.)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS receivable_payments (
+    id                 INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    receipt_number     VARCHAR(40)  NOT NULL,
+    receivable_id      INT UNSIGNED NOT NULL,
+    amount             DECIMAL(14, 2) NOT NULL,
+    payment_reference  VARCHAR(60)  NOT NULL,
+    payment_date       DATE NOT NULL,
+    note               VARCHAR(255) NULL,
+    source             ENUM('DEALER', 'CHECKOUT') NOT NULL DEFAULT 'DEALER',
+    status             ENUM('SUBMITTED', 'VERIFIED', 'REJECTED') NOT NULL DEFAULT 'SUBMITTED',
+    reject_reason      VARCHAR(255) NULL,
+    submitted_by       INT UNSIGNED NULL,
+    submitted_at       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    verified_by        INT UNSIGNED NULL,
+    verified_at        DATETIME NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_rpayments_receipt (receipt_number),
+    KEY idx_rpayments_receivable (receivable_id, status),
+    KEY idx_rpayments_status (status, submitted_at),
+    CONSTRAINT fk_rpayments_receivable FOREIGN KEY (receivable_id)
+        REFERENCES receivables (id) ON DELETE CASCADE,
+    CONSTRAINT fk_rpayments_submitted_by FOREIGN KEY (submitted_by)
+        REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_rpayments_verified_by FOREIGN KEY (verified_by)
+        REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT chk_rpayments_amount CHECK (amount > 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

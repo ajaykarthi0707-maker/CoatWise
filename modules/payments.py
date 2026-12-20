@@ -178,7 +178,9 @@ def payable(order, user):
         if order["status"] == "PENDING":
             return "You can pay once the supplier has confirmed the order."
         return "This order was closed, so it cannot be paid."
-    return None
+    from modules import receivables
+
+    return receivables.checkout_blocked(order["id"])
 
 
 # --- Paying ---------------------------------------------------------------------------------
@@ -229,6 +231,9 @@ def _mark_paid(payment, user_id):
             "paid_at = NOW(), failure_reason = NULL WHERE id = %s",
             (_demo_reference("DEMO-PAY"), DEMO_METHOD, payment["id"]))
     execute("UPDATE orders SET payment_status = 'PAID' WHERE id = %s", (payment["order_id"],))
+    from modules import receivables
+
+    receivables.checkout_paid(payment["order_id"], user_id)
     number = query_one("SELECT order_number FROM orders WHERE id = %s",
                        (payment["order_id"],))["order_number"]
     log_activity(payment["payer_id"], ACTION_PAYMENT_MADE,
@@ -330,6 +335,10 @@ def decide_refund(transaction_id, user, approve, response=""):
                  refund_id, payment["id"]))
         execute("UPDATE orders SET payment_status = %s WHERE id = %s",
                 ("REFUNDED" if approve else "PAID", payment["order_id"]))
+        if approve:
+            from modules import receivables
+
+            receivables.checkout_refunded(payment["order_id"])
         notify(payment["payer_id"], "REFUND",
                "Refund approved" if approve else "Refund rejected",
                f"{payment['transaction_id']}" + (f": {response[:200]}" if response else "."),

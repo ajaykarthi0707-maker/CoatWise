@@ -37,6 +37,11 @@ WORKSPACES = {
             Section("Production", "gear-wide-connected",
                     "Make paint batches from a formulation.",
                     "production.index"),
+            Section("Packaging", "box2",
+                    "Pack produced paint into 1, 2, 4, 10 and 20 L buckets.",
+                    "packaging.index",
+                    (("Packaging", "packaging.index"),
+                     ("History & Reports", "packaging.history_page"))),
             Section("Inventory", "box-seam",
                     "Raw material and finished paint stock.",
                     "inventory.index"),
@@ -50,6 +55,7 @@ WORKSPACES = {
                     (("Orders", "orders.manufacturer_orders"),
                      ("Dispatches", "orders.manufacturer_dispatches"),
                      ("Payments", "payments.history"),
+                     ("Dealer Receivables", "receivables.index"),
                      ("Returns", "returns.index"))),
             Section("Reports", "graph-up-arrow",
                     "Production, stock, order and sales reports.",
@@ -70,7 +76,9 @@ WORKSPACES = {
                     "orders.distributor_deliveries"),
             Section("Payments", "credit-card",
                     "Pay manufacturers, see customer payments, receipts and refunds.",
-                    "payments.history"),
+                    "payments.history",
+                    (("Payments", "payments.history"),
+                     ("Invoices to pay", "receivables.dealer_invoices"))),
             Section("Returns", "arrow-return-left",
                     "Customer return and damage requests, and your own to manufacturers.",
                     "returns.index"),
@@ -190,6 +198,10 @@ def dashboard_context(role):
         from modules.raw_materials import low_stock
 
         context["low_stock"] = low_stock(current_user.id, limit=3)
+    if role == ROLE_DISTRIBUTOR:
+        from modules.receivables import dealer_outstanding
+
+        context["outstanding"] = dealer_outstanding(current_user.id)
     return context
 
 

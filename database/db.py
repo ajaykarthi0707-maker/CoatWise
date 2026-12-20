@@ -156,6 +156,26 @@ def _upgrade(cur, db_name):
             "SET b.expiry_date = COALESCE(p.expiry_date, "
             "DATE_ADD(DATE(b.completed_at), INTERVAL %s MONTH)) "
             "WHERE b.status = 'COMPLETED' AND b.completed_at IS NOT NULL", (months,))
+    # Shelf life per product (NULL = the default for its category). Added once,
+    # together with a one-off repair: a passport issued without an expiry date
+    # takes its batch's expiry date (manufacturing date + shelf life). Passports
+    # that already have a date, and every other passport field, are left as they are.
+    cur.execute("SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = %s AND "
+                "TABLE_NAME = 'products' AND COLUMN_NAME = 'shelf_life_months'", (db_name,))
+    if cur.fetchone() is None:
+        cur.execute(f"ALTER TABLE `{db_name}`.products "
+                    "ADD COLUMN shelf_life_months SMALLINT UNSIGNED NULL AFTER base_price")
+        cur.execute(
+            f"UPDATE `{db_name}`.digital_product_passports p JOIN `{db_name}`."
+            "production_batches b ON b.id = p.batch_id SET p.expiry_date = b.expiry_date "
+            "WHERE p.expiry_date IS NULL AND b.expiry_date > p.manufacturing_date")
+    # Paint Packaging: the five empty-bucket raw materials are marked with their size.
+    cur.execute("SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = %s AND "
+                "TABLE_NAME = 'raw_materials' AND COLUMN_NAME = 'bucket_litres'", (db_name,))
+    if cur.fetchone() is None:
+        cur.execute(f"ALTER TABLE `{db_name}`.raw_materials "
+                    "ADD COLUMN bucket_litres TINYINT UNSIGNED NULL AFTER storage_location, "
+                    "ADD UNIQUE KEY uq_materials_bucket (manufacturer_id, bucket_litres)")
     # Return requests: returned packs move back into stock as 'RETURN'.
     cur.execute(
         "SELECT COLUMN_TYPE AS t FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = %s "

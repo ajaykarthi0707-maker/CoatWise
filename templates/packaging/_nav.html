@@ -1,0 +1,7 @@
+{# Tabs shared by the Packaging pages. Expects: active #}
+<nav aria-label="Packaging sections">
+    <ul class="nav cw-filter cw-tabs">
+        <li><a class="{{ 'active' if active == 'dashboard' }}" href="{{ url_for('packaging.index') }}">Packaging dashboard</a></li>
+        <li><a class="{{ 'active' if active == 'history' }}" href="{{ url_for('packaging.history_page') }}">Packaging history &amp; reports</a></li>
+    </ul>
+</nav>

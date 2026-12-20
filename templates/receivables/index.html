@@ -1,0 +1,99 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "dashboards/_macros.html" import stat_card %}
+{% from "receivables/_macros.html" import invoice_badge, payment_badge, simulated_note, verify_actions %}
+{% block title %}Dealer Receivables{% endblock %}
+{% block content %}
+{% call page_head('Dealer Payments & Receivables', url_for('dashboards.my_dashboard'), 'Dashboard', 'Invoices of orders delivered to dealers, the payments they report and what is still to collect.') %}
+    <a class="btn btn-sm cw-btn-primary" href="{{ url_for('receivables.report', status=status or None, q=q or None) }}"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Download PDF report</a>
+{% endcall %}
+{{ simulated_note() }}
+
+<section class="cw-tiles" aria-label="Receivables">
+    {{ stat_card('Total amount to receive', totals.to_receive|money, 'receipt', note='Invoices of delivered orders') }}
+    {{ stat_card('Total amount received', totals.received|money, 'cash-coin', tone='approved', note='Verified payments only') }}
+    {{ stat_card('Total pending amount', totals.pending|money, 'hourglass-split', tone='pending' if totals.pending > 0 else '', note=(totals.awaiting|money ~ ' awaiting verification') if totals.awaiting_count else None) }}
+    {{ stat_card('Pending / paid invoices', totals.pending_invoices ~ ' / ' ~ totals.paid_invoices, 'files', note='Pending (incl. partially paid) / paid') }}
+</section>
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Payments waiting for verification</h2>
+        <span class="cw-panel-hint">{{ waiting|length }} payment{{ 's' if waiting|length != 1 }}</span></div>
+    {% if waiting %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Receipt</th><th>Invoice</th><th>Dealer</th><th>Payment date</th><th>Reference</th><th class="text-end">Amount</th><th class="text-end">Action</th></tr></thead>
+            <tbody>
+                {% for p in waiting %}
+                <tr>
+                    <td class="cw-mono text-nowrap">{{ p.receipt_number }}</td>
+                    <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('receivables.detail', invoice=p.invoice_number) }}">{{ p.invoice_number }}</a></td>
+                    <td>{{ p.dealer_name }}{% if current_user.role == 'ADMIN' %} <span class="cw-cell-sub">to {{ p.manufacturer_name }}</span>{% endif %}</td>
+                    <td class="text-nowrap">{{ p.payment_date.strftime('%d %b %Y') }}</td>
+                    <td class="cw-mono">{{ p.payment_reference }}</td>
+                    <td class="text-end text-nowrap"><strong>{{ p.amount|money }}</strong></td>
+                    <td>{{ verify_actions(p, 'list') }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="cw-empty cw-empty-sm"><i class="bi bi-check2-all" aria-hidden="true"></i> No dealer payments are waiting for verification.</p>
+    {% endif %}
+</section>
+
+<form method="get" action="{{ url_for('receivables.index') }}" class="cw-panel cw-search" role="search">
+    <div class="cw-search-field">
+        <label for="q" class="form-label">Search</label>
+        <div class="input-group cw-input">
+            <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+            <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="60" placeholder="Invoice, order ID or dealer">
+        </div>
+    </div>
+    <div class="cw-search-role">
+        <label for="status" class="form-label">Payment status</label>
+        <select class="form-select" id="status" name="status" data-filter-submit>
+            <option value="">All invoices</option>
+            <option value="OUTSTANDING" {{ 'selected' if status == 'OUTSTANDING' }}>Outstanding (not paid)</option>
+            {% for key, label in labels.items() %}<option value="{{ key }}" {{ 'selected' if status == key }}>{{ label }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="cw-search-buttons">
+        <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-search me-1" aria-hidden="true"></i>Search</button>
+        {% if status or q %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('receivables.index') }}">Clear</a>{% endif %}
+    </div>
+</form>
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Payment records</h2><span class="cw-panel-hint">{{ rows|length }} invoice{{ 's' if rows|length != 1 }}</span></div>
+    {% if rows %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Invoice Number</th><th>Dealer Name</th><th>Order ID</th><th class="text-end">Invoice Amount</th><th class="text-end">Amount Received</th><th class="text-end">Balance Amount</th><th>Payment Date</th><th>Payment Status</th><th class="text-end">Action</th></tr></thead>
+            <tbody>
+                {% for r in rows %}
+                <tr>
+                    <td class="cw-mono text-nowrap">{{ r.invoice_number }}<span class="cw-cell-sub">Delivered {{ r.delivered_at.strftime('%d %b %Y') }}</span></td>
+                    <td>{{ r.dealer_name }}{% if current_user.role == 'ADMIN' %} <span class="cw-cell-sub">to {{ r.manufacturer_name }}</span>{% endif %}</td>
+                    <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('orders.detail', number=r.order_number) }}">{{ r.order_number }}</a></td>
+                    <td class="text-end text-nowrap">{{ r.invoice_amount|money }}</td>
+                    <td class="text-end text-nowrap">{{ r.amount_received|money }}</td>
+                    <td class="text-end text-nowrap"><strong>{{ r.balance|money }}</strong>{% if r.awaiting_count %}<span class="cw-cell-sub">{{ r.awaiting|money }} to verify</span>{% endif %}</td>
+                    <td class="text-nowrap cw-cell-small">{{ r.last_payment_at.strftime('%d %b %Y') if r.last_payment_at else '—' }}</td>
+                    <td>{{ invoice_badge(r.status, labels) }}</td>
+                    <td class="text-end"><a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('receivables.detail', invoice=r.invoice_number) }}">View Details</a></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% elif status or q %}
+    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No invoices match these filters. <span class="cw-empty-action"><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('receivables.index') }}">Clear filters</a></span></p>
+    {% else %}
+    <div class="cw-empty"><i class="bi bi-receipt" aria-hidden="true"></i> No invoices yet. A payment record is created automatically when an order is delivered to a dealer.
+        {% if current_user.role == 'MANUFACTURER' %}<div class="mt-3"><a class="btn cw-btn-primary btn-sm" href="{{ url_for('orders.manufacturer_dispatches') }}">Go to dispatches</a></div>{% endif %}</div>
+    {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

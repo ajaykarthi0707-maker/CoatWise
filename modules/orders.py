@@ -813,6 +813,11 @@ def _advance(order, dispatch, target, user_id, data):
             _deliver(order, user_id)
         extra = ", delivered_at = NOW()" if step == DELIVERED else ""
         _set_status(order, ORDER_STATUS_FOR_DISPATCH[step], user_id, note, extra)
+        if step == DELIVERED:
+            # Dealer Payment Tracking: a delivered dealer order becomes an invoice to collect.
+            from modules import receivables
+
+            receivables.create_for_order(order, user_id)
     execute(
         "UPDATE dispatches SET status = %s, "
         f"{', '.join(f + ' = %s' for f in DISPATCH_FIELDS)}, "

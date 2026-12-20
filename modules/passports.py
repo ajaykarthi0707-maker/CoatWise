@@ -30,7 +30,7 @@ from flask import (Blueprint, Response, abort, current_app, flash, redirect, ren
 from flask_login import current_user, login_required
 
 from database.db import execute, query_all, query_one, transaction
-from modules import quality
+from modules import products, quality
 from modules.catalog_common import CatalogError, is_duplicate_key, like_pattern, owner_id, search_text
 from modules.role_management import (ROLE_ADMIN, ROLE_DEALER, ROLE_DISTRIBUTOR, ROLE_MANUFACTURER,
                                      role_required)
@@ -129,6 +129,12 @@ def issue_passport(manufacturer_id, user_id, batch_id, expiry_date=None):
             raise CatalogError(problem, field="expiry_date", http_status=400)
 
         product = query_one("SELECT * FROM products WHERE id = %s", (batch["product_id"],))
+        if expiry is None:
+            # No date entered: the passport shows its batch's expiry date (manufacturing
+            # date + the product's shelf life), worked out again if the batch has none.
+            expiry = batch["expiry_date"]
+            if expiry is None or expiry <= manufactured_on:
+                expiry = products.expiry_for(product, manufactured_on)
         company = query_one("SELECT company_name, company_address FROM users WHERE id = %s "
                             "FOR UPDATE", (manufacturer_id,))
         number = query_one(
@@ -240,7 +246,7 @@ def ready_for_passport(manufacturer_id):
     """Batches whose test PASSED and that have no passport yet."""
     return query_all(
         "SELECT t.id AS test_id, t.test_code, t.submitted_at, b.id AS batch_id, b.batch_code, "
-        "b.completed_at, b.actual_quantity, b.unit, p.product_name, p.product_code "
+        "b.completed_at, b.expiry_date, b.actual_quantity, b.unit, p.product_name, p.product_code "
         "FROM quality_tests t JOIN production_batches b ON b.id = t.batch_id "
         "JOIN products p ON p.id = t.product_id "
         "LEFT JOIN digital_product_passports d ON d.quality_test_id = t.id "

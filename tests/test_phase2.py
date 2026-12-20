@@ -66,6 +66,7 @@ DASHBOARD_MODULES = {
         "Raw Materials": "/manufacturer/raw-materials",
         "Formulations": "/manufacturer/formulations",
         "Production": "/manufacturer/production",
+        "Packaging": "/manufacturer/packaging",
         "Inventory": "/manufacturer/inventory",
         "QR Paint Passport": "/manufacturer/passports",
         "Orders &amp; Dispatch": "/manufacturer/orders",
@@ -213,7 +214,8 @@ def test_combined_modules_show_their_pages_as_sub_links(actions, client, role):
             "/manufacturer/quality-control": ("QR Paint Passport",
                                               ["Passports", "Quality Approval"]),
             "/manufacturer/dispatches": ("Orders &amp; Dispatch",
-                                         ["Orders", "Dispatches", "Payments", "Returns"]),
+                                         ["Orders", "Dispatches", "Payments", "Dealer Receivables",
+                                          "Returns"]),
         },
     }.get(role, {})
     for path, (module, subs) in combined.items():

@@ -2,5 +2,28 @@
 {% block title %}Dealer Dashboard{% endblock %}
 {% block content %}
 {% with icon = workspace_icon %}{% include "dashboards/_welcome.html" %}{% endwith %}
+{% if outstanding and outstanding.count %}
+<section class="cw-panel cw-panel-flush" aria-label="Outstanding invoices">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Outstanding invoices from manufacturers</h2>
+        <a class="cw-link cw-cell-small" href="{{ url_for('receivables.dealer_invoices') }}">Pay invoices</a></div>
+    <p class="cw-panel-note cw-note-pad mb-2">{{ outstanding.count }} invoice{{ 's' if outstanding.count != 1 }} with a balance of <strong>{{ outstanding.total|money }}</strong>.</p>
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Invoice</th><th>Manufacturer</th><th class="text-end">Invoice amount</th><th class="text-end">Balance</th><th></th></tr></thead>
+            <tbody>
+                {% for r in outstanding.rows %}
+                <tr>
+                    <td class="cw-mono text-nowrap">{{ r.invoice_number }}</td>
+                    <td>{{ r.manufacturer_name }}</td>
+                    <td class="text-end text-nowrap">{{ r.invoice_amount|money }}</td>
+                    <td class="text-end text-nowrap"><strong>{{ r.balance|money }}</strong></td>
+                    <td class="text-end"><a class="btn btn-sm cw-btn-primary" href="{{ url_for('receivables.dealer_detail', invoice=r.invoice_number) }}">Pay</a></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endif %}
 {% include "dashboards/_business_body.html" %}
 {% endblock %}

@@ -1,0 +1,10 @@
+{# Shared pieces of the Packaging pages. #}
+{% macro packing_badge(state, labels) %}
+<span class="cw-status cw-status-{{ {'waiting': 'pending', 'partial': 'progress', 'done': 'active', 'na': 'inactive'}[state] }}">{{ labels[state] }}</span>
+{% endmacro %}
+
+{% macro bucket_badge(row) %}
+{% if row.state == 'out' %}<span class="cw-status cw-status-rejected">Out of stock</span>
+{% elif row.state == 'low' %}<span class="cw-status cw-status-pending">Low stock</span>
+{% else %}<span class="cw-status cw-status-active">In stock</span>{% endif %}
+{% endmacro %}

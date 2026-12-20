@@ -422,7 +422,12 @@ def test_passport_for_a_passed_batch(app, client, maker):
         batch["batch_code"], "Premium Interior Emulsion", "ABC Paint Industries")
     assert passport["quantity_produced"] == 100.0 and passport["quantity_unit"] == "L"
     assert passport["manufacturing_date"] == batch["completed_at"][:10]
-    assert passport["expiry_date"] is None and passport["quality_status"] == "PASSED"
+    # No date entered: the passport takes the batch's expiry (manufacture + 24 months for
+    # an Interior Emulsion), so it never shows "Not applicable".
+    made = date.fromisoformat(passport["manufacturing_date"])
+    expected = made.replace(year=made.year + 2) if (made.month, made.day) != (2, 29) else \
+        date(made.year + 2, 2, 28)
+    assert passport["expiry_date"] == expected.isoformat() and passport["quality_status"] == "PASSED"
     assert len(passport["quality_results"]) == 5
     assert passport["quality_test_id"] == test["id"]
 

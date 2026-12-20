@@ -537,8 +537,13 @@ def finished_goods():
     product_id = _as_int(request.args.get("product_id"))
     expiry = expiry_filter(request.args)
     lots = finished_goods_lots(mine, product_id=product_id, q=q)
+    from modules import packaging  # paint produced but not yet filled into buckets
+
+    unpacked = [b for b in packaging.completed_batches(mine, product_id) if b["unpacked_l"] > 0
+                and (not q or q.lower() in f"{b['batch_code']} {b['product_name']} "
+                                           f"{b['product_code']}".lower())]
     return render_template(
-        "inventory/finished_goods.html",
+        "inventory/finished_goods.html", unpacked=unpacked,
         summary=finished_goods_summary(mine, product_id, q),
         lots=keep_expiry(lots, expiry), expiry=expiry,
         expiry_counts=expiry_counts(lots, stock_key="quantity_available"),

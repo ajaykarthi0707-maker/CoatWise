@@ -1,0 +1,32 @@
+{# Shared pieces of the Dealer Payment Tracking pages. #}
+{% macro invoice_badge(status, labels) %}
+<span class="cw-status cw-status-{{ {'PENDING': 'pending', 'PARTIALLY_PAID': 'progress', 'PAID': 'approved'}[status] }}">{{ labels[status] }}</span>
+{% endmacro %}
+
+{% macro payment_badge(status, labels) %}
+<span class="cw-status cw-status-{{ {'SUBMITTED': 'pending', 'VERIFIED': 'approved', 'REJECTED': 'rejected'}[status] }}">{{ labels[status] }}</span>
+{% endmacro %}
+
+{% macro simulated_note() %}
+<div class="alert alert-warning cw-alert cw-demo-alert" role="note"><i class="bi bi-cone-striped" aria-hidden="true"></i>
+    <span>Payment tracking is <strong>SIMULATED</strong>: no payment gateway is connected. A reported payment counts as received only after the manufacturer verifies it.</span></div>
+{% endmacro %}
+
+{# Verify / reject buttons for one submitted payment. #}
+{% macro verify_actions(p, back='detail') %}
+<div class="d-flex flex-wrap gap-1 justify-content-end">
+    <form method="post" action="{{ url_for('receivables.verify', receipt=p.receipt_number) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="back" value="{{ back }}">
+        <button type="submit" class="btn btn-sm cw-btn-action cw-btn-approve" data-loading
+                data-confirm="Verify {{ p.amount|money }} (ref. {{ p.payment_reference }}) for invoice {{ p.invoice_number }}? It will be counted as received."><i class="bi bi-check2-circle" aria-hidden="true"></i> Verify</button>
+    </form>
+    <form method="post" action="{{ url_for('receivables.reject', receipt=p.receipt_number) }}" class="d-flex gap-1 needs-validation" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="back" value="{{ back }}">
+        <label class="visually-hidden" for="reason_{{ p.id }}">Reason for rejecting {{ p.receipt_number }}</label>
+        <input type="text" class="form-control form-control-sm" id="reason_{{ p.id }}" name="reason" maxlength="255" required placeholder="Reason">
+        <button type="submit" class="btn btn-sm cw-btn-action cw-btn-reject" data-loading><i class="bi bi-x-circle" aria-hidden="true"></i> Reject</button>
+    </form>
+</div>
+{% endmacro %}

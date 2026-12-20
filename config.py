@@ -54,8 +54,9 @@ class Config:
     WTF_CSRF_TIME_LIMIT = 3600  # seconds
 
     # --- Batch expiry -----------------------------------------------------------
-    # A completed batch expires this many months after its manufacturing date
-    # (the manufacturer can change the date on the batch page), and shows
+    # A completed batch expires its product's shelf life after its manufacturing
+    # date; this is the shelf life of a product with none set and no category
+    # default (the manufacturer can change the date on the batch page). It shows
     # "Expiring soon" this many days before. Expired batches are not sold.
     BATCH_SHELF_LIFE_MONTHS = int(os.environ.get("BATCH_SHELF_LIFE_MONTHS", "24"))
     EXPIRY_WARNING_DAYS = int(os.environ.get("EXPIRY_WARNING_DAYS", "30"))

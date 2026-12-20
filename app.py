@@ -39,7 +39,9 @@ from modules.manufacturer_api import api_bp
 from modules.manufacturing_overview import manufacturing_overview_bp
 from modules.order_views import orders_bp
 from modules.orders_api import orders_api_bp
+from modules.packaging import packaging_bp
 from modules.passports import passports_bp
+from modules.receivables import receivables_bp
 from modules.payment_views import payments_bp
 from modules.returns import returns_bp
 from modules.production import production_bp
@@ -89,6 +91,7 @@ def create_app(test_config=None):
     app.register_blueprint(manufacturing_overview_bp)
     app.register_blueprint(api_bp)
     app.register_blueprint(production_bp)
+    app.register_blueprint(packaging_bp)
     app.register_blueprint(inventory_bp)
     app.register_blueprint(costs_bp)
     app.register_blueprint(production_api_bp)
@@ -101,6 +104,7 @@ def create_app(test_config=None):
     app.register_blueprint(data_reset_bp)
     app.register_blueprint(reports_bp)
     app.register_blueprint(payments_bp)
+    app.register_blueprint(receivables_bp)
     app.register_blueprint(returns_bp)
     app.register_blueprint(notifications_bp)
     app.register_blueprint(reviews_bp)
