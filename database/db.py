@@ -18,6 +18,13 @@ _IDENTIFIER = re.compile(r"^[A-Za-z0-9_]+$")
 
 def _connect(with_database=True):
     cfg = current_app.config
+
+    ssl_options = None
+    if cfg.get("DB_SSL_CA"):
+        ssl_options = {
+            "ca": cfg["DB_SSL_CA"]
+        }
+
     return pymysql.connect(
         host=cfg["DB_HOST"],
         port=cfg["DB_PORT"],
@@ -27,6 +34,7 @@ def _connect(with_database=True):
         charset="utf8mb4",
         cursorclass=DictCursor,
         autocommit=True,
+        ssl=ssl_options,
     )
 
 
