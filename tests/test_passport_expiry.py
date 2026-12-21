@@ -13,7 +13,7 @@ from database import db
 from modules import products as products_module
 from tests.test_phase3 import _sign_in, maker, product_payload, rival  # noqa: F401  (fixtures)
 from tests.test_phase4 import q1, run_batch, setup_recipe
-from tests.test_phase5 import GOOD, issue, standard_parameters, start_test, submit
+from tests.test_phase5 import GOOD, issue, pack, standard_parameters, start_test, submit
 
 
 # --- Helpers --------------------------------------------------------------------------
@@ -34,9 +34,10 @@ def passed_batch(client, months=None):
             "reason": "Stock for expiry tests"})
     if months is not None:
         set_shelf_life(client, product, months)
-    batch = run_batch(client, product, formulation)
+    batch = run_batch(client, product, formulation, pack=False)
     test = start_test(client, batch)
     assert submit(client, test, params, GOOD)["data"]["status"] == "PASSED"
+    pack(client, batch)
     return product, batch
 
 
@@ -136,7 +137,7 @@ def test_different_products_get_their_own_shelf_life(app, client, maker):
     response = client.put(f"/api/products/{product['id']}",
                           json=product_payload(category="Primer", product_name="Wall Primer"))
     assert response.status_code == 200
-    second = run_batch(client, product, formulation)
+    second = run_batch(client, product, formulation, pack=False)
     made = batch_row(app, second)["completed_at"].date()
     assert batch_row(app, first)["expiry_date"] == products_module.add_months(made, 24)
     assert batch_row(app, second)["expiry_date"] == products_module.add_months(made, 12)
@@ -216,8 +217,10 @@ def test_upgrade_fills_missing_passport_expiry_only(app, client, maker):
         after = db.query_one(sql, (code,))
         assert after["expiry_date"] == batch_row(app, batch)["expiry_date"]
         # Nothing else on the passport changed (same QR token, same details).
-        assert {k: v for k, v in after.items() if k != "expiry_date"} == \
-            {k: v for k, v in before.items() if k != "expiry_date"}
+        # (updated_at is set by MySQL itself when the row changes.)
+        changed = ("expiry_date", "updated_at")
+        assert {k: v for k, v in after.items() if k not in changed} == \
+            {k: v for k, v in before.items() if k not in changed}
         # Running the upgrade again changes nothing.
         keep = date.today() + timedelta(days=500)
         db.execute("UPDATE digital_product_passports SET expiry_date = %s "

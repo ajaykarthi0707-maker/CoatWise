@@ -1,0 +1,222 @@
+{% extends "dashboards/_layout.html" %}
+{% block title %}Profit &amp; Loss{% endblock %}
+{% block content %}
+<div class="cw-page-head">
+    <div>
+        <p class="cw-eyebrow">Profit &amp; Loss</p>
+        <h1>Profit &amp; Loss</h1>
+        <p class="cw-page-sub">Paint sold to dealers &middot; <strong>{{ period.text }}</strong></p>
+    </div>
+    <div class="cw-page-actions">
+        <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('operating_expenses.labour') }}"><i class="bi bi-lightning-charge" aria-hidden="true"></i> Operating expenses</a>
+        <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('manufacturer_profit.pdf', **period.args()) }}"><i class="bi bi-filetype-pdf" aria-hidden="true"></i> Download PDF</a>
+    </div>
+</div>
+
+<form method="get" action="{{ url_for('manufacturer_profit.index') }}" class="cw-panel cw-report-filter" role="search" aria-label="Date range" data-report-filter>
+    <div>
+        <label for="period" class="form-label">Date range</label>
+        <select class="form-select form-select-sm" id="period" name="period">
+            {% for key, label in periods.items() %}<option value="{{ key }}" {{ 'selected' if period.key == key }}>{{ label }}</option>{% endfor %}
+        </select>
+    </div>
+    <div>
+        <label for="from" class="form-label">From</label>
+        <input type="date" class="form-control form-control-sm" id="from" name="from" value="{{ period.start.isoformat() if period.key == 'custom' else '' }}">
+    </div>
+    <div>
+        <label for="to" class="form-label">To</label>
+        <input type="date" class="form-control form-control-sm" id="to" name="to" value="{{ period.end.isoformat() if period.key == 'custom' else '' }}">
+    </div>
+    <div class="cw-report-filter-go">
+        <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-funnel" aria-hidden="true"></i> Apply</button>
+    </div>
+    <p class="cw-report-filter-hint mb-0">A sale counts on the day its order was delivered to the dealer. Choose "All time" for the overall profit.</p>
+</form>
+{% if period.error %}<div class="alert alert-warning py-2" role="alert">{{ period.error }}</div>{% endif %}
+
+<section class="cw-panel cw-panel-flush" aria-label="Manufacturer profit">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Profit summary</h2>
+        <span class="cw-panel-hint">Net profit = sales &minus; raw materials &minus; buckets &minus; labour &minus; electricity &minus; water</span></div>
+    <div class="cw-pack-summary cw-note-pad">
+        <div><span class="cw-summary-label">Products sold to dealers</span><strong>{{ '{:,}'.format(figures.packs) }} packs</strong></div>
+        <div><span class="cw-summary-label">Total Sales Revenue</span><strong>{{ figures.sales|money }}</strong></div>
+        <div><span class="cw-summary-label">Total Expenses</span><strong>{{ figures.expenses|money }}</strong></div>
+        <div><span class="cw-summary-label">{{ 'Net Profit' if figures.profit >= 0 else 'Net Loss' }}</span><strong class="{{ 'text-danger' if figures.profit < 0 else 'text-success' }}">{{ figures.profit|money }}</strong>{% if figures.margin_percent is not none %}<span class="cw-cell-sub">{{ figures.margin_percent }}% margin</span>{% endif %}</div>
+    </div>
+    <div class="cw-pack-summary cw-note-pad pt-0">
+        <div><span class="cw-summary-label">Pending Dealer Payments</span><strong>{{ figures.pending|money }}</strong></div>
+        <div><span class="cw-summary-label">Received Payments</span><strong>{{ figures.received|money }}</strong></div>
+        <div><span class="cw-summary-label">Total Refunds</span><strong>{{ figures.refunds|money }}</strong></div>
+    </div>
+    {% if figures.cost_missing %}<p class="cw-panel-note text-danger cw-note-pad pt-0 mb-0"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i> {{ figures.cost_missing }} order line(s) come from batches without a recorded cost; their cost is counted as 0.</p>{% endif %}
+</section>
+
+<div class="row g-3 mb-3">
+    <div class="col-xl-5">
+        <section class="cw-panel cw-panel-flush h-100 mb-0">
+            <div class="cw-panel-head cw-panel-head-pad"><h2>Profit &amp; Loss statement</h2><span class="cw-panel-hint">{{ period.text }}</span></div>
+            <table class="table cw-table cw-pl-table align-middle mb-0">
+                <thead><tr><th>Particulars</th><th class="text-end">Amount</th></tr></thead>
+                <tbody>
+                    {% for label, amount, kind in figures.statement %}
+                    <tr class="cw-pl-{{ kind }}">
+                        <td>{% if kind == 'expense' %}<span class="cw-pl-less">Less:</span> {% endif %}{{ label }}</td>
+                        <td class="text-end text-nowrap">{% if kind == 'net' %}<strong class="{{ 'text-danger' if amount < 0 else 'text-success' }}">{{ amount|money }}</strong>{% else %}{{ amount|money }}{% endif %}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </section>
+    </div>
+    <div class="col-xl-7">
+        <section class="cw-panel cw-panel-flush h-100 mb-0">
+            <div class="cw-panel-head cw-panel-head-pad"><h2>Operating expenses charged</h2>
+                <a class="cw-link small" href="{{ url_for('operating_expenses.labour') }}">Operating Expenses</a></div>
+            {% if figures.operating.months %}
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead><tr><th>Month</th><th class="text-end">Labour</th><th class="text-end">Electricity</th><th class="text-end">Water</th><th class="text-end">Total</th></tr></thead>
+                    <tbody>
+                        {% for o in figures.operating.months %}
+                        <tr>
+                            <td>{{ o.label }}<span class="cw-cell-sub">{{ 'Whole month' if o.whole else o.days ~ ' of ' ~ o.days_in_month ~ ' days' }} &middot; {{ 'Default amounts' if o.source == 'Default' else 'Entered amounts' }}</span></td>
+                            <td class="text-end text-nowrap">{{ o.amounts.labour|money }}</td>
+                            <td class="text-end text-nowrap">{{ o.amounts.electricity|money }}</td>
+                            <td class="text-end text-nowrap">{{ o.amounts.water|money }}</td>
+                            <td class="text-end text-nowrap"><strong>{{ o.total|money }}</strong></td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="cw-empty cw-empty-sm"><i class="bi bi-calendar" aria-hidden="true"></i> No operating expenses in this period.</p>
+            {% endif %}
+            <p class="cw-panel-note cw-note-pad"><i class="bi bi-info-circle" aria-hidden="true"></i> A whole month is charged its monthly amount once. A week is a quarter of a month (weekly = monthly &divide; 4; weeks are days 1&ndash;7, 8&ndash;14, 15&ndash;21 and 22&ndash;end); part of a week is charged by its days. Months with nothing entered use the default amounts.</p>
+        </section>
+    </div>
+</div>
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Product cost breakdown</h2>
+        <span class="cw-panel-hint">Raw materials and empty buckets of the packs sold in this period</span></div>
+    {% if figures.products %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Expense category</th><th class="text-end">Amount</th><th class="text-end">Share</th></tr></thead>
+            <tbody>
+                {% for key, amount in figures.breakdown.items() %}
+                <tr><td>{{ figures.categories[key][0] }}</td><td class="text-end text-nowrap">{{ amount|money }}</td>
+                    <td class="text-end">{{ ((amount / figures.cost * 100)|round(1)) ~ '%' if figures.cost else '—' }}</td></tr>
+                {% endfor %}
+                <tr class="fw-semibold"><td>Total product cost</td><td class="text-end text-nowrap">{{ figures.cost|money }}</td><td class="text-end">100%</td></tr>
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="cw-empty"><i class="bi bi-gear" aria-hidden="true"></i> No paint delivered to dealers in this period.</p>
+    {% endif %}
+</section>
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Product-wise profit</h2>
+        <span class="cw-panel-hint">Cost per bucket = batch costs per litre &times; size + the empty bucket at the price saved when it was packed</span></div>
+    {% if figures.products %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Product</th><th>Size</th><th class="text-end">Qty sold</th><th class="text-end">Cost / litre</th><th class="text-end">Cost / bucket</th><th class="text-end">Price to dealer</th><th class="text-end">Profit / litre</th><th class="text-end">Profit / bucket</th><th class="text-end">Gross profit</th></tr></thead>
+            <tbody>
+                {% for l in figures.products %}
+                {% set e = l.explanation %}
+                <tr>
+                    <td>{% if e %}<i class="bi bi-circle-fill {{ 'text-danger' if e.loss else 'text-success' if e.profitable else 'text-secondary' }} me-1 small" aria-hidden="true"></i>{% endif %}{{ l.product_name }} <span class="cw-cell-sub">{{ l.product_code }}</span></td>
+                    <td class="text-nowrap">{{ l.pack_size }}</td>
+                    <td class="text-end">{{ l.packs }}{% if l.returned or l.damaged %}<span class="cw-cell-sub">{{ l.returned + l.damaged }} returned</span>{% endif %}</td>
+                    <td class="text-end text-nowrap">{{ l.cost_per_litre|money if l.cost_per_litre is not none else '—' }}</td>
+                    <td class="text-end text-nowrap">{{ l.unit_cost|money if l.unit_cost is not none else '—' }}{% if l.cost_missing %}<span class="cw-cell-sub text-danger">cost not recorded</span>{% endif %}</td>
+                    <td class="text-end text-nowrap">{{ l.selling_price|money if l.selling_price is not none else '—' }}<span class="cw-cell-sub">{{ (l.price_per_litre|money ~ ' / litre') if l.price_per_litre is not none else '' }}</span></td>
+                    <td class="text-end text-nowrap {{ 'text-danger' if l.profit_per_litre is not none and l.profit_per_litre < 0 }}">{{ l.profit_per_litre|money if l.profit_per_litre is not none else '—' }}</td>
+                    <td class="text-end text-nowrap {{ 'text-danger' if l.profit_per_pack is not none and l.profit_per_pack < 0 }}">{{ l.profit_per_pack|money if l.profit_per_pack is not none else '—' }}</td>
+                    <td class="text-end text-nowrap"><strong class="{{ 'text-danger' if l.profit < 0 }}">{{ l.profit|money }}</strong>{% if l.damage_loss > 0 %}<span class="cw-cell-sub">incl. {{ l.damage_loss|money }} damage loss</span>{% endif %}</td>
+                </tr>
+                <tr class="cw-profit-detail">
+                    <td colspan="9">
+                        {% if e %}<p class="mb-2 {{ 'text-danger' if e.loss else 'text-success' }} fw-semibold"><i class="bi bi-{{ 'arrow-down-circle-fill' if e.loss else 'arrow-up-circle-fill' }}" aria-hidden="true"></i> {{ 'Loss-making product.' if e.loss else 'Profitable product.' if e.profitable else 'Break-even.' }} <span class="fw-normal">{{ e.text }}</span></p>{% endif %}
+                        <details>
+                            <summary>Cost breakdown{% if l.batch_codes %} &middot; batches {{ l.batch_codes|join(', ') }}{% endif %}</summary>
+                            <div class="table-responsive mt-2">
+                                <table class="table table-sm cw-table mb-1">
+                                    <thead><tr><th>Expense category</th><th class="text-end">Per litre</th><th class="text-end">Per {{ l.pack_size }} bucket</th><th class="text-end">Total (packs sold{{ ' and written off' if l.damage_loss > 0 }})</th></tr></thead>
+                                    <tbody>
+                                        {% for key, label in figures.categories.items() %}
+                                        <tr><td>{{ label[0] }}</td>
+                                            <td class="text-end">{{ l.per_litre[key]|money if l.per_litre[key] is not none else '—' }}</td>
+                                            <td class="text-end">{{ (l.per_litre[key] * l.pack_litres)|money if l.per_litre[key] is not none else '—' }}</td>
+                                            <td class="text-end">{{ l.categories[key]|money }}</td></tr>
+                                        {% endfor %}
+                                        <tr class="fw-semibold"><td>Total product cost</td><td class="text-end">{{ l.cost_per_litre|money if l.cost_per_litre is not none else '—' }}</td><td class="text-end">{{ l.unit_cost|money if l.unit_cost is not none else '—' }}</td><td class="text-end">{{ l.cost|money }}</td></tr>
+                                        <tr><td>Selling price to dealer</td><td class="text-end">{{ l.price_per_litre|money if l.price_per_litre is not none else '—' }}</td><td class="text-end">{{ l.selling_price|money if l.selling_price is not none else '—' }}</td><td class="text-end">{{ l.sales|money }}</td></tr>
+                                        <tr class="fw-semibold {{ 'text-danger' if l.profit < 0 else 'text-success' }}"><td>Profit / loss</td><td class="text-end">{{ l.profit_per_litre|money if l.profit_per_litre is not none else '—' }}</td><td class="text-end">{{ l.profit_per_pack|money if l.profit_per_pack is not none else '—' }}</td><td class="text-end">{{ l.profit|money }}</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </details>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="cw-empty"><i class="bi bi-cash-coin" aria-hidden="true"></i> No paint delivered to dealers in this period.</p>
+    {% endif %}
+</section>
+
+{% if figures.batches %}
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Batch cost breakdown</h2>
+        <span class="cw-panel-hint">Whole batch, as recorded. &ldquo;Not recorded&rdquo; = no expense of that kind was entered for the batch.</span></div>
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Batch</th>{% for key, label in figures.categories.items() %}<th class="text-end">{{ label[0] }}</th>{% endfor %}<th class="text-end">Total</th><th class="text-end">Cost / litre</th><th>Bucket price saved at packing</th></tr></thead>
+            <tbody>
+                {% for b in figures.batches %}
+                <tr>
+                    <td class="cw-mono text-nowrap">{{ b.batch_code }}<span class="cw-cell-sub">{{ b.product_name }} &middot; {{ '{:,}'.format(b.quantity) }} {{ b.unit }}</span></td>
+                    {% for key in figures.categories %}
+                    <td class="text-end text-nowrap">{% if b.recorded[key] %}{{ b.totals[key]|money }}{% elif key == 'buckets' and b.buckets_in_expense %}<span class="cw-cell-sub d-inline">in packaging</span>{% else %}<span class="cw-cell-sub d-inline">Not recorded</span>{% endif %}</td>
+                    {% endfor %}
+                    <td class="text-end text-nowrap"><strong>{{ b.total|money }}</strong></td>
+                    <td class="text-end text-nowrap">{{ (b.total / b.quantity)|money if b.quantity else '—' }}</td>
+                    <td class="text-nowrap">{% for size, sz in b.bucket_sizes.items() %}<span class="cw-cell-sub">{{ size }} L: {{ sz.unit_cost|money if sz.unit_cost is not none else '—' }} &times; {{ sz.buckets }}</span>{% else %}<span class="cw-cell-sub">Not packed in buckets</span>{% endfor %}{% if b.bucket_backfill %}<span class="cw-cell-sub text-warning-emphasis">price not saved at packing; price in use on upgrade kept</span>{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endif %}
+
+{% for title, first, rows, net in (('Monthly profit & loss', 'Month', figures.months, true), ('Weekly profit & loss', 'Week (from Monday)', figures.weeks, true), ('Daily gross profit', 'Day', figures.days, false)) %}
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>{{ title }}</h2>{% if not net %}<span class="cw-panel-hint">Before operating expenses</span>{% endif %}</div>
+    {% if rows %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>{{ first }}</th><th class="text-end">Packs sold</th><th class="text-end">Sales</th><th class="text-end">Product cost</th><th class="text-end">Gross profit</th>{% if net %}<th class="text-end">Operating expenses</th><th class="text-end">Net profit</th>{% endif %}</tr></thead>
+            <tbody>
+                {% for r in rows %}
+                <tr><td class="text-nowrap">{% if r.get('from') %}{{ r['from'].strftime('%d %b') }} &ndash; {{ r['to'].strftime('%d %b %Y') }}{% else %}{{ r.period }}{% endif %}</td><td class="text-end">{{ r.packs }}</td><td class="text-end text-nowrap">{{ r.sales|money }}</td><td class="text-end text-nowrap">{{ r.cost|money }}</td>
+                    <td class="text-end text-nowrap">{% if net %}{{ r.profit|money }}{% else %}<strong class="{{ 'text-danger' if r.profit < 0 }}">{{ r.profit|money }}</strong>{% endif %}</td>
+                    {% if net %}<td class="text-end text-nowrap">{{ r.operating|money }}</td><td class="text-end text-nowrap"><strong class="{{ 'text-danger' if r.net < 0 else 'text-success' }}">{{ r.net|money }}</strong></td>{% endif %}</tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="cw-empty"><i class="bi bi-calendar" aria-hidden="true"></i> No sales in this period.</p>
+    {% endif %}
+</section>
+{% endfor %}
+{% endblock %}

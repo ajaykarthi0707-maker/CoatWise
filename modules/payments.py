@@ -305,6 +305,10 @@ def request_refund(transaction_id, user, reason):
         if payment["refund_status"] is not None:
             raise PaymentError("A refund was already requested for this payment.")
         _lock(payment["order_id"])
+        if query_one("SELECT id FROM refunds WHERE order_id = %s AND status IN "
+                     "('PENDING', 'PAID')", (payment["order_id"],)):
+            raise PaymentError("Part of this order is already being refunded through a "
+                               "return, so the whole payment cannot be refunded here.")
         execute("UPDATE payments SET refund_status = 'REQUESTED', refund_reason = %s, "
                 "refund_requested_at = NOW() WHERE id = %s", (reason[:REASON_MAX], payment["id"]))
         execute("UPDATE orders SET payment_status = 'REFUND_REQUESTED' WHERE id = %s",

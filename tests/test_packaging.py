@@ -12,7 +12,8 @@ import pytest
 from modules import packaging
 from modules.catalog_common import CatalogError
 from tests.test_phase3 import _sign_in, maker, rival  # noqa: F401  (fixtures)
-from tests.test_phase4 import new_batch, planned_consumption, q1, qall, run_batch, setup_recipe, start
+from tests.test_phase4 import (approve_quality, new_batch, planned_consumption, q1, qall,
+                               reject_quality, run_batch, setup_recipe, start)
 
 EXAMPLE = {1: 10, 2: 10, 4: 5, 10: 3, 20: 1}  # 29 buckets = 100 L
 
@@ -26,14 +27,21 @@ def stock_materials(client, materials):
         assert response.status_code in (200, 201), response.get_json()
 
 
-def complete_unpacked(client, product, formulation, quantity=100, produced=None, expected=200):
+def complete_unpacked(client, product, formulation, quantity=100, produced=None, expected=200,
+                      approve=True):
+    """Complete a batch (the total quantity produced) and, unless ``approve`` is False,
+    approve its quality test - packaging is allowed only after that."""
     batch = new_batch(client, product, formulation, quantity)
     start(client, batch["id"])
     response = client.post(f"/api/production/batches/{batch['id']}/complete", json={
         "produced_quantity": produced if produced is not None else quantity,
         "consumption": planned_consumption(batch)})
     assert response.status_code == expected, response.get_json()
-    return response.get_json()["data"] if expected == 200 else response.get_json()
+    if expected != 200:
+        return response.get_json()
+    if approve:
+        approve_quality(client, batch["id"])
+    return response.get_json()["data"]
 
 
 def recipe(client):
@@ -142,20 +150,21 @@ def test_batch_completed_to_pack_later_waits_for_packaging(app, client, maker):
     assert batch["status"] == "COMPLETED" and batch["actual_quantity"] == 100.0
     assert count(app, "finished_goods_inventory") == 0  # nothing packed yet
     html = client.get("/manufacturer/packaging").get_data(as_text=True)
-    assert batch["batch_code"] in html and "Batches waiting for packaging" in html
+    assert batch["batch_code"] in html and "Quality-approved batches waiting for packaging" in html
     detail = client.get(f"/manufacturer/production/{batch['id']}").get_data(as_text=True)
-    assert "100 L unpacked" in detail and "Pack in buckets" in detail
+    assert "100 L unpacked" in detail and "Pack this batch" in detail
 
 
-def test_completion_needs_packs_or_a_quantity_not_both(app, client, maker):
+def test_completion_records_the_quantity_and_packs_nothing(app, client, maker):
     product, formulation = recipe(client)
     batch = new_batch(client, product, formulation, 100)
     start(client, batch["id"])
     url = f"/api/production/batches/{batch['id']}/complete"
-    both = client.post(url, json={"produced_quantity": 100,
-                                  "packaging": [{"pack_size": "20 L", "packs": 1}],
-                                  "consumption": planned_consumption(batch)})
-    assert both.status_code == 400 and "not both" in both.get_json()["error"]["message"]
+    packs = client.post(url, json={"produced_quantity": 100,
+                                   "packaging": [{"pack_size": "20 L", "packs": 1}],
+                                   "consumption": planned_consumption(batch)})
+    assert packs.status_code == 409
+    assert "only after the batch passes quality testing" in packs.get_json()["error"]["message"]
     zero = client.post(url, json={"produced_quantity": 0, "consumption": planned_consumption(batch)})
     assert zero.status_code == 400
     assert q1(app, "SELECT status FROM production_batches WHERE id = %s",
@@ -186,7 +195,9 @@ def test_batches_packed_at_completion_are_fully_packed(app, client, maker):
         state = packaging.get_batch(maker["id"], batch["id"])
     assert state["produced_l"] == Decimal("100") and state["unpacked_l"] == 0
     assert state["packing_state"] == "done"
-    assert batch["batch_code"] not in client.get("/manufacturer/packaging").get_data(as_text=True)
+    with app.test_request_context():
+        waiting = packaging.dashboard(maker["id"])["waiting"]
+    assert batch["id"] not in [b["id"] for b in waiting]
 
 
 # =========================================================================================
@@ -294,17 +305,28 @@ def test_invalid_counts_show_a_validation_error(app, client, maker):
     assert count(app, "packaging_runs") == 0
 
 
-def test_only_litre_batches_can_be_packed(app, client, maker):
+def test_kg_batches_are_packed_in_their_own_pack_sizes(app, client, maker):
     product, formulation = recipe(client)
     batch = complete_unpacked(client, product, formulation, 100)
     add_buckets(client, app, maker["id"], 10)
     with app.app_context():
         from database.db import execute
         execute("UPDATE production_batches SET unit = 'kg' WHERE id = %s", (batch["id"],))
-    response = pack(client, batch, {1: 1})
-    assert response.status_code == 400 and "Only paint measured in litres" in \
-        response.get_data(as_text=True)
-    assert count(app, "packaging_runs") == 0
+        execute("UPDATE products SET packaging_sizes = '5 kg, 20 kg' WHERE id = %s",
+                (product["id"],))
+    page = client.get(f"/manufacturer/packaging/batch/{batch['id']}").get_data(as_text=True)
+    assert 'name="pack_count"' in page and "data-bucket-calc" not in page
+    url = f"/manufacturer/packaging/batch/{batch['id']}"
+    over = client.post(url, data={"pack_size": ["5 kg", "20 kg"], "pack_count": ["1", "5"]})
+    assert over.status_code == 400 and "Total packed quantity (105 kg) exceeds" in \
+        over.get_data(as_text=True)
+    ok = client.post(url, data={"pack_size": ["5 kg", "20 kg"], "pack_count": ["4", "3"]})
+    assert ok.status_code == 302
+    assert {k: v["quantity_available"] for k, v in lots(app, batch).items()} == {"5 kg": 4, "20 kg": 3}
+    # No buckets are used for kg packs.
+    assert all(int(r["current_stock"]) == 10 for r in buckets(app, maker["id"]).values())
+    with app.test_request_context():
+        assert packaging.get_batch(maker["id"], batch["id"])["unpacked_l"] == Decimal("20")
 
 
 def test_other_manufacturers_batches_are_not_found(app, client, maker, rival):
@@ -354,17 +376,8 @@ def test_packaging_is_in_the_manufacturer_navigation_only(app, client, maker, ac
 
 
 # =========================================================================================
-# Completing production with the total quantity and the buckets filled
+# Bucket capacity against the quantity produced (Packaging page, after approval)
 # =========================================================================================
-def complete_with_buckets(client, product, formulation, produced, counts, planned=100):
-    batch = new_batch(client, product, formulation, planned)
-    start(client, batch["id"])
-    response = client.post(f"/api/production/batches/{batch['id']}/complete", json={
-        "produced_quantity": produced, "consumption": planned_consumption(batch),
-        "buckets": {str(s): n for s, n in counts.items()}})
-    return batch, response
-
-
 def material_stock(app, maker_id):
     return {r["id"]: r["current_stock"] for r in qall(
         app, "SELECT id, current_stock FROM raw_materials WHERE manufacturer_id = %s "
@@ -380,12 +393,12 @@ ACCEPTED = [
 
 
 @pytest.mark.parametrize("counts, capacity", ACCEPTED)
-def test_completion_accepts_bucket_capacity_up_to_the_quantity(app, client, maker, counts,
-                                                              capacity):
+def test_bucket_capacity_up_to_the_quantity_is_accepted(app, client, maker, counts, capacity):
     product, formulation = recipe(client)
     add_buckets(client, app, maker["id"], 50)
-    batch, response = complete_with_buckets(client, product, formulation, 100, counts)
-    assert response.status_code == 200, response.get_json()
+    batch = complete_unpacked(client, product, formulation, 100)
+    response = pack(client, batch, counts)
+    assert response.status_code == 302, response.get_data(as_text=True)[-1500:]
     row = q1(app, "SELECT status, actual_quantity FROM production_batches WHERE id = %s",
              (batch["id"],))
     assert row["status"] == "COMPLETED" and row["actual_quantity"] == Decimal("100.000")
@@ -412,101 +425,100 @@ def test_completion_accepts_bucket_capacity_up_to_the_quantity(app, client, make
 
 
 @pytest.mark.parametrize("counts, capacity", [({20: 5, 1: 1}, 101), ({20: 9}, 180)])
-def test_completion_rejects_capacity_above_the_quantity(app, client, maker, counts, capacity):
+def test_bucket_capacity_above_the_quantity_is_refused(app, client, maker, counts, capacity):
     product, formulation = recipe(client)
     add_buckets(client, app, maker["id"], 50)
+    batch = complete_unpacked(client, product, formulation, 100)
     before = material_stock(app, maker["id"])
-    batch, response = complete_with_buckets(client, product, formulation, 100, counts)
-    assert response.status_code == 409, response.get_json()
-    assert response.get_json()["error"]["message"] == (
-        f"Total bucket capacity ({capacity} L) exceeds available production quantity (100 L). "
-        "Please reduce the bucket quantities.")
-    # Nothing happened: not completed, no stock moved, nothing packed.
-    assert q1(app, "SELECT status FROM production_batches WHERE id = %s",
-              (batch["id"],))["status"] == "IN_PROGRESS"
+    response = pack(client, batch, counts)
+    assert response.status_code == 400
+    assert (f"Total bucket capacity ({capacity} L) exceeds available production quantity (100 L). "
+            "Please reduce the bucket quantities.") in response.get_data(as_text=True)
+    # Nothing happened: no stock moved, nothing packed.
     assert material_stock(app, maker["id"]) == before
     assert all(int(r["current_stock"]) == 50 for r in buckets(app, maker["id"]).values())
     assert lots(app, batch) == {} and count(app, "packaging_runs") == 0
 
 
-def test_completion_form_shows_the_capacity_error(app, client, maker):
+def test_pack_page_has_the_live_calculator(app, client, maker):
     product, formulation = recipe(client)
     add_buckets(client, app, maker["id"], 50)
-    batch = new_batch(client, product, formulation, 100)
-    start(client, batch["id"])
-    page = client.get(f"/manufacturer/production/{batch['id']}").get_data(as_text=True)
+    batch = complete_unpacked(client, product, formulation, 100)
+    page = client.get(f"/manufacturer/packaging/batch/{batch['id']}").get_data(as_text=True)
     assert "data-bucket-calc" in page and 'name="buckets_20"' in page and "packaging.js" in page
-    data = {f"actual_{r['raw_material_id']}": str(r["planned_quantity"])
-            for r in batch["requirements"]}
-    data.update(action="complete", produced_quantity="100", buckets_20="9")
-    response = client.post(f"/manufacturer/production/{batch['id']}/consumption", data=data,
-                           follow_redirects=True)
-    assert ("Total bucket capacity (180 L) exceeds available production quantity (100 L). "
-            "Please reduce the bucket quantities.") in response.get_data(as_text=True)
-    data["buckets_20"] = "4"
-    client.post(f"/manufacturer/production/{batch['id']}/consumption", data=data)
-    assert q1(app, "SELECT status FROM production_batches WHERE id = %s",
-              (batch["id"],))["status"] == "COMPLETED"
+    assert 'data-unpacked="100' in page
+    assert pack(client, batch, {20: 9}).status_code == 400
+    assert pack(client, batch, {20: 4}).status_code == 302
     assert lots(app, batch)["20 L"]["quantity_available"] == 4
 
 
 def test_production_quantity_changed_from_100_to_150(app, client, maker):
     product, formulation = recipe(client)
     add_buckets(client, app, maker["id"], 50)
-    batch = new_batch(client, product, formulation, 100)
-    start(client, batch["id"])
-    url = f"/api/production/batches/{batch['id']}/complete"
-    body = {"consumption": planned_consumption(batch), "buckets": {"20": 7, "10": 1}}  # 150 L
-    refused = client.post(url, json={**body, "produced_quantity": 100})
-    assert refused.status_code == 409
-    assert "(150 L) exceeds available production quantity (100 L)" in \
-        refused.get_json()["error"]["message"]
-    # The quantity actually produced was 150 L: the same buckets now fit exactly.
-    accepted = client.post(url, json={**body, "produced_quantity": 150})
-    assert accepted.status_code == 200, accepted.get_json()
-    assert accepted.get_json()["data"]["actual_quantity"] == 150.0
+    counts = {20: 7, 10: 1}  # 150 L
+    small = complete_unpacked(client, product, formulation, 100, produced=100)
+    refused = pack(client, small, counts)
+    assert refused.status_code == 400
+    assert "(150 L) exceeds available production quantity (100 L)" in refused.get_data(as_text=True)
+    # A batch that actually produced 150 L: the same buckets now fit exactly.
+    big = complete_unpacked(client, product, formulation, 100, produced=150)
+    assert big["actual_quantity"] == 150.0
+    assert pack(client, big, counts).status_code == 302
     with app.test_request_context():
-        state = packaging.get_batch(maker["id"], batch["id"])
+        state = packaging.get_batch(maker["id"], big["id"])
     assert state["packed_l"] == Decimal("150") and state["unpacked_l"] == 0
     # 180 L would still be too much for 150 L.
     assert packaging.calculate({20: 9}, Decimal("150"))["problems"][0].startswith(
         "Total bucket capacity (180 L) exceeds available production quantity (150 L)")
 
 
-def test_completion_with_no_buckets_keeps_all_paint_unpacked(app, client, maker):
+def test_no_buckets_selected_keeps_all_paint_unpacked(app, client, maker):
     product, formulation = recipe(client)
     add_buckets(client, app, maker["id"], 50)
-    batch, response = complete_with_buckets(client, product, formulation, 100, {})
-    assert response.status_code == 200
+    batch = complete_unpacked(client, product, formulation, 100)
     assert lots(app, batch) == {} and count(app, "packaging_runs") == 0
-    assert all(int(r["current_stock"]) == 50 for r in buckets(app, maker["id"]).values())
     with app.test_request_context():
         assert packaging.get_batch(maker["id"], batch["id"])["unpacked_l"] == Decimal("100")
-    # On the Packaging page "no buckets" is refused.
     refused = pack(client, batch, {})
     assert refused.status_code == 400 and "at least one size" in refused.get_data(as_text=True)
+    assert all(int(r["current_stock"]) == 50 for r in buckets(app, maker["id"]).values())
 
 
-def test_completion_checks_bucket_stock(app, client, maker):
+def test_packing_checks_bucket_stock(app, client, maker):
     product, formulation = recipe(client)
     add_buckets(client, app, maker["id"], 2)
-    batch, response = complete_with_buckets(client, product, formulation, 100, {20: 3})
-    assert response.status_code == 409
-    assert "Not enough empty 20 L buckets: 2 in stock, 3 needed" in response.get_json()["error"]["message"]
-    assert q1(app, "SELECT status FROM production_batches WHERE id = %s",
-              (batch["id"],))["status"] == "IN_PROGRESS"
-    assert int(buckets(app, maker["id"])[20]["current_stock"]) == 2
+    batch = complete_unpacked(client, product, formulation, 100)
+    response = pack(client, batch, {20: 3})
+    assert response.status_code == 400
+    assert "Not enough empty 20 L buckets: 2 in stock, 3 needed" in response.get_data(as_text=True)
+    assert int(buckets(app, maker["id"])[20]["current_stock"]) == 2 and lots(app, batch) == {}
 
 
-def test_buckets_need_the_total_quantity(app, client, maker):
+def test_completion_needs_the_total_quantity_and_takes_no_buckets(app, client, maker):
     product, formulation = recipe(client)
     batch = new_batch(client, product, formulation, 100)
     start(client, batch["id"])
-    response = client.post(f"/api/production/batches/{batch['id']}/complete", json={
-        "packaging": [{"pack_size": "20 L", "packs": 1}], "consumption": planned_consumption(batch),
-        "buckets": {"20": 1}})
-    assert response.status_code == 400 and "total quantity produced" in \
-        response.get_json()["error"]["message"]
-    odd = client.post(f"/api/production/batches/{batch['id']}/complete", json={
-        "produced_quantity": 100, "consumption": planned_consumption(batch), "buckets": {"3": 1}})
-    assert odd.status_code == 400
+    url = f"/api/production/batches/{batch['id']}/complete"
+    with_buckets = client.post(url, json={"produced_quantity": 100, "buckets": {"20": 1},
+                                          "consumption": planned_consumption(batch)})
+    assert with_buckets.status_code == 409
+    missing = client.post(url, json={"consumption": planned_consumption(batch)})
+    assert missing.status_code == 400 and "total quantity produced" in \
+        missing.get_json()["error"]["message"]
+    assert q1(app, "SELECT status FROM production_batches WHERE id = %s",
+              (batch["id"],))["status"] == "IN_PROGRESS"
+
+
+@pytest.mark.parametrize("decision", [None, "REJECT"])
+def test_untested_or_rejected_batches_cannot_be_packed(app, client, maker, decision):
+    product, formulation = recipe(client)
+    add_buckets(client, app, maker["id"], 50)
+    batch = complete_unpacked(client, product, formulation, 100, approve=False)
+    if decision:
+        reject_quality(client, batch["id"])
+    page = client.get(f"/manufacturer/packaging/batch/{batch['id']}")
+    assert page.status_code == 200 and "data-bucket-calc" not in page.get_data(as_text=True)
+    response = pack(client, batch, {20: 1})
+    assert response.status_code == 409
+    assert lots(app, batch) == {} and count(app, "packaging_runs") == 0
+    assert all(int(r["current_stock"]) == 50 for r in buckets(app, maker["id"]).values())

@@ -21,7 +21,7 @@ from modules import orders as orders_module
 from modules.catalog_common import CatalogError
 from tests.conftest import ADMIN_EMAIL, TEST_DB_NAME
 from tests.test_phase3 import _sign_in, maker, rival  # noqa: F401  (fixtures)
-from tests.test_phase4 import q1, qall, run_batch, setup_recipe
+from tests.test_phase4 import pack_in_buckets, q1, qall, run_batch, setup_recipe
 from tests.test_phase5 import GOOD, passed_passport, standard_parameters, start_test, submit
 
 # Premium Interior Emulsion is priced 245.50 per litre (Phase 3 test product).
@@ -217,10 +217,15 @@ def test_failed_quality_batches_are_never_offered(app, client, maker, distributo
     dist, _ = distributor
     params = standard_parameters(client)
     product, formulation, good = stocked(client)
-    bad = another_batch(client, product, formulation, [{"pack_size": "20 L", "packs": 5}])
+    bad = run_batch(client, product, formulation, 100, pack=False)  # Pending Quality Test
+    # Not packable before its test is approved ...
+    pack_in_buckets(client, bad["id"], [{"pack_size": "20 L", "packs": 5}], expected=409)
     test = start_test(client, bad)
     result = submit(client, test, params, {**GOOD, "visc": 1000})["data"]
     assert result["status"] == "FAILED"
+    # ... and never once it is rejected: no stock of it can exist to sell.
+    pack_in_buckets(client, bad["id"], [{"pack_size": "20 L", "packs": 5}], expected=409)
+    assert lot(app, bad["id"], "20 L") is None
 
     items = dist.get(f"/api/orders/catalogue?supplier_id={maker['id']}").get_json()["data"]
     assert {i["pack_size"]: i["free"] for i in items} == {"20 L": 4, "4 L": 5}
@@ -228,7 +233,6 @@ def test_failed_quality_batches_are_never_offered(app, client, maker, distributo
     order = place(dist, maker["id"], [line(product, "20 L", 4)])
     act(client, order, "accept")
     assert lot(app, good["id"], "20 L")["quantity_reserved"] == 4
-    assert lot(app, bad["id"], "20 L")["quantity_reserved"] == 0
 
 
 def test_recalled_batches_are_never_sold(app, client, maker, distributor, dealer):

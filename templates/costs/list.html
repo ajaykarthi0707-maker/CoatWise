@@ -4,7 +4,7 @@
 {% block title %}Cost Management{% endblock %}
 {% block content %}
 {% set filtered = q or status or product_id %}
-{{ page_head('Cost Management', url_for('dashboards.my_dashboard'), 'Dashboard', 'Enter labour, electricity, machinery, packaging and other expenses per batch. Raw material cost comes from the actual consumption at purchase price.') }}
+{{ page_head('Cost Management', url_for('dashboards.my_dashboard'), 'Dashboard', 'Raw material cost comes from the actual consumption at purchase price, and bucket cost from the buckets used at their price when packed. Labour, electricity and water charges are entered in Operating Expenses.') }}
 {% with active = 'batches' %}{% include "costs/_nav.html" %}{% endwith %}
 
 <section class="cw-tiles" aria-label="Cost summary">
@@ -49,7 +49,7 @@
     {% if rows %}
     <div class="table-responsive">
         <table class="table cw-table align-middle mb-0">
-            <thead><tr><th>Batch ID</th><th>Product</th><th>Status</th><th class="text-end">Produced</th><th class="text-end">Raw materials</th><th class="text-end">Expenses</th><th class="text-end">Total cost</th><th class="text-end">Cost per unit</th><th></th></tr></thead>
+            <thead><tr><th>Batch ID</th><th>Product</th><th>Status</th><th class="text-end">Produced</th><th class="text-end">Raw materials</th><th class="text-end">Buckets</th><th class="text-end">Earlier expenses</th><th class="text-end">Total cost</th><th class="text-end">Cost per unit</th><th></th></tr></thead>
             <tbody>
                 {% for r in rows %}
                 <tr>
@@ -59,11 +59,13 @@
                     <td class="text-end text-nowrap">{{ (r.actual_quantity|qty ~ ' ' ~ r.unit) if r.actual_quantity is not none else '—' }}</td>
                     {% if r.total_cost is not none %}
                     <td class="text-end">{{ r.raw_material_cost|money }}</td>
-                    <td class="text-end">{{ (r.total_cost - r.raw_material_cost)|money }}</td>
+                    <td class="text-end">{{ r.bucket_cost|money }}</td>
+                    <td class="text-end">{{ (r.total_cost - r.raw_material_cost - r.bucket_cost)|money }}</td>
                     <td class="text-end"><strong>{{ r.total_cost|money }}</strong></td>
                     <td class="text-end text-nowrap">{{ (r.cost_per_unit|money ~ ' / ' ~ r.unit) if r.cost_per_unit is not none else '—' }}</td>
                     {% else %}
                     <td class="text-end cw-cell-sub">on completion</td>
+                    <td class="text-end cw-cell-sub">on packing</td>
                     <td class="text-end">{{ r.expenses_entered|money }}</td>
                     <td class="text-end cw-cell-sub">not final</td>
                     <td class="text-end">&mdash;</td>

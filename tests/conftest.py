@@ -47,7 +47,7 @@ def app():
         for table in (
             "distributor_stock_movements", "dispatch_items", "dispatches",
             "notifications", "review_reports", "product_reviews", "support_messages", "support_tickets",
-    "payments", "return_request_events", "return_requests",
+    "payments", "refund_events", "refunds", "return_request_events", "return_requests",
             "receivable_payments", "receivables",
             "order_status_history", "order_allocations", "order_items", "orders",
             "distributor_stock",

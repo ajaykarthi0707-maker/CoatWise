@@ -515,30 +515,31 @@ def _deduct(manufacturer_id, user_id, batch, lines):
 
 
 def parse_produced(value, unit):
-    """The quantity produced, entered without packs (paint packed later)."""
+    """The total quantity produced (packed later, after quality approval)."""
     amount, problem = parse_number(value, "Quantity produced", places=QUANTITY_PLACES,
                                    maximum=MAX_QUANTITY, positive=True)
     if problem:
-        raise CatalogError(problem, field="packaging", http_status=400)
+        raise CatalogError(problem, field="produced_quantity", http_status=400)
     return round_quantity(amount)
 
 
 def complete_batch(manufacturer_id, user_id, batch_id, packaging, note=None, consumption=None,
                    produced=None, buckets=None):
-    """Finish production: deduct the confirmed consumption once, add the packs
-    produced to finished goods and record the batch cost. All or nothing.
+    """Finish production: deduct the confirmed consumption once, record the total
+    quantity ``produced`` and the batch cost. All or nothing.
 
-    ``produced`` (instead of packs) records the total quantity made. ``buckets``
-    ({1: n, 2: n, 4: n, 10: n, 20: n}, optional, with ``produced``) fills empty
-    buckets at once: their total capacity may not exceed ``produced``, the bucket
-    stock is checked and deducted, and any paint left over stays unpacked (shown in
-    finished paint stock) for the Packaging module. If any check fails, the batch
-    is not completed."""
+    The batch is then Pending Quality Test. Nothing is packed here: packaging
+    (``packaging`` packs or ``buckets``) is refused, because paint may be packed
+    only after its quality test is approved (Packaging module)."""
     from modules import packaging as bucket_packaging
 
-    if bucket_packaging.has_buckets(buckets) and produced in (None, ""):
-        raise CatalogError("Enter the total quantity produced before choosing buckets.",
-                           field="packaging", http_status=400)
+    has_packs = any(str(p.get("packs") or "").strip() not in ("", "0")
+                    for p in packaging or [] if isinstance(p, dict))
+    if has_packs or bucket_packaging.has_buckets(buckets):
+        raise CatalogError(PACK_AFTER_QUALITY, field="packaging")
+    if produced in (None, ""):
+        raise CatalogError("Enter the total quantity produced.", field="produced_quantity",
+                           http_status=400)
     with transaction():
         batch = _lock_batch(manufacturer_id, batch_id)
         if batch["status"] == COMPLETED:
@@ -556,30 +557,8 @@ def complete_batch(manufacturer_id, user_id, batch_id, packaging, note=None, con
                                http_status=400)
         product = query_one("SELECT product_name, category, paint_type, packaging_sizes, "
                             "shelf_life_months FROM products WHERE id = %s", (batch["product_id"],))
-        has_packs = any(str(p.get("packs") or "").strip() not in ("", "0")
-                        for p in packaging or [] if isinstance(p, dict))
-        if produced not in (None, "") and has_packs:
-            raise CatalogError("Enter either the packs filled or the quantity produced to pack "
-                               "later, not both.", field="packaging", http_status=400)
-        if produced not in (None, ""):
-            lots, produced = [], parse_produced(produced, batch["unit"])
-        else:
-            lots, produced = parse_packaging(packaging or [], product, batch["unit"])
-
+        produced = parse_produced(produced, batch["unit"])
         _deduct(manufacturer_id, user_id, batch, lines)
-        for lot in lots:
-            _, lot_id = execute(
-                "INSERT INTO finished_goods_inventory (manufacturer_id, product_id, batch_id, "
-                "pack_size, pack_quantity, pack_unit, quantity_produced, quantity_available, "
-                "manufactured_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())",
-                (manufacturer_id, batch["product_id"], batch_id, lot["pack_size"],
-                 lot["pack_quantity"], lot["pack_unit"], lot["packs"], lot["packs"]),
-            )
-            inventory.record_movement(
-                manufacturer_id, user_id, inventory.FINISHED_GOOD, "PRODUCTION_OUTPUT",
-                lot["packs"], lot["packs"], inventory.PACK_UNIT, finished_good_id=lot_id,
-                batch_id=batch_id, reason=f"Batch {batch['batch_code']}",
-            )
         # Manufacturing date = completion date; expiry = that date + the product's shelf life.
         execute(
             "UPDATE production_batches SET status = %s, actual_quantity = %s, completed_at = NOW(), "
@@ -589,19 +568,16 @@ def complete_batch(manufacturer_id, user_id, batch_id, packaging, note=None, con
         )
         yield_note = (f"{fmt_quantity(produced)} {batch['unit']} produced "
                       f"({fmt_quantity(produced * 100 / Decimal(batch['planned_quantity']))}% of plan)")
-        if not lots:
-            yield_note += ", to be packed in buckets"
+        yield_note += "; pending quality test"
         _event(manufacturer_id, batch_id, user_id, "COMPLETED",
                yield_note + (f". {note}" if note else ""), 100)
         costs.save_cost_record(manufacturer_id, batch_id)
-        if bucket_packaging.has_buckets(buckets):
-            if dimension(batch["unit"]) != VOLUME:
-                raise CatalogError(f"This batch is made in {batch['unit']}. Only paint measured "
-                                   "in litres can be filled into buckets.", field="buckets",
-                                   http_status=400)
-            bucket_packaging.pack_batch(manufacturer_id, user_id, batch_id, buckets,
-                                        f"Filled when batch {batch['batch_code']} was completed")
     return produced
+
+
+PACK_AFTER_QUALITY = ("Paint can be packed only after the batch passes quality testing. "
+                      "Complete the batch with the total quantity produced, approve its quality "
+                      "test, then pack it under Packaging.")
 
 
 def cancel_batch(manufacturer_id, user_id, batch_id, reason, write_off=False):
@@ -858,19 +834,9 @@ def detail(batch_id):
         lots=inventory.finished_goods_lots(mine, batch_id=batch_id),
         pack_sizes=[s for s in (batch["packaging_sizes"] or "").split(", ") if s],
         qr=passport_state(mine, batch) if batch["status"] == COMPLETED else None,
-        bucket_stock=_bucket_stock(mine, batch) if batch["status"] == IN_PROGRESS else None,
         packing=_packing_state(mine, batch_id) if batch["status"] == COMPLETED else None,
         errors={},
     )
-
-
-def _bucket_stock(manufacturer_id, batch):
-    """Empty bucket stock for the completion form (only for batches made in litres)."""
-    if dimension(batch["unit"]) != VOLUME:
-        return None
-    from modules import packaging
-
-    return packaging.bucket_stock(manufacturer_id)
 
 
 def _packing_state(manufacturer_id, batch_id):
@@ -883,8 +849,9 @@ def _packing_state(manufacturer_id, batch_id):
 def passport_state(manufacturer_id, batch):
     """What the QR Paint Passport panel of a completed batch shows.
 
-    step: "test" (quality approval not started), "testing" (in progress),
-    "failed", "ready" (approved, no QR yet) or "issued".
+    step: "test" (Pending Quality Test), "testing" (in progress), "failed"
+    (Quality Rejected), "pack" (approved, not packed yet), "ready" (approved and
+    packed, no QR yet) or "issued".
     """
     test = quality.test_for_batch(manufacturer_id, batch["id"])
     passport = query_one(
@@ -896,7 +863,9 @@ def passport_state(manufacturer_id, batch):
     if test is None:
         step = "test"
     elif test["status"] == quality.PASSED:
-        step = "ready"
+        packed = query_one("SELECT id FROM finished_goods_inventory WHERE batch_id = %s "
+                           "AND quantity_produced > 0 LIMIT 1", (batch["id"],))
+        step = "ready" if packed else "pack"
     elif test["status"] == quality.FAILED:
         step = "failed"
     else:
@@ -977,16 +946,13 @@ def consumption(batch_id):
         except CatalogError as exc:
             flash(exc.message, "danger")
             return redirect(url_for("production.detail", batch_id=batch_id) + "#complete")
-        filled = bucket_packaging.has_buckets(buckets)
         return _run(
             batch_id,
             lambda: complete_batch(owner_id(), owner_id(), batch_id, packaging, note, values,
                                    produced, buckets),
-            f"Batch {batch['batch_code']} has been completed. "
-            + ("Raw material stock, empty bucket stock and finished paint stock are updated; any "
-               "paint not filled stays unpacked in finished paint stock." if filled else
-               "Raw material stock is updated; pack the paint in Packaging."
-               if produced else "Raw material stock and finished goods are updated."),
+            f"Batch {batch['batch_code']} has been completed and raw material stock is updated. "
+            "It is now Pending Quality Test: test and approve it under Quality Control before "
+            "packing it.",
         )
     return _run(batch_id, lambda: record_consumption(owner_id(), owner_id(), batch_id, values),
                 "Actual consumption has been saved. Stock is deducted when the batch is completed.")

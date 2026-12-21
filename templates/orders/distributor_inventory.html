@@ -1,0 +1,74 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% block title %}Inventory{% endblock %}
+{% block content %}
+{% call page_head('Inventory', url_for('dashboards.my_dashboard'), 'Dashboard', 'The paint you hold and can sell to customers: every batch delivered to you, its bucket size, how many buckets are free and how many litres that is. Deliveries from manufacturers add stock; customer orders take it away.') %}
+    <a class="btn btn-sm cw-btn-action cw-btn-neutral text-nowrap" href="{{ url_for('orders.distributor_inventory') }}"><i class="bi bi-tag me-1" aria-hidden="true"></i>Set selling prices</a>
+{% endcall %}
+
+<section class="cw-tiles cw-tiles-compact" aria-label="Inventory summary">
+    <div class="cw-tile"><span class="cw-tile-body"><span class="cw-tile-label">Paint products</span><span class="cw-tile-value">{{ totals.products }}</span><span class="cw-tile-note">received from manufacturers</span></span></div>
+    <div class="cw-tile"><span class="cw-tile-body"><span class="cw-tile-label">Available buckets</span><span class="cw-tile-value">{{ totals.buckets }}</span><span class="cw-tile-note">of {{ totals.total }} on hand{% if totals.return_held %} &middot; {{ totals.return_held }} reserved for return{% endif %}</span></span></div>
+    <div class="cw-tile"><span class="cw-tile-body"><span class="cw-tile-label">Available quantity</span><span class="cw-tile-value">{{ totals.litres|qty }} L</span><span class="cw-tile-note">in those buckets</span></span></div>
+    <div class="cw-tile"><span class="cw-tile-body"><span class="cw-tile-label">Low / out of stock</span><span class="cw-tile-value">{{ totals.low }} / {{ totals.out }}</span><span class="cw-tile-note">batches</span></span></div>
+</section>
+
+{% if has_stock %}
+<form method="get" action="{{ url_for('orders.distributor_stock_list') }}" class="cw-panel cw-search" role="search">
+    <div class="cw-search-field">
+        <label for="q" class="form-label">Search</label>
+        <div class="input-group cw-input">
+            <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+            <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="100" placeholder="Product, code or batch">
+        </div>
+    </div>
+    <div class="cw-search-role">
+        <label for="status" class="form-label">Stock status</label>
+        <select class="form-select" id="status" name="status" data-filter-submit>
+            <option value="">All</option>
+            {% for key, label in statuses.items() %}<option value="{{ key }}" {{ 'selected' if key == status }}>{{ label }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="cw-search-buttons">
+        <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-search me-1" aria-hidden="true"></i>Search</button>
+        {% if q or status %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('orders.distributor_stock_list') }}">Clear filters</a>{% endif %}
+    </div>
+</form>
+{% endif %}
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Paint in stock</h2>
+        <span class="cw-panel-hint">Low stock = {{ low_packs }} buckets or fewer. Total = buckets on hand. Buckets reserved for accepted customer orders or held for a return to the manufacturer are not available for sale.</span></div>
+    {% if rows %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0 cw-dealer-inventory">
+            <thead><tr><th class="cw-col-product">Product name</th><th>Product code</th><th>Batch number</th><th>Bucket size</th><th class="text-end">Total buckets</th><th class="text-end">Reserved for return</th><th class="text-end">Available buckets</th><th class="text-end">Available quantity</th><th class="text-end">Selling price</th><th>Stock status</th></tr></thead>
+            <tbody>
+                {% for r in rows %}
+                <tr>
+                    <td>{{ r.product_name }}</td>
+                    <td class="cw-mono text-nowrap">{{ r.product_code }}</td>
+                    <td class="cw-mono text-nowrap">{{ r.batch_code }}{% if r.expiry_date %}<span class="cw-cell-sub">Expires {{ r.expiry_date.strftime('%d %b %Y') }}</span>{% endif %}</td>
+                    <td class="text-nowrap">{{ r.pack_size }}</td>
+                    <td class="text-end">{{ r.total }}</td>
+                    <td class="text-end">{% if r.return_held %}<span class="text-warning-emphasis fw-semibold">{{ r.return_held }}</span>{% else %}0{% endif %}</td>
+                    <td class="text-end"><strong>{{ r.buckets }}</strong>
+                        {% if r.quantity_reserved %}<span class="cw-cell-sub">{{ r.quantity_reserved }} reserved</span>{% endif %}
+                        {% if r.held_back %}<span class="cw-cell-sub text-danger">{{ r.held_back }} not for sale</span>{% endif %}</td>
+                    <td class="text-end text-nowrap">{% if r.litres is not none %}{{ r.litres|qty }} L{% else %}{{ (r.pack_quantity * r.buckets)|qty }} {{ r.pack_unit }}{% endif %}</td>
+                    <td class="text-end text-nowrap">{{ r.selling_price|money }}<span class="cw-cell-sub">per bucket</span></td>
+                    <td><span class="cw-status cw-status-{{ {'IN_STOCK': 'active', 'LOW_STOCK': 'pending', 'OUT_OF_STOCK': 'rejected'}[r.status] }}">{{ r.status_label }}</span>
+                        {% if not r.can_sell %}<span class="cw-cell-sub">Expired, recalled or not quality-approved</span>{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% elif has_stock %}
+    <p class="cw-empty"><i class="bi bi-search" aria-hidden="true"></i> No stock matches your search or filter. <span class="cw-empty-action"><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('orders.distributor_stock_list') }}"><i class="bi bi-x-circle" aria-hidden="true"></i> Clear filters</a></span></p>
+    {% else %}
+    <div class="cw-empty"><i class="bi bi-box-seam" aria-hidden="true"></i> No paint yet. Batches appear here when an order from a manufacturer is delivered to you.
+        <div class="mt-3"><a class="btn cw-btn-primary btn-sm" href="{{ url_for('orders.distributor_new_order') }}">Order from a manufacturer</a></div></div>
+    {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,92 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% block title %}Refund {{ f.refund_number }}{% endblock %}
+{% block content %}
+{% set tone = {'PENDING': 'pending', 'PAID': 'approved', 'FAILED': 'rejected'}[f.status] %}
+{% call page_head('Refund ' ~ f.refund_number, url_for('refunds.index'), 'Refunds', flows[f.flow] ~ ' · order ' ~ f.order_number ~ ' · return ' ~ f.request_number) %}
+    <span class="cw-status cw-status-{{ tone }}">{{ labels[f.status] }}</span>
+    {% if f.status == 'PAID' %}<a class="btn btn-sm cw-btn-primary" href="{{ url_for('refunds.receipt', number=f.refund_number) }}"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Refund receipt (PDF)</a>{% endif %}
+{% endcall %}
+
+<div class="row g-3">
+    <div class="col-lg-7">
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Refund details</h2></div>
+            <dl class="row cw-details mb-0">
+                <dt class="col-5">Refund ID</dt><dd class="col-7 cw-mono">{{ f.refund_number }}</dd>
+                <dt class="col-5">Original order</dt><dd class="col-7"><a class="cw-link cw-mono" href="{{ url_for('orders.detail', number=f.order_number) }}">{{ f.order_number }}</a></dd>
+                <dt class="col-5">Return request</dt><dd class="col-7"><a class="cw-link cw-mono" href="{{ url_for('returns.detail', number=f.request_number) }}">{{ f.request_number }}</a></dd>
+                <dt class="col-5">Refund recipient</dt><dd class="col-7">{{ f.recipient_company }} <span class="cw-cell-sub">{{ f.recipient_name }}</span></dd>
+                <dt class="col-5">Refunded by</dt><dd class="col-7">{{ f.payer_company }}</dd>
+                <dt class="col-5">Product</dt><dd class="col-7">{{ f.product_name }} <span class="cw-cell-sub cw-mono">{{ f.product_code }}</span> {{ f.pack_size }}</dd>
+                <dt class="col-5">Returned quantity</dt><dd class="col-7">{{ f.quantity }} pack(s) at {{ f.unit_price|money }}</dd>
+                <dt class="col-5">Original purchase amount</dt><dd class="col-7">{{ f.original_amount|money }}</dd>
+                <dt class="col-5">Approved refund amount</dt><dd class="col-7"><strong>{{ f.amount|money }}</strong> <span class="cw-cell-sub">{{ 'Full refund' if f.amount == f.original_amount else 'Partial refund' }}</span></dd>
+                <dt class="col-5">Refund method</dt><dd class="col-7">{{ methods[f.method] if f.method else '—' }}</dd>
+                <dt class="col-5">Transaction reference</dt><dd class="col-7 cw-mono">{{ f.transaction_reference or '—' }}</dd>
+                <dt class="col-5">Refund date</dt><dd class="col-7">{{ f.refund_date.strftime('%d %b %Y, %H:%M') if f.refund_date else '—' }}</dd>
+                <dt class="col-5">Approved by</dt><dd class="col-7">{{ f.approved_by_name or '—' }}</dd>
+                <dt class="col-5">Processed by</dt><dd class="col-7">{{ f.processed_by_name or '—' }}</dd>
+                <dt class="col-5">Refund status</dt><dd class="col-7"><span class="cw-status cw-status-{{ tone }}">{{ labels[f.status] }}</span>{% if f.failure_reason and f.status == 'FAILED' %} <span class="cw-cell-sub">{{ f.failure_reason }}</span>{% endif %}</dd>
+                {% if f.note %}<dt class="col-5">Note</dt><dd class="col-7">{{ f.note }}</dd>{% endif %}
+            </dl>
+        </section>
+
+        {% if is_payer and f.status in ('PENDING', 'FAILED') %}
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>{{ 'Pay the refund again' if f.status == 'FAILED' else 'Record the refund payment' }}</h2></div>
+            <p class="cw-panel-note">Pay {{ f.amount|money }} to {{ f.recipient_company }} outside CoatWise, then record it here. The refund is marked as paid only after you confirm.</p>
+            <form method="post" action="{{ url_for('refunds.pay_view', number=f.refund_number) }}" class="needs-validation" novalidate>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="row g-2">
+                    <div class="col-sm-5">
+                        <label class="form-label" for="method">Refund method</label>
+                        <select class="form-select form-select-sm" id="method" name="method" required>
+                            <option value="">Choose…</option>
+                            {% for key, label in methods.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+                        </select>
+                        <div class="invalid-feedback">Choose the refund method.</div>
+                    </div>
+                    <div class="col-sm-7">
+                        <label class="form-label" for="transaction_reference">Transaction reference</label>
+                        <input type="text" class="form-control form-control-sm" id="transaction_reference" name="transaction_reference" maxlength="100" placeholder="UPI / UTR number (optional for cash)">
+                    </div>
+                </div>
+                <div class="form-check mt-2">
+                    <input class="form-check-input" type="checkbox" id="confirm" name="confirm" value="yes" required>
+                    <label class="form-check-label" for="confirm">I confirm this simulated refund payment of {{ f.amount|money }} was made.</label>
+                    <div class="invalid-feedback">Confirm the payment first.</div>
+                </div>
+                <button type="submit" class="btn btn-sm cw-btn-action cw-btn-approve mt-3" data-loading><i class="bi bi-check2-circle" aria-hidden="true"></i> Mark refund as paid</button>
+            </form>
+            {% if f.status == 'PENDING' %}
+            <form method="post" action="{{ url_for('refunds.fail_view', number=f.refund_number) }}" class="mt-3">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="text" class="form-control form-control-sm mb-2" name="failure_reason" maxlength="255" required placeholder="Why did the payment fail?" aria-label="Why did the payment fail">
+                <button type="submit" class="btn btn-sm cw-btn-action cw-btn-reject" data-loading><i class="bi bi-x-circle" aria-hidden="true"></i> Record as failed</button>
+            </form>
+            {% endif %}
+        </section>
+        {% endif %}
+    </div>
+    <div class="col-lg-5">
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Refund history</h2></div>
+            <ul class="cw-activity">
+                {% for e in events %}
+                <li>
+                    <span class="cw-activity-icon"><i class="bi bi-{{ {'PENDING': 'hourglass-split', 'PAID': 'check2-circle', 'FAILED': 'x-circle'}[e.status] }}" aria-hidden="true"></i></span>
+                    <span class="cw-activity-body">
+                        <span class="cw-activity-label">{{ labels[e.status] }} · {{ e.amount|money }}{% if e.performed_by_name %} <span class="cw-activity-detail">by {{ e.performed_by_name }}</span>{% endif %}</span>
+                        {% if e.method %}<span class="cw-activity-detail">{{ methods[e.method] }}{% if e.transaction_reference %} · {{ e.transaction_reference }}{% endif %}</span>{% endif %}
+                        {% if e.note %}<span class="cw-activity-detail">{{ e.note }}</span>{% endif %}
+                        <time datetime="{{ e.created_at.isoformat() }}">{{ e.created_at.strftime('%d %b %Y, %H:%M') }}</time>
+                    </span>
+                </li>
+                {% endfor %}
+            </ul>
+        </section>
+    </div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

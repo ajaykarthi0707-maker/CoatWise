@@ -2340,6 +2340,7 @@ body { overflow-x: clip; }
     gap: 0.15rem;
 }
 .cw-pack-summary strong { font-size: 1.1rem; }
+.cw-summary-label { font-size: 0.8rem; font-weight: 600; color: var(--cw-grey-600); }
 .cw-pack-input { max-width: 9rem; }
 .cw-pack-later { margin: 1rem 0; padding-top: 0.75rem; border-top: 1px dashed var(--cw-grey-200, #dfe3ea); }
 @media (max-width: 991.98px) {
@@ -2349,3 +2350,42 @@ body { overflow-x: clip; }
     .cw-pack-summary { grid-template-columns: minmax(0, 1fr); }
     .cw-pack-input { max-width: none; }
 }
+
+/* --- Return request form: every column readable without clipping; the Type
+   choice ("Return" / "Damaged") is never cut off. The table scrolls sideways
+   on small screens (.table-responsive). --- */
+.cw-return-table thead th { vertical-align: bottom; white-space: normal; }
+.cw-return-table .cw-col-product { min-width: 9.5rem; }
+.cw-return-table .cw-col-num { width: 6rem; min-width: 5rem; }
+.cw-return-table .cw-col-qty { min-width: 6rem; }
+.cw-return-table .cw-col-type { min-width: 8.5rem; }
+.cw-return-table .cw-col-reason { min-width: 8rem; }
+.cw-return-type { min-width: 8rem; padding-left: 0.6rem; padding-right: 2rem; text-overflow: clip; }
+.cw-return-qty { min-width: 4.5rem; max-width: 6.5rem; }
+.cw-return-qty + .invalid-feedback { max-width: 12rem; }
+.cw-return-reason { min-width: 7.5rem; }
+
+/* --- Dealer Inventory table: let headings wrap so all eight columns fit on desktop;
+   tablets and phones scroll the table sideways (.table-responsive). --- */
+.cw-dealer-inventory thead th { vertical-align: bottom; white-space: normal; }
+.cw-dealer-inventory .cw-col-product { min-width: 9rem; }
+.cw-dealer-inventory td, .cw-dealer-inventory th { padding-left: 0.75rem; padding-right: 0.75rem; }
+.cw-return-table .cw-col-fig { min-width: 3.5rem; width: 3.75rem; padding-left: 0.3rem; padding-right: 0.3rem; }
+.cw-return-table td.cw-col-fig { padding-left: 0.3rem; padding-right: 0.3rem; }
+/* Dealer return form: six stock figures, so the input columns are a little narrower. */
+.cw-return-dealer .cw-col-type { min-width: 7.25rem; }
+.cw-return-dealer .cw-return-type { min-width: 7rem; padding-right: 1.75rem; }
+.cw-return-dealer .cw-col-qty { min-width: 5rem; }
+.cw-return-dealer .cw-return-qty { min-width: 4rem; max-width: 5rem; }
+.cw-return-dealer .cw-col-product { min-width: 8.5rem; }
+.cw-return-dealer .cw-col-reason { min-width: 7rem; }
+.cw-return-dealer .cw-return-reason { min-width: 6.5rem; }
+/* Manufacturer Profit: the explanation and expandable breakdown under each product. */
+.cw-profit-detail > td { background: var(--bs-tertiary-bg, #f8f9fb); padding-top: 0.5rem; padding-bottom: 0.75rem; }
+.cw-profit-detail summary { cursor: pointer; font-size: 0.85rem; font-weight: 600; }
+
+/* Profit & Loss statement */
+.cw-pl-table .cw-pl-less { color: var(--bs-secondary-color, #6c757d); font-size: 0.85em; }
+.cw-pl-table .cw-pl-subtotal td, .cw-pl-table .cw-pl-total td { font-weight: 600; background: rgba(15, 23, 42, 0.03); }
+.cw-pl-table .cw-pl-net td { font-weight: 700; font-size: 1.05rem; border-top: 2px solid rgba(15, 23, 42, 0.25); }
+.cw-pl-table .cw-pl-expense td:first-child { padding-left: 1.75rem; }

@@ -16,6 +16,7 @@
                 data-confirm="Start production of {{ batch.batch_code }}? Stock is checked now; it is deducted only when the batch is completed."><i class="bi bi-play-fill" aria-hidden="true"></i> Start production</button>
     </form>
     {% endif %}
+    <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('costs.batch', batch_id=batch.id) }}"><i class="bi bi-calculator" aria-hidden="true"></i> Cost sheet</a>
 {% endcall %}
 
 {% if editable and not all_sufficient %}
@@ -72,8 +73,7 @@
         {% if running %}
         <section class="cw-panel" id="complete">
             <div class="cw-panel-head"><h2>Complete production</h2></div>
-            <form method="post" action="{{ url_for('production.consumption', batch_id=batch.id) }}" class="needs-validation" novalidate
-                  {% if bucket_stock %}data-bucket-calc data-quantity-input="produced_quantity" data-quantity-unit="{{ batch.unit }}"{% endif %}>
+            <form method="post" action="{{ url_for('production.consumption', batch_id=batch.id) }}" class="needs-validation" novalidate>
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="action" value="complete">
                 <h3 class="cw-subhead">Raw material actually used</h3>
@@ -90,63 +90,19 @@
                     {% endfor %}
                 </div>
 
-                <h3 class="cw-subhead">Packs filled</h3>
-                <div class="cw-pack-grid">
-                    {% for size in pack_sizes %}
-                    <div>
-                        <input type="hidden" name="pack_size" value="{{ size }}">
-                        <label for="pack_count_{{ loop.index }}" class="form-label">{{ size }} packs</label>
-                        <input type="number" class="form-control" id="pack_count_{{ loop.index }}" name="pack_count" min="0" step="1" inputmode="numeric" placeholder="0">
-                        <div class="invalid-feedback">Whole number.</div>
-                    </div>
-                    {% endfor %}
-                </div>
-                <p class="form-text">The quantity produced is calculated from the packs filled and added to finished paint stock.</p>
+                <h3 class="cw-subhead">Quantity produced</h3>
+                <label for="produced_quantity" class="form-label">Total quantity produced ({{ batch.unit }})</label>
+                <input type="number" class="form-control cw-pack-input" id="produced_quantity" name="produced_quantity" min="0.001" step="0.001" inputmode="decimal" required
+                       value="{{ batch.planned_quantity|qty }}" aria-describedby="produced_help">
+                <div class="invalid-feedback">Enter the quantity produced (above zero).</div>
+                <div class="form-text" id="produced_help">After completion the batch is <strong>Pending Quality Test</strong>. Paint is packed only after its quality test is approved (Quality Control, then Packaging).</div>
 
-                <div class="cw-pack-later">
-                    <h3 class="cw-subhead">Or: total quantity produced and buckets filled</h3>
-                    <label for="produced_quantity" class="form-label">Total quantity produced ({{ batch.unit }}) <span class="cw-optional">(leave the packs above empty)</span></label>
-                    <input type="number" class="form-control cw-pack-input" id="produced_quantity" name="produced_quantity" min="0" step="0.001" inputmode="decimal" placeholder="e.g. 100" aria-describedby="produced_help">
-                    <div class="form-text" id="produced_help">Paint not filled into buckets now stays unpacked in finished paint stock; pack it later in <a class="cw-link" href="{{ url_for('packaging.index') }}">Packaging</a>.</div>
-                    <div class="invalid-feedback">Enter a quantity above zero.</div>
-                    {% if bucket_stock %}
-                    <div class="table-responsive mt-3">
-                        <table class="table cw-table align-middle mb-0">
-                            <thead><tr><th>Bucket size</th><th class="text-end">Empty buckets in stock</th><th>Buckets to fill <span class="cw-optional">(optional)</span></th><th class="text-end">Capacity</th><th>Stock check</th></tr></thead>
-                            <tbody>
-                                {% for size, row in bucket_stock.items() %}
-                                <tr>
-                                    <td><strong>{{ size }} L</strong></td>
-                                    <td class="text-end">{{ '{:,}'.format(row.available) }}</td>
-                                    <td>
-                                        <label class="visually-hidden" for="buckets_{{ size }}">Number of {{ size }} L buckets</label>
-                                        <input type="number" class="form-control form-control-sm cw-pack-input" id="buckets_{{ size }}" name="buckets_{{ size }}" min="0" step="1" inputmode="numeric" placeholder="0" data-size="{{ size }}" data-available="{{ row.available }}">
-                                        <div class="invalid-feedback">Whole number, 0 or more.</div>
-                                    </td>
-                                    <td class="text-end text-nowrap" id="cap_{{ size }}">0 L</td>
-                                    <td id="check_{{ size }}"></td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                            <tfoot><tr><th>Total</th><th></th><th id="total_buckets">0 buckets</th><th class="text-end text-nowrap" id="total_capacity">0 L</th><th></th></tr></tfoot>
-                        </table>
-                    </div>
-                    <div class="cw-pack-summary mt-3" aria-live="polite">
-                        <div><span class="cw-tile-label">Total bucket capacity</span><strong id="sum_capacity">0 L</strong></div>
-                        <div><span class="cw-tile-label">Paint filled in buckets</span><strong id="sum_packed">0 L</strong></div>
-                        <div><span class="cw-tile-label">Remaining, stays unpacked</span><strong id="sum_remaining">0 L</strong></div>
-                        <div><span class="cw-tile-label">Total buckets</span><strong id="sum_buckets">0</strong></div>
-                    </div>
-                    <div id="pack-warnings" class="mt-2" aria-live="polite"></div>
-                    <p class="form-text">The total bucket capacity may not be more than the quantity produced. Buckets are checked and deducted from stock only when the batch is completed.</p>
-                    {% endif %}
-                </div>
 
                 <label for="complete_note" class="form-label">Note <span class="cw-optional">(optional)</span></label>
                 <input type="text" class="form-control" id="complete_note" name="note" maxlength="200">
                 <div class="cw-form-actions">
                     <button type="submit" class="btn cw-btn-primary btn-sm" data-loading
-                            data-confirm="Complete batch {{ batch.batch_code }}? The quantities above are deducted from raw material stock and the packs are added to finished paint stock. This cannot be undone."><i class="bi bi-check2-circle me-1" aria-hidden="true"></i>Complete production</button>
+                            data-confirm="Complete batch {{ batch.batch_code }}? The quantities above are deducted from raw material stock and the batch goes to quality testing. This cannot be undone."><i class="bi bi-check2-circle me-1" aria-hidden="true"></i>Complete production</button>
                 </div>
             </form>
         </section>
@@ -190,6 +146,9 @@
                 <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('passports.qr', code=qr.passport.passport_code, download=1) }}"><i class="bi bi-download" aria-hidden="true"></i> Download</a>
                 <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('passports.manage', code=qr.passport.passport_code) }}"><i class="bi bi-printer" aria-hidden="true"></i> Print / manage</a>
             </div>
+            {% elif qr.step == 'pack' %}
+            <p class="cw-panel-note"><span class="cw-status cw-status-qc-passed">Quality approved</span> Pack the paint first; the QR code can be generated once the batch is packed.</p>
+            <a class="btn btn-sm cw-btn-primary" href="{{ url_for('packaging.pack', batch_id=batch.id) }}"><i class="bi bi-box2" aria-hidden="true"></i> Pack this batch</a>
             {% elif qr.step == 'ready' %}
             <p class="cw-panel-note"><span class="cw-status cw-status-qc-passed">Quality approved</span> Generate the QR code for this batch's labels.</p>
             <form method="post" action="{{ url_for('passports.issue') }}">
@@ -198,13 +157,13 @@
                 <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-qr-code me-1" aria-hidden="true"></i>Generate QR code</button>
             </form>
             {% elif qr.step == 'failed' %}
-            <p class="cw-panel-note"><span class="cw-status cw-status-rejected">Quality rejected</span> This batch failed quality approval, so no QR code can be generated.</p>
+            <p class="cw-panel-note"><span class="cw-status cw-status-rejected">Quality rejected</span> This batch failed quality approval, so it cannot be packed, sold, delivered or given a QR code.{% if qr.test.remarks %} <strong>Reason:</strong> {{ qr.test.remarks }}{% endif %}</p>
             <a class="cw-link" href="{{ url_for('quality.test', test_id=qr.test.id) }}">View quality result</a>
             {% elif qr.step == 'testing' %}
             <p class="cw-panel-note">Quality approval is in progress. The QR code can be generated once the batch is approved.</p>
             <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('quality.test', test_id=qr.test.id) }}"><i class="bi bi-clipboard2-check" aria-hidden="true"></i> Continue quality approval</a>
             {% else %}
-            <p class="cw-panel-note">Approve the batch's quality first; then its QR code can be generated.</p>
+            <p class="cw-panel-note"><span class="cw-status cw-status-pending">Pending Quality Test</span> Test and approve the batch's quality first; then it can be packed and its QR code generated.</p>
             <form method="post" action="{{ url_for('quality.start', batch_id=batch.id) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit" class="btn btn-sm cw-btn-action cw-btn-approve" data-loading><i class="bi bi-clipboard2-check" aria-hidden="true"></i> Start quality approval</button>
@@ -225,9 +184,10 @@
                 <dt class="col-6">Created</dt><dd class="col-6">{{ batch.created_at.strftime('%d %b %Y') }}</dd>
                 <dt class="col-6">Started</dt><dd class="col-6">{{ batch.started_at.strftime('%d %b %Y, %H:%M') if batch.started_at else '—' }}</dd>
                 <dt class="col-6">Production date</dt><dd class="col-6">{{ batch.completed_at.strftime('%d %b %Y, %H:%M') if batch.completed_at else '—' }}</dd>
-                {% if packing and packing.volume %}
-                <dt class="col-6">Packaging</dt><dd class="col-6">{{ packing.packed_l|qty }} L packed, <strong>{{ packing.unpacked_l|qty }} L unpacked</strong>
-                    {% if packing.unpacked_l > 0 %}<div class="mt-1"><a class="btn btn-sm cw-btn-primary" href="{{ url_for('packaging.pack', batch_id=batch.id) }}"><i class="bi bi-box2" aria-hidden="true"></i> Pack in buckets</a></div>{% endif %}</dd>
+                {% if packing %}
+                <dt class="col-6">Quality</dt><dd class="col-6">{{ packing.quality_label }}</dd>
+                <dt class="col-6">Packaging</dt><dd class="col-6">{{ packing.packed_l|qty }} {{ packing.base_unit }} packed, <strong>{{ packing.unpacked_l|qty }} {{ packing.base_unit }} unpacked</strong>
+                    {% if packing.unpacked_l > 0 and packing.quality_ok %}<div class="mt-1"><a class="btn btn-sm cw-btn-primary" href="{{ url_for('packaging.pack', batch_id=batch.id) }}"><i class="bi bi-box2" aria-hidden="true"></i> Pack this batch</a></div>{% endif %}</dd>
                 {% endif %}
                 {% if batch.status == 'COMPLETED' %}
                 <dt class="col-6">Expiry date</dt><dd class="col-6">{{ expiry_badge(batch.expiry_date) }}
@@ -275,5 +235,4 @@
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/catalog.js') }}"></script>
 <script src="{{ url_for('static', filename='js/production.js') }}"></script>
-<script src="{{ url_for('static', filename='js/packaging.js') }}"></script>
 {% endblock %}

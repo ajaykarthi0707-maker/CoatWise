@@ -70,20 +70,120 @@ def planned_consumption(batch):
             for r in batch["requirements"]]
 
 
-def complete(client, batch_id, packaging=None, consumption=None, expected=200):
-    body = {"packaging": packaging or [{"pack_size": "20 L", "packs": 5}]}
+def packs_total(packaging):
+    """Litres in [{"pack_size": "20 L", "packs": 5}, ...] (100)."""
+    total = Decimal("0")
+    for p in packaging:
+        size, unit = str(p["pack_size"]).split()
+        total += Decimal(size) * int(p["packs"]) * (Decimal("0.001") if unit == "ml" else 1)
+    return total
+
+
+def approve_quality(client, batch_id):
+    """Run and APPROVE the batch's quality test with values inside every limit
+    (adds one mandatory pass/fail parameter when none exists)."""
+    url = f"/api/quality/batches/{batch_id}/tests"
+    response = client.post(url, json={})
+    if response.status_code == 400 and "mandatory" in response.get_json()["error"]["message"]:
+        added = client.post("/api/quality/parameters", json={
+            "parameter_name": "Batch release check", "parameter_code": "QC-RELEASE", "unit": "",
+            "value_type": "PASS_FAIL", "min_value": None, "max_value": None,
+            "is_mandatory": True, "status": "ACTIVE"})
+        assert added.status_code == 201, added.get_json()
+        response = client.post(url, json={})
+    assert response.status_code == 201, response.get_json()
+    test = response.get_json()["data"]
+    results = []
+    for r in test["results"]:
+        if r["value_type"] == "PASS_FAIL":
+            value = "PASS"
+        else:
+            low, high = r["min_value"], r["max_value"]
+            value = ((Decimal(str(low)) + Decimal(str(high))) / 2 if low is not None and high is not None
+                     else low if low is not None else high if high is not None else 1)
+            value = str(value)
+        results.append({"parameter_id": r["parameter_id"], "value": value})
+    done = client.post(f"/api/quality/tests/{test['id']}/submit",
+                       json={"results": results, "decision": "APPROVE"})
+    assert done.status_code == 200 and done.get_json()["data"]["status"] == "PASSED", done.get_json()
+    return done.get_json()["data"]
+
+
+def reject_quality(client, batch_id, remarks="Viscosity out of range"):
+    """Run and REJECT the batch's quality test (a pass/fail check recorded as FAIL)."""
+    url = f"/api/quality/batches/{batch_id}/tests"
+    response = client.post(url, json={})
+    if response.status_code == 400 and "mandatory" in response.get_json()["error"]["message"]:
+        added = client.post("/api/quality/parameters", json={
+            "parameter_name": "Batch release check", "parameter_code": "QC-RELEASE", "unit": "",
+            "value_type": "PASS_FAIL", "min_value": None, "max_value": None,
+            "is_mandatory": True, "status": "ACTIVE"})
+        assert added.status_code == 201, added.get_json()
+        response = client.post(url, json={})
+    assert response.status_code == 201, response.get_json()
+    test = response.get_json()["data"]
+    results = []
+    for r in test["results"]:
+        if r["value_type"] == "PASS_FAIL":
+            value = "FAIL"
+        else:
+            low, high = r["min_value"], r["max_value"]
+            value = str(Decimal(str(low)) - 1 if low is not None
+                        else Decimal(str(high)) + 1 if high is not None else 1)
+        results.append({"parameter_id": r["parameter_id"], "value": value})
+    done = client.post(f"/api/quality/tests/{test['id']}/submit",
+                       json={"results": results, "decision": "REJECT", "remarks": remarks})
+    assert done.status_code == 200 and done.get_json()["data"]["status"] == "FAILED", done.get_json()
+    return done.get_json()["data"]
+
+
+def stock_buckets(client, per_size=1000):
+    """Empty buckets for packing (the five bucket materials, +per_size each)."""
+    client.get("/manufacturer/packaging")  # creates the bucket materials
+    rows = client.get("/api/raw-materials?q=Empty+paint+bucket").get_json()["data"]
+    for row in rows:
+        if row["category"] == "Packaging":
+            response = client.post("/api/inventory/adjustments", json={
+                "raw_material_id": row["id"], "direction": "IN", "quantity": per_size,
+                "reason": "Empty buckets for packing"})
+            assert response.status_code in (200, 201), response.get_json()
+
+
+def pack_in_buckets(client, batch_id, packaging, expected=302):
+    """Pack a quality-approved batch: [{"pack_size": "20 L", "packs": 5}, ...]."""
+    data = {"action": "confirm"}
+    for p in packaging:
+        data[f"buckets_{int(Decimal(str(p['pack_size']).split()[0]))}"] = str(p["packs"])
+    response = client.post(f"/manufacturer/packaging/batch/{batch_id}", data=data)
+    assert response.status_code == expected, response.get_data(as_text=True)[-2000:]
+    return response
+
+
+def complete(client, batch_id, packaging=None, consumption=None, expected=200, produced=None,
+             pack=True):
+    """Complete a batch with the quantity produced (the packs' total unless given) and,
+    when it succeeds, approve its quality test and pack ``packaging`` in buckets - the
+    order the app enforces (Production -> Quality approval -> Packaging)."""
+    packaging = packaging or [{"pack_size": "20 L", "packs": 5}]
+    body = {"produced_quantity": str(produced if produced is not None else packs_total(packaging))}
     if consumption is not None:
         body["consumption"] = consumption
     response = client.post(f"/api/production/batches/{batch_id}/complete", json=body)
     assert response.status_code == expected, response.get_json()
-    return response.get_json()
+    if expected != 200 or not pack:
+        return response.get_json()
+    approve_quality(client, batch_id)
+    stock_buckets(client)
+    pack_in_buckets(client, batch_id, packaging)
+    return client.get(f"/api/production/batches/{batch_id}").get_json()
 
 
-def run_batch(client, product, formulation, quantity=100, packaging=None):
-    """Create, start and complete a batch with the planned consumption."""
+def run_batch(client, product, formulation, quantity=100, packaging=None, pack=True):
+    """Create, start and complete a batch with the planned consumption; then (``pack``)
+    approve its quality and pack it, so its paint is saleable stock."""
     batch = new_batch(client, product, formulation, quantity)
     start(client, batch["id"])
-    return complete(client, batch["id"], packaging, planned_consumption(batch))["data"]
+    return complete(client, batch["id"], packaging, planned_consumption(batch), pack=pack)["data"]
 
 
 def movement_count(app, **where):
@@ -326,20 +426,26 @@ def test_completion_rules(app, client, maker):
     error = complete(client, batch["id"], expected=400)["error"]
     assert error["fields"] == {"consumption": error["message"]}
     consumption = planned_consumption(batch)
-    for packaging, message in (
-        ([{"pack_size": "5 L", "packs": 3}], "not a packaging size"),
-        ([{"pack_size": "20 L", "packs": 0}], "whole number"),
-        ([{"pack_size": "20 L", "packs": 2.5}], "whole number"),
-        ([{"pack_size": "20 L", "packs": 1}, {"pack_size": "20L", "packs": 1}], "listed twice"),
-        ([], "at least one pack size"),
-    ):
-        body = {"packaging": packaging, "consumption": consumption}
-        response = client.post(f"/api/production/batches/{batch['id']}/complete", json=body)
-        assert response.status_code == 400, packaging
-        assert message in response.get_json()["error"]["message"], packaging
+    url = f"/api/production/batches/{batch['id']}/complete"
+    # Nothing can be packed at completion: paint is packed only after quality approval.
+    for extra in ({"packaging": [{"pack_size": "20 L", "packs": 5}]}, {"buckets": {"20": 5}}):
+        response = client.post(url, json={"produced_quantity": 100, "consumption": consumption,
+                                          **extra})
+        assert response.status_code == 409, extra
+        assert "only after the batch passes quality testing" in response.get_json()["error"]["message"]
+    # The total quantity produced is required and must be above zero.
+    for produced, message in ((None, "Enter the total quantity produced"),
+                              ("abc", "Quantity produced"), (0, "Quantity produced"),
+                              (-5, "Quantity produced")):
+        body = {"consumption": consumption}
+        if produced is not None:
+            body["produced_quantity"] = produced
+        response = client.post(url, json=body)
+        assert response.status_code == 400, produced
+        assert message in response.get_json()["error"]["message"], produced
     bad = [{**consumption[0], "actual_quantity": -1}] + consumption[1:]
     response = client.post(f"/api/production/batches/{batch['id']}/complete",
-                           json={"packaging": [{"pack_size": "20 L", "packs": 5}], "consumption": bad})
+                           json={"produced_quantity": 100, "consumption": bad})
     assert response.status_code == 400
 
     # Nothing was deducted by the refused attempts.
@@ -431,19 +537,28 @@ def test_production_workflow_through_the_pages(app, client, maker):
     client.post(f"{base}/consumption", data={**form, "action": "save"})
     assert stock(app, materials["tio2"]) == Decimal("500.000")
 
-    response = client.post(f"{base}/consumption", data={
-        **form, "action": "complete", "note": "Good batch",
+    # Packs posted with the completion are refused: packing comes after quality approval.
+    html = client.post(f"{base}/consumption", data={
+        **form, "action": "complete", "produced_quantity": "100",
         "pack_size": ["1 L", "4 L", "10 L", "20 L"], "pack_count": ["", "0", "", "5"],
+    }, follow_redirects=True).get_data(as_text=True)
+    assert "only after the batch passes quality testing" in html
+    assert stock(app, materials["tio2"]) == Decimal("500.000")
+
+    response = client.post(f"{base}/consumption", data={
+        **form, "action": "complete", "note": "Good batch", "produced_quantity": "100",
     }, follow_redirects=True)
     html = response.get_data(as_text=True)
-    assert "has been completed" in html and "Completed" in html
+    assert "has been completed" in html and "Pending Quality Test" in html
     assert stock(app, materials["tio2"]) == Decimal("485.000")
-    lot = q1(app, "SELECT * FROM finished_goods_inventory")
-    assert lot["pack_size"] == "20 L" and lot["quantity_produced"] == 5
+    # Nothing is packed or saleable until the quality test is approved.
+    assert q1(app, "SELECT COUNT(*) AS n FROM finished_goods_inventory")["n"] == 0
+    assert q1(app, "SELECT actual_quantity FROM production_batches WHERE id = %s",
+              (batch["id"],))["actual_quantity"] == Decimal("100.000")
 
     # A repeated form submission is refused with a message, not a second deduction.
     html = client.post(f"{base}/consumption", data={**form, "action": "complete",
-                                                    "pack_size": ["20 L"], "pack_count": ["5"]},
+                                                    "produced_quantity": "100"},
                        follow_redirects=True).get_data(as_text=True)
     assert "already been completed" in html
     assert stock(app, materials["tio2"]) == Decimal("485.000")
@@ -640,7 +755,7 @@ def _set_prices(app, materials, prices):
 
 EXAMPLE_PRICES = {"binder": 100, "water": 0, "tio2": 300, "caco3": 50, "additive": 100}
 # 20 L x 100 + 35 L x 0 + 15 kg x 300 + 20 kg x 50 + 5 L x 100 = 8,000
-EXAMPLE_EXPENSES = {"LABOUR": 1000, "ELECTRICITY": 500, "MACHINERY": 300, "PACKAGING": 1000, "OTHER": 200}
+EXAMPLE_EXPENSES = {"LABOUR": 1500, "ELECTRICITY": 1000, "WATER": 500}
 
 
 def _example_batch(app, client):
@@ -671,14 +786,26 @@ def test_raw_material_cost_uses_actual_consumption_and_purchase_price(app, clien
                for r in rows)
 
 
+def _earlier_expense(app, batch_id, category, amount):
+    """An expense a batch already had before expenses moved to Operating Expenses
+    (they can no longer be entered per batch)."""
+    from modules import costs
+    with app.app_context():
+        db.execute("INSERT INTO production_expenses (batch_id, manufacturer_id, category, amount) "
+                   "SELECT id, manufacturer_id, %s, %s FROM production_batches WHERE id = %s",
+                   (category, amount, batch_id))
+        row = db.query_one("SELECT manufacturer_id, status FROM production_batches WHERE id = %s",
+                           (batch_id,))
+        if row["status"] in ("COMPLETED", "CANCELLED"):
+            costs.save_cost_record(row["manufacturer_id"], batch_id)
+
+
 def test_total_and_unit_production_cost(app, client, maker):
-    """The specification's example: 100 buckets, ₹11,000 in total, ₹110 per bucket."""
+    """100 buckets: raw materials 8,000 + earlier batch expenses 3,000 = 11,000; 110 each."""
     product, materials, formulation = _example_batch(app, client)
     batch = new_batch(client, product, formulation)
     for category, amount in EXAMPLE_EXPENSES.items():
-        response = client.post(f"/api/costs/batches/{batch['id']}/expenses",
-                               json={"category": category, "amount": amount})
-        assert response.status_code == 201, response.get_json()
+        _earlier_expense(app, batch["id"], category, amount)
     estimate = client.get(f"/api/costs/batches/{batch['id']}").get_json()["data"]
     assert estimate["estimate"] is True and estimate["total_cost"] == 11000.0
 
@@ -687,8 +814,8 @@ def test_total_and_unit_production_cost(app, client, maker):
     sheet = client.get(f"/api/costs/batches/{batch['id']}").get_json()["data"]
     assert sheet["estimate"] is False
     assert sheet["raw_material_cost"] == 8000.0
-    assert sheet["expenses"] == {"labour": 1000.0, "electricity": 500.0, "machinery": 300.0,
-                                 "packaging": 1000.0, "other": 200.0}
+    assert sheet["expenses"] == {"labour": 1500.0, "electricity": 1000.0, "water": 500.0,
+                                 "machinery": 0.0, "packaging": 0.0, "other": 0.0}
     assert sheet["total_cost"] == 11000.0
     assert sheet["quantity"] == 100.0 and sheet["cost_per_unit"] == 110.0
     assert sheet["packs"][0]["cost_per_pack"] == 110.0
@@ -696,22 +823,23 @@ def test_total_and_unit_production_cost(app, client, maker):
     record = q1(app, "SELECT * FROM production_costs WHERE batch_id = %s", (batch["id"],))
     assert record["total_cost"] == Decimal("11000.00") and record["cost_per_unit"] == Decimal("110.0000")
     html = client.get(f"/manufacturer/costs/batches/{batch['id']}").get_data(as_text=True)
-    assert "₹11,000.00" in html and "₹110.00" in html
+    assert "₹11,000.00" in html and "₹110.00" in html and "Earlier batch expenses" in html
 
 
-@pytest.mark.parametrize("body, field", [
-    ({"category": "LABOUR", "amount": 0}, "amount"),
-    ({"category": "LABOUR", "amount": -50}, "amount"),
-    ({"category": "LABOUR", "amount": "12.345"}, "amount"),
-    ({"category": "FOOD", "amount": 10}, "category"),
-    ({"category": "OTHER", "amount": 10, "expense_date": "31/12/2026"}, "expense_date"),
-])
-def test_invalid_expenses_are_rejected(app, client, maker, body, field):
+@pytest.mark.parametrize("category", ["LABOUR", "ELECTRICITY", "WATER", "MACHINERY", "OTHER"])
+def test_expenses_are_no_longer_entered_per_batch(app, client, maker, category):
     product, materials, formulation = setup_recipe(client)
     batch = new_batch(client, product, formulation)
-    response = client.post(f"/api/costs/batches/{batch['id']}/expenses", json=body)
-    assert response.status_code == 400 and field in response.get_json()["error"]["fields"]
+    response = client.post(f"/api/costs/batches/{batch['id']}/expenses",
+                           json={"category": category, "amount": 10})
+    assert response.status_code == 400 and "category" in response.get_json()["error"]["fields"]
+    assert client.post(f"/manufacturer/costs/batches/{batch['id']}",
+                       data={"category": category, "amount": "10"}).status_code == 405
     assert q1(app, "SELECT COUNT(*) AS n FROM production_expenses")["n"] == 0
+    html = client.get(f"/manufacturer/costs/batches/{batch['id']}").get_data(as_text=True)
+    for gone in ("Add a charge", "Labour charges</option>", 'name="category"'):
+        assert gone not in html, gone
+    assert "Operating Expenses" in html
 
 
 def test_historical_cost_records(app, client, maker):
@@ -724,12 +852,11 @@ def test_historical_cost_records(app, client, maker):
     sheet = client.get(f"/api/costs/batches/{first['id']}").get_json()["data"]
     assert sheet["raw_material_cost"] == 8000.0
 
-    # An expense arriving after completion updates the record; removing it restores it.
-    response = client.post(f"/api/costs/batches/{first['id']}/expenses",
-                           json={"category": "ELECTRICITY", "amount": 750, "description": "Dec bill"})
-    expense_id = response.get_json()["data"]["expense_id"]
+    # An earlier batch expense stays in the record; removing it restores it.
+    _earlier_expense(app, first["id"], "ELECTRICITY", 750)
     assert q1(app, "SELECT total_cost FROM production_costs WHERE batch_id = %s",
               (first["id"],))["total_cost"] == Decimal("8750.00")
+    expense_id = q1(app, "SELECT id FROM production_expenses")["id"]
     assert client.delete(f"/api/costs/expenses/{expense_id}").status_code == 200
     assert q1(app, "SELECT total_cost FROM production_costs WHERE batch_id = %s",
               (first["id"],))["total_cost"] == Decimal("8000.00")
@@ -752,18 +879,13 @@ def test_historical_cost_records(app, client, maker):
     assert client.get("/manufacturer/costs/reports?from=2026-12-31&to=2026-01-01").status_code == 400
 
 
-def test_expense_page_and_dashboard_cost_figures(app, client, maker):
+def test_cost_pages_and_dashboard_cost_figures(app, client, maker):
     product, materials, formulation = _example_batch(app, client)
-    done = run_batch(client, product, formulation, 100, [{"pack_size": "20 L", "packs": 5}])
-    response = client.post(f"/manufacturer/costs/batches/{done['id']}",
-                           data={"category": "LABOUR", "amount": "1500", "description": "3 operators"})
-    assert response.status_code == 302
-    assert client.post(f"/manufacturer/costs/batches/{done['id']}",
-                       data={"category": "LABOUR", "amount": "-1"}).status_code == 400
+    run_batch(client, product, formulation, 100, [{"pack_size": "20 L", "packs": 5}])
     stats = client.get("/api/dashboard/stats").get_json()["data"]
-    assert stats["costs"]["total_production_cost"] == 9500.0
+    assert stats["costs"]["total_production_cost"] == 8000.0
     # Cost figures left the dashboard; the cost pages still show them.
-    assert "₹9,500.00" in client.get("/manufacturer/costs/reports").get_data(as_text=True)
+    assert "₹8,000.00" in client.get("/manufacturer/costs/reports").get_data(as_text=True)
 
 
 # =========================================================================================
@@ -788,8 +910,9 @@ def test_dashboard_shows_production_figures_and_charts(app, client, maker):
     assert "chart.umd.min.js" not in html and "data-chart-values" not in html
     stock = client.get("/api/dashboard/stats").get_json()["data"]["inventory"]
     # kg and L are never added together.
-    assert stock["raw_material_stock"] == [{"unit": "kg", "quantity": 490.0},
-                                           {"unit": "L", "quantity": 5780.0}]
+    # (Empty buckets for packing are counted separately, in pieces.)
+    assert [r for r in stock["raw_material_stock"] if r["unit"] != "pcs"] == [
+        {"unit": "kg", "quantity": 490.0}, {"unit": "L", "quantity": 5780.0}]
 
     charts = client.get("/api/dashboard/charts").get_json()["data"]
     assert charts["monthly"]["values"][-1] == 1
@@ -820,8 +943,8 @@ def test_phase4_pages_render_with_empty_states(client, maker):
     html = client.get("/dashboard/manufacturer").get_data(as_text=True)
     for path in ("/manufacturer/production", "/manufacturer/inventory"):
         assert f'href="{path}"' in html
-    # Stage 5: Costs left the Production menu; its pages still open.
-    assert 'href="/manufacturer/costs"' not in client.get("/manufacturer/production").get_data(
+    # Production & Cost: the batch cost pages are its second sub-link.
+    assert 'href="/manufacturer/costs"' in client.get("/manufacturer/production").get_data(
         as_text=True)
     assert client.get("/manufacturer/costs").status_code == 200
 
@@ -902,7 +1025,7 @@ def test_manufacturer_cannot_access_another_manufacturers_batches(app, client, m
     assert rival_client.put(f"{url}/consumption", json={"items": []}).status_code == 404
     assert rival_client.get(f"/api/costs/batches/{batch['id']}").status_code == 404
     assert rival_client.post(f"/api/costs/batches/{batch['id']}/expenses",
-                             json={"category": "OTHER", "amount": 1}).status_code == 404
+                             json={"category": "WATER", "amount": 1}).status_code == 404
     assert rival_client.get(f"/api/inventory/batches/{batch['id']}").status_code == 404
     assert rival_client.post("/api/inventory/adjustments", json={
         "raw_material_id": materials["tio2"]["id"], "direction": "OUT", "quantity": 1,
@@ -986,7 +1109,7 @@ def test_completion_rolls_back_entirely_on_failure(app, client, maker, monkeypat
 
     monkeypatch.setattr(cost_module, "save_cost_record", broken)
     response = client.post(f"/api/production/batches/{batch['id']}/complete", json={
-        "packaging": [{"pack_size": "20 L", "packs": 5}], "consumption": planned_consumption(batch)})
+        "produced_quantity": 100, "consumption": planned_consumption(batch)})
     assert response.status_code == 500
     assert "database error" in response.get_json()["error"]["message"]
 
@@ -1021,11 +1144,11 @@ def test_production_data_is_persisted_exactly(app, client, maker):
 
 
 def _complete_in_thread(app, manufacturer_id, batch_id, barrier, results):
-    packaging = [{"pack_size": "20 L", "packs": 5}]
     try:
         with app.test_request_context():
             barrier.wait(timeout=10)
-            production_module.complete_batch(manufacturer_id, manufacturer_id, batch_id, packaging)
+            production_module.complete_batch(manufacturer_id, manufacturer_id, batch_id, [],
+                                             produced=100)
         results.append("completed")
     except CatalogError as exc:
         results.append(exc.message)
@@ -1080,7 +1203,8 @@ def test_concurrent_duplicate_completion_deducts_once(app, client, maker):
     assert len(results) == 3 and results.count("completed") == 1
     assert sum("already been completed" in r for r in results) == 2
     assert stock(app, materials["tio2"]) == Decimal("485.000")
-    assert q1(app, "SELECT COUNT(*) AS n FROM finished_goods_inventory")["n"] == 1
+    assert q1(app, "SELECT actual_quantity FROM production_batches WHERE id = %s",
+              (batch["id"],))["actual_quantity"] == Decimal("100.000")
     assert movement_count(app, movement_type="PRODUCTION_CONSUMPTION") == 5
 
 

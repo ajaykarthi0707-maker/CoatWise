@@ -282,3 +282,25 @@
         reader.readAsDataURL(file);
     });
 }());
+
+// Rejecting a batch needs a reason in the remarks (checked again on the server).
+(function () {
+    document.addEventListener("click", function (event) {
+        var button = event.target.closest("button[data-require-remarks]");
+        if (!button) return;
+        var remarks = document.getElementById("remarks");
+        if (remarks && !remarks.value.trim()) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            remarks.classList.add("is-invalid");
+            remarks.setCustomValidity("Enter the reason for rejecting this batch.");
+            remarks.reportValidity();
+            remarks.addEventListener("input", function clear() {
+                remarks.setCustomValidity("");
+                remarks.classList.remove("is-invalid");
+                remarks.removeEventListener("input", clear);
+            });
+            remarks.focus();
+        }
+    }, true);
+})();

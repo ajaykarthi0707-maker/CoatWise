@@ -1,72 +1,196 @@
 {% extends "dashboards/_layout.html" %}
 {% from "catalog/_macros.html" import page_head %}
 {% from "returns/_macros.html" import return_status %}
-{% block title %}Request {{ r.request_number }}{% endblock %}
+{% block title %}Request {{ number }}{% endblock %}
 {% block content %}
-{% call page_head('Request ' ~ r.request_number, url_for('returns.index'), 'Returns',
-                  types[r.request_type] ~ ' · ' ~ flow_label ~ ' · order ' ~ r.order_number) %}
-    {{ return_status(r.status, labels) }}
+{% call page_head('Request ' ~ number, url_for('returns.index'), 'Returns',
+                  flow_label ~ ' · ' ~ lines|length ~ ' product' ~ ('s' if lines|length != 1 else '') ~ ' · requested ' ~ r.created_at.strftime('%d %b %Y')) %}
+    {{ return_status(status, labels) }}
 {% endcall %}
 
 <div class="row g-3">
-    <div class="col-lg-7">
+    <div class="col-lg-8">
         <section class="cw-panel">
             <div class="cw-panel-head"><h2>Request details</h2></div>
             <dl class="row cw-details mb-0">
-                <dt class="col-4">Order</dt><dd class="col-8"><a class="cw-link cw-mono" href="{{ url_for('orders.detail', number=r.order_number) }}">{{ r.order_number }}</a></dd>
-                <dt class="col-4">Product</dt><dd class="col-8">{{ r.product_name }} <span class="cw-cell-sub cw-mono">{{ r.product_code }}</span> {{ r.pack_size }}</dd>
-                <dt class="col-4">Type</dt><dd class="col-8">{{ types[r.request_type] }}</dd>
-                <dt class="col-4">Packs</dt><dd class="col-8">{{ r.quantity }} of {{ r.ordered_quantity }} ordered</dd>
-                <dt class="col-4">Requested by</dt><dd class="col-8">{{ r.requester_name }}</dd>
+                <dt class="col-4">Return request ID</dt><dd class="col-8 cw-mono">{{ number }}</dd>
+                <dt class="col-4">Requested by</dt><dd class="col-8">{{ r.requester_name }} <span class="cw-cell-sub">{{ 'Dealer' if r.flow == 'DEALER_TO_MANUFACTURER' else 'Customer' }}</span></dd>
                 <dt class="col-4">Seller</dt><dd class="col-8">{{ r.supplier_name }}</dd>
-                <dt class="col-4">Reason</dt><dd class="col-8">{{ r.reason }}</dd>
+                <dt class="col-4">Original order</dt><dd class="col-8">{% for o in lines|map(attribute='order_number')|unique %}<a class="cw-link cw-mono" href="{{ url_for('orders.detail', number=o) }}">{{ o }}</a>{{ ', ' if not loop.last }}{% endfor %}</dd>
+                <dt class="col-4">Request date</dt><dd class="col-8">{{ r.created_at.strftime('%d %b %Y, %H:%M') }}</dd>
+                <dt class="col-4">Status</dt><dd class="col-8">{{ return_status(status, labels) }}</dd>
                 {% if r.response %}<dt class="col-4">Seller's response</dt><dd class="col-8">{{ r.response }}</dd>{% endif %}
             </dl>
             {% if r.image_path %}
             <p class="mt-3 mb-1 fw-semibold">Photo</p>
-            <a href="{{ url_for('returns.image', number=r.request_number) }}"><img class="cw-return-photo" src="{{ url_for('returns.image', number=r.request_number) }}" alt="Photo sent with request {{ r.request_number }}"></a>
+            <a href="{{ url_for('returns.image', number=r.request_number) }}"><img class="cw-return-photo" src="{{ url_for('returns.image', number=r.request_number) }}" alt="Photo sent with request {{ number }}"></a>
             {% endif %}
         </section>
 
-        {% if is_seller and r.status == 'PENDING' %}
+        <section class="cw-panel cw-panel-flush">
+            <div class="cw-panel-head cw-panel-head-pad"><h2>Products</h2><span class="cw-panel-hint">{{ lines|map(attribute='quantity')|sum }} pack(s) in total</span></div>
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead><tr><th>Line</th><th>Product</th><th>Order</th><th>Type</th><th class="text-end">Return qty</th><th>Reason</th><th>Status</th></tr></thead>
+                    <tbody>
+                        {% for l in lines %}
+                        <tr>
+                            <td class="cw-mono"><a class="cw-link" href="#line-{{ l.request_number }}">{{ l.request_number }}</a></td>
+                            <td>{{ l.product_name }} <span class="cw-cell-sub cw-mono">{{ l.product_code }}</span> {{ l.pack_size }}
+                                {% set d = l.dealer_stock %}{% if d %}<span class="cw-cell-sub">Dealer: {{ d.purchased }} purchased &middot; {{ d.returned }} returned &middot; {{ d.sold }} sold &middot; {{ d.in_stock }} in stock &middot; {{ d.pending }} in pending returns{% if d.inconsistent %} &middot; <span class="text-danger"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i> figures do not add up: check the dealer's stock</span>{% endif %}</span>{% endif %}</td>
+                            <td class="cw-mono">{{ l.order_number }}</td>
+                            <td>{{ types[l.request_type] }}</td>
+                            <td class="text-end">{{ l.quantity }} <span class="cw-cell-sub">of {{ l.ordered_quantity }} bought</span></td>
+                            <td>{{ l.reason }}</td>
+                            <td>{{ return_status(l.status, labels) }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        {% if is_seller and any_status('PENDING') %}
         <section class="cw-panel">
             <div class="cw-panel-head"><h2>Approve or reject</h2></div>
+            <p class="cw-panel-note">Applies to every product still pending in this request.</p>
             <div class="d-flex flex-wrap gap-3 align-items-start">
-                <form method="post" action="{{ url_for('returns.act', number=r.request_number, decision='approve') }}" class="flex-grow-1">
+                <form method="post" action="{{ url_for('returns.act', number=number, decision='approve') }}" class="flex-grow-1">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input type="text" class="form-control form-control-sm mb-2" name="response" maxlength="500" placeholder="Response (optional), e.g. how to send the packs back" aria-label="Response">
                     <button type="submit" class="btn btn-sm cw-btn-action cw-btn-approve" data-loading><i class="bi bi-check2-circle" aria-hidden="true"></i> Approve</button>
                 </form>
-                <form method="post" action="{{ url_for('returns.act', number=r.request_number, decision='reject') }}" class="flex-grow-1">
+                <form method="post" action="{{ url_for('returns.act', number=number, decision='reject') }}" class="flex-grow-1">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input type="text" class="form-control form-control-sm mb-2" name="response" maxlength="500" required placeholder="Reason for rejecting" aria-label="Reason for rejecting">
                     <button type="submit" class="btn btn-sm cw-btn-action cw-btn-reject" data-loading><i class="bi bi-x-circle" aria-hidden="true"></i> Reject</button>
                 </form>
             </div>
         </section>
-        {% elif is_seller and r.status == 'APPROVED' %}
+        {% endif %}
+
+        {% if not is_seller and r.requester_id == current_user.id and (any_status('PENDING') or any_status('APPROVED')) %}
         <section class="cw-panel">
-            <div class="cw-panel-head"><h2>Packs received?</h2></div>
-            <p class="cw-panel-note">Complete the request once the packs have arrived and you have checked them.
-                {% if r.request_type == 'RETURN' %}They are then added back to your free stock.{% else %}Damaged packs are written off; your free stock does not change.{% endif %}</p>
-            <form method="post" action="{{ url_for('returns.act', number=r.request_number, decision='complete') }}">
+            <div class="cw-panel-head"><h2>Cancel this request</h2></div>
+            <p class="cw-panel-note">You can cancel until the seller has received the packs.
+                {% if r.flow == 'DEALER_TO_MANUFACTURER' %}The buckets held for this return go back into your stock for sale.{% endif %}</p>
+            <form method="post" action="{{ url_for('returns.cancel_view', number=number) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="text" class="form-control form-control-sm mb-2" name="response" maxlength="300" placeholder="Note (optional)" aria-label="Note">
-                <button type="submit" class="btn btn-sm cw-btn-action cw-btn-approve" data-loading
-                        data-confirm="Mark {{ r.quantity }} pack(s) as received and checked?"><i class="bi bi-box-arrow-in-down" aria-hidden="true"></i> Received and verified: complete</button>
+                <input type="text" class="form-control form-control-sm mb-2" name="response" maxlength="300" placeholder="Reason (optional)" aria-label="Reason for cancelling">
+                <button type="submit" class="btn btn-sm cw-btn-action cw-btn-reject" data-loading data-confirm="Cancel this return request?"><i class="bi bi-x-circle" aria-hidden="true"></i> Cancel request</button>
             </form>
         </section>
         {% endif %}
+
+        {% if is_seller and any_status('APPROVED') %}
+        {% set approved = lines|selectattr('status', 'equalto', 'APPROVED')|list %}
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Packs received?</h2></div>
+            <p class="cw-panel-note">Mark the request as received once the {{ approved|map(attribute='quantity')|sum }} pack(s) are physically back with you. Nothing is added to your free stock yet: you inspect each product next.
+                {% if r.flow == 'DEALER_TO_MANUFACTURER' %}The dealer's packs have been held out of their stock since the request was sent; receiving them ends the hold (nothing is deducted twice).{% endif %}</p>
+            <form method="post" action="{{ url_for('returns.act', number=number, decision='receive') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="text" class="form-control form-control-sm mb-2" name="response" maxlength="300" placeholder="Note (optional)" aria-label="Note">
+                <button type="submit" class="btn btn-sm cw-btn-action cw-btn-approve" data-loading
+                        data-confirm="Mark {{ approved|map(attribute='quantity')|sum }} pack(s) as received?"><i class="bi bi-box-arrow-in-down" aria-hidden="true"></i> Packs received</button>
+            </form>
+        </section>
+        {% endif %}
+
+        {% for l in lines if l.status in ('RECEIVED', 'INSPECTED', 'COMPLETED') %}
+        <section class="cw-panel" id="line-{{ l.request_number }}">
+            <div class="cw-panel-head"><h2>{{ l.product_name }} {{ l.pack_size }}</h2><span class="cw-panel-hint cw-mono">{{ l.request_number }} · {{ l.quantity }} pack(s) · {{ return_status(l.status, labels) }}</span></div>
+            <p class="cw-panel-note mb-2">Original price {{ l.unit_price|money }} per pack{% if l.received_at %} · received {{ l.received_at.strftime('%d %b %Y, %H:%M') }}{% endif %}{% if l.stock_taken is not none %} · from the dealer's stock: {{ l.stock_taken }} free, {{ l.held_taken or 0 }} held aside{% endif %}</p>
+
+            {% if is_seller and l.status == 'RECEIVED' %}
+            <p class="cw-panel-note">Classify all {{ l.quantity }} pack(s). Only <strong>sellable</strong> packs go back into your free stock; opened buckets cannot be sellable. Quarantined, damaged and expired packs are recorded but never offered for sale.</p>
+            {% if l.expired %}<div class="alert alert-warning py-2">This batch expired on {{ l.expired.strftime('%d %b %Y') }}: classify the packs as expired.</div>{% endif %}
+            <form method="post" action="{{ url_for('returns.act', number=l.request_number, decision='inspect') }}" class="needs-validation" novalidate>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="row g-2">
+                    {% for key, label in conditions.items() %}
+                    <div class="col-6 col-md-3">
+                        <label class="form-label" for="{{ columns[key] }}_{{ l.id }}">{{ label }}</label>
+                        <input type="number" class="form-control form-control-sm" id="{{ columns[key] }}_{{ l.id }}" name="{{ columns[key] }}" min="0" max="{{ l.quantity }}" step="1" value="{{ l.quantity if key == ('EXPIRED' if l.expired else 'SELLABLE') else 0 }}" required>
+                    </div>
+                    {% endfor %}
+                    <div class="col-6 col-md-3">
+                        <label class="form-label" for="opened_packs_{{ l.id }}">Opened buckets</label>
+                        <input type="number" class="form-control form-control-sm" id="opened_packs_{{ l.id }}" name="opened_packs" min="0" max="{{ l.quantity }}" step="1" value="0">
+                    </div>
+                    <div class="col-12 col-md-9">
+                        <label class="form-label" for="inspection_note_{{ l.id }}">Inspection result</label>
+                        <input type="text" class="form-control form-control-sm" id="inspection_note_{{ l.id }}" name="inspection_note" maxlength="500" placeholder="e.g. Seal intact, no leaks">
+                    </div>
+                </div>
+                <button type="submit" class="btn btn-sm cw-btn-action cw-btn-approve mt-3" data-loading><i class="bi bi-clipboard-check" aria-hidden="true"></i> Record inspection</button>
+            </form>
+            {% elif l.status == 'RECEIVED' %}
+            <p class="cw-panel-note mb-0">Received by the seller; waiting for inspection.</p>
+            {% endif %}
+
+            {% if l.inspected_at %}
+            <h3 class="h6 mt-2">Inspection result</h3>
+            <dl class="row cw-details mb-2">
+                {% for key, label in conditions.items() %}<dt class="col-4">{{ label }}</dt><dd class="col-8">{{ l[columns[key]] }} pack(s){% if key == 'SELLABLE' and l.qty_sellable %} <span class="cw-cell-sub">back in free stock</span>{% elif key != 'SELLABLE' and l[columns[key]] %} <span class="cw-cell-sub">not for sale</span>{% endif %}</dd>{% endfor %}
+                <dt class="col-4">Opened buckets</dt><dd class="col-8">{{ l.opened_packs or 0 }}</dd>
+                {% if l.inspection_note %}<dt class="col-4">Note</dt><dd class="col-8">{{ l.inspection_note }}</dd>{% endif %}
+                <dt class="col-4">Inspected</dt><dd class="col-8">{{ l.inspected_at.strftime('%d %b %Y, %H:%M') }}{% if l.inspected_by_name %} by {{ l.inspected_by_name }}{% endif %}</dd>
+            </dl>
+            {% endif %}
+
+            {% if l.refund %}
+            <h3 class="h6 mt-2">Refund</h3>
+            <dl class="row cw-details mb-0">
+                <dt class="col-4">Refund ID</dt><dd class="col-8"><a class="cw-link cw-mono" href="{{ url_for('refunds.detail', number=l.refund.refund_number) }}">{{ l.refund.refund_number }}</a></dd>
+                <dt class="col-4">Amount</dt><dd class="col-8">{{ l.refund.amount|money }} <span class="cw-cell-sub">of {{ l.refund.original_amount|money }}</span></dd>
+                <dt class="col-4">Status</dt><dd class="col-8"><span class="cw-status cw-status-{{ {'PENDING': 'pending', 'PAID': 'approved', 'FAILED': 'rejected'}[l.refund.status] }}">{{ refund_labels[l.refund.status] }}</span></dd>
+            </dl>
+            {% elif is_seller and l.status == 'INSPECTED' and l.refundable %}
+            <h3 class="h6 mt-2">Approve the refund</h3>
+            <dl class="row cw-details mb-2">
+                <dt class="col-6">Original amount ({{ l.quantity }} x {{ l.refundable.unit_price|money }})</dt><dd class="col-6">{{ l.refundable.original|money }}</dd>
+                <dt class="col-6">Paid for the order</dt><dd class="col-6">{{ l.refundable.paid|money }}</dd>
+                <dt class="col-6">Already refunded</dt><dd class="col-6">{{ l.refundable.refunded|money }}</dd>
+                <dt class="col-6">Most you can refund</dt><dd class="col-6"><strong>{{ l.refundable.limit|money }}</strong></dd>
+            </dl>
+            {% if l.refundable.limit > 0 %}
+            <form method="post" action="{{ url_for('refunds.approve_view', return_number=l.request_number) }}" class="needs-validation" novalidate>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="row g-2 align-items-end">
+                    <div class="col-sm-4">
+                        <label class="form-label" for="amount_{{ l.id }}">Refund amount (₹)</label>
+                        <input type="number" class="form-control form-control-sm" id="amount_{{ l.id }}" name="amount" min="0.01" max="{{ l.refundable.limit }}" step="0.01" value="{{ l.refundable.limit }}" required>
+                        <div class="invalid-feedback">Enter an amount up to {{ l.refundable.limit|money }}.</div>
+                    </div>
+                    <div class="col-sm-8">
+                        <label class="form-label" for="note_{{ l.id }}">Note (optional)</label>
+                        <input type="text" class="form-control form-control-sm" id="note_{{ l.id }}" name="note" maxlength="500" placeholder="e.g. Handling charge deducted">
+                    </div>
+                </div>
+                <button type="submit" class="btn btn-sm cw-btn-action cw-btn-approve mt-3" data-loading><i class="bi bi-cash-coin" aria-hidden="true"></i> Approve refund</button>
+            </form>
+            {% else %}
+            <p class="cw-panel-note mb-2">Nothing was paid for this order (or it was already refunded), so there is nothing to refund.</p>
+            {% endif %}
+            <form method="post" action="{{ url_for('returns.act', number=l.request_number, decision='close') }}" class="mt-3">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="text" class="form-control form-control-sm mb-2" name="response" maxlength="300" placeholder="Reason{{ ' (required: the order was paid)' if l.refundable.limit > 0 else ' (optional)' }}" aria-label="Reason for closing without a refund">
+                <button type="submit" class="btn btn-sm cw-btn-action" data-loading><i class="bi bi-check2-square" aria-hidden="true"></i> Close without a refund</button>
+            </form>
+            {% endif %}
+        </section>
+        {% endfor %}
     </div>
-    <div class="col-lg-5">
+    <div class="col-lg-4">
         <section class="cw-panel">
             <div class="cw-panel-head"><h2>History</h2></div>
             <ul class="cw-activity">
                 {% for e in events %}
                 <li>
-                    <span class="cw-activity-icon"><i class="bi bi-{{ {'PENDING': 'send', 'APPROVED': 'check2-circle', 'REJECTED': 'x-circle', 'COMPLETED': 'box-arrow-in-down'}[e.status] }}" aria-hidden="true"></i></span>
+                    <span class="cw-activity-icon"><i class="bi bi-{{ {'PENDING': 'send', 'APPROVED': 'check2-circle', 'RECEIVED': 'box-arrow-in-down', 'INSPECTED': 'clipboard-check', 'REJECTED': 'x-circle', 'COMPLETED': 'check2-all', 'CANCELLED': 'slash-circle'}[e.status] }}" aria-hidden="true"></i></span>
                     <span class="cw-activity-body">
-                        <span class="cw-activity-label">{{ labels[e.status] }}{% if e.performed_by_name %} <span class="cw-activity-detail">by {{ e.performed_by_name }}</span>{% endif %}</span>
+                        <span class="cw-activity-label">{{ labels[e.status] }}{% if e.product %} · {{ e.product }}{% endif %}{% if e.performed_by_name %} <span class="cw-activity-detail">by {{ e.performed_by_name }}</span>{% endif %}</span>
                         {% if e.note %}<span class="cw-activity-detail">{{ e.note }}</span>{% endif %}
                         <time datetime="{{ e.created_at.isoformat() }}">{{ e.created_at.strftime('%d %b %Y, %H:%M') }}</time>
                     </span>

@@ -34,9 +34,13 @@ WORKSPACES = {
                     "Paint recipes and the products they make.",
                     "formulations.index",
                     (("Formulations", "formulations.index"), ("Paint Products", "products.index"))),
-            Section("Production", "gear-wide-connected",
-                    "Make paint batches from a formulation.",
-                    "production.index"),
+            Section("Production & Cost", "gear-wide-connected",
+                    "Make paint batches from a formulation; raw material and bucket costs.",
+                    "production.index",
+                    (("Batches", "production.index"), ("Production Costs", "costs.index"))),
+            Section("Quality Control", "clipboard2-check",
+                    "Test and approve finished batches before packing.",
+                    "quality.index"),
             Section("Packaging", "box2",
                     "Pack produced paint into 1, 2, 4, 10 and 20 L buckets.",
                     "packaging.index",
@@ -46,17 +50,25 @@ WORKSPACES = {
                     "Raw material and finished paint stock.",
                     "inventory.index"),
             Section("QR Paint Passport", "qr-code",
-                    "Approve finished batches and generate their QR codes.",
-                    "passports.index",
-                    (("Passports", "passports.index"), ("Quality Approval", "quality.index"))),
+                    "QR codes for quality-approved batches.",
+                    "passports.index"),
             Section("Orders & Dispatch", "receipt",
                     "Dealer orders and their shipments.",
                     "orders.manufacturer_orders",
                     (("Orders", "orders.manufacturer_orders"),
                      ("Dispatches", "orders.manufacturer_dispatches"),
-                     ("Payments", "payments.history"),
                      ("Dealer Receivables", "receivables.index"),
                      ("Returns", "returns.index"))),
+            Section("Operating Expenses", "lightning-charge",
+                    "Labour, electricity and water charges, weekly or monthly.",
+                    "operating_expenses.labour",
+                    (("Labour Charges", "operating_expenses.labour"),
+                     ("Electricity Charges", "operating_expenses.electricity"),
+                     ("Water Charges", "operating_expenses.water"),
+                     ("Expense History", "operating_expenses.history"))),
+            Section("Profit & Loss", "cash-coin",
+                    "Profit and loss on paint sold to dealers, after operating expenses.",
+                    "manufacturer_profit.index"),
             Section("Reports", "graph-up-arrow",
                     "Production, stock, order and sales reports.",
                     "reports.index"),
@@ -68,6 +80,9 @@ WORKSPACES = {
             Section("Available Stock", "box-seam",
                     "Your paint stock and prices for customers.",
                     "orders.distributor_inventory"),
+            Section("Inventory", "boxes",
+                    "Paint you can sell: batches, bucket sizes and litres.",
+                    "orders.distributor_stock_list"),
             Section("Orders", "receipt",
                     "Order from manufacturers and handle customer orders.",
                     "orders.distributor_orders"),
@@ -202,6 +217,9 @@ def dashboard_context(role):
         from modules.receivables import dealer_outstanding
 
         context["outstanding"] = dealer_outstanding(current_user.id)
+        from modules.distributor_stock import profit
+
+        context["profit"] = profit(current_user.id)
     return context
 
 

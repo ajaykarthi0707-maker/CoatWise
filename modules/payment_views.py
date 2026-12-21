@@ -116,6 +116,18 @@ def history():
                            labels=payments.STATUS_LABELS, refund_labels=payments.REFUND_LABELS)
 
 
+@payments_bp.route("/payments/statement.pdf")
+@login_required
+@role_required(*PARTIES)
+def statement():
+    """Every payment transaction of the signed-in user, as a branded PDF."""
+    pdf = report_export.payment_statement_pdf(
+        current_user, payments.history_sections(current_user), payments.REFUND_LABELS,
+        payments.STATUS_LABELS)
+    return Response(pdf, mimetype="application/pdf", headers={
+        "Content-Disposition": 'attachment; filename="payment-transactions.pdf"'})
+
+
 @payments_bp.route("/payments/<transaction_id>/receipt.pdf")
 @login_required
 @role_required(*PARTIES)

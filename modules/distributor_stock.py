@@ -19,14 +19,16 @@ receive the same packs twice.
 from decimal import ROUND_HALF_UP, Decimal
 
 from database.db import execute, query_all, query_one, transaction
-from modules.catalog_common import PRICE_PLACES, CatalogError, like_pattern, round_quantity
+from modules.catalog_common import (PRICE_PLACES, CatalogError, fmt_money, like_pattern,
+                                    round_quantity)
 
 def sellable(alias):
     """SQL condition: the stock row ``alias`` comes from a batch that may be sold -
-    not one that FAILED quality control, nor one whose passport was revoked
-    (a recall). Used for manufacturer lots and distributor stock alike."""
-    return (f"NOT EXISTS (SELECT 1 FROM quality_tests qt WHERE qt.batch_id = {alias}.batch_id "
-            "AND qt.status = 'FAILED') AND NOT EXISTS (SELECT 1 FROM digital_product_passports "
+    one whose quality test PASSED (never an untested, still-testing or failed
+    batch), and not one whose passport was revoked (a recall). Used for
+    manufacturer lots and distributor stock alike."""
+    return (f"EXISTS (SELECT 1 FROM quality_tests qt WHERE qt.batch_id = {alias}.batch_id "
+            "AND qt.status = 'PASSED') AND NOT EXISTS (SELECT 1 FROM digital_product_passports "
             f"dp WHERE dp.batch_id = {alias}.batch_id AND dp.status = 'REVOKED') "
             # Batch expiry: an expired batch is never offered, reserved or sold.
             "AND NOT EXISTS (SELECT 1 FROM production_batches xb "
@@ -47,14 +49,44 @@ MOVEMENT_TYPES = {
 REASON_MAX = 255
 
 
-def _record(distributor_id, user_id, stock_id, movement_type, change, balance, order_id, reason):
+def _record(distributor_id, user_id, stock_id, movement_type, change, balance, order_id, reason,
+            return_request_id=None):
     execute(
         "INSERT INTO distributor_stock_movements (distributor_id, stock_id, movement_type, "
-        "quantity_change, balance_after, order_id, reason, performed_by) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-        (distributor_id, stock_id, movement_type, change, balance, order_id,
+        "quantity_change, balance_after, order_id, return_request_id, reason, performed_by) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (distributor_id, stock_id, movement_type, change, balance, order_id, return_request_id,
          (reason or None) and reason[:REASON_MAX], user_id),
     )
+
+
+def return_held(distributor_id, product_id=None, pack_size=None, stock_id=None):
+    """Packs held out of free stock for the dealer's open (pending or approved)
+    returns to the manufacturer: they cannot be sold, reserved or dispatched."""
+    sql = ("SELECT COALESCE(-SUM(m.quantity_change), 0) AS n FROM distributor_stock_movements m "
+           "JOIN return_requests r ON r.id = m.return_request_id "
+           "JOIN distributor_stock s ON s.id = m.stock_id "
+           "WHERE m.distributor_id = %s AND r.status IN ('PENDING', 'APPROVED')")
+    params = [distributor_id]
+    for column, value in (("s.product_id", product_id), ("s.pack_size", pack_size),
+                          ("s.id", stock_id)):
+        if value is not None:
+            sql += f" AND {column} = %s"
+            params.append(value)
+    return max(int(query_one(sql, params)["n"]), 0)
+
+
+def held_for_return_note(distributor_id, product_id, pack_size, free):
+    """The message a customer order gets when free stock is short because of a
+    return hold, or None."""
+    held = return_held(distributor_id, product_id, pack_size)
+    if not held:
+        return None
+    def buckets(n):
+        return f"{n} bucket" + ("" if n == 1 else "s")
+    return (f"Only {buckets(free)} {'is' if free == 1 else 'are'} available for sale. "
+            f"The remaining {buckets(held)} {'is' if held == 1 else 'are'} reserved for a "
+            "manufacturer return.")
 
 
 def lock_rows(distributor_id, product_id, pack_size):
@@ -153,14 +185,23 @@ def receive(distributor_id, user_id, lot, packs, unit_price, order_id, reason=No
 
 
 def set_selling_price(distributor_id, product_id, pack_size, price):
-    """Set the price dealers pay for one product and pack size (all its lots)."""
+    """Set the price customers pay the dealer for one product and pack size (all its
+    lots). It must be higher than what the dealer paid the manufacturer (the
+    highest purchase price of those lots). Orders already placed keep their price."""
     price = Decimal(price).quantize(PRICE_PLACES, rounding=ROUND_HALF_UP)
     found = query_one(
-        "SELECT COUNT(*) AS n FROM distributor_stock WHERE distributor_id = %s "
-        "AND product_id = %s AND pack_size = %s", (distributor_id, product_id, pack_size),
-    )["n"]
-    if not found:
+        "SELECT COUNT(*) AS n, MAX(purchase_price) AS purchase FROM distributor_stock "
+        "WHERE distributor_id = %s AND product_id = %s AND pack_size = %s",
+        (distributor_id, product_id, pack_size),
+    )
+    if not found["n"]:
         raise CatalogError("You do not stock this product and pack size.", http_status=404)
+    purchase = Decimal(found["purchase"])
+    if price <= purchase:
+        raise CatalogError(
+            f"The selling price must be higher than your purchase price of {fmt_money(purchase)} "
+            f"per {pack_size} pack. Enter more than {fmt_money(purchase)}.",
+            field="selling_price", http_status=400)
     execute(
         "UPDATE distributor_stock SET selling_price = %s WHERE distributor_id = %s "
         "AND product_id = %s AND pack_size = %s", (price, distributor_id, product_id, pack_size),
@@ -194,7 +235,96 @@ def summary(distributor_id, q=""):
             row[key] = int(row[key])
         row["on_hand"] = row["available"] + row["reserved"]
         row["available_volume"] = round_quantity(Decimal(row["pack_quantity"]) * row["available"])
+        row.update(price_figures(row["purchase_price"], row["selling_price"]))
     return rows
+
+
+def price_figures(purchase, selling):
+    """Profit per pack = selling - purchase; margin % = profit / selling x 100."""
+    purchase, selling = Decimal(purchase), Decimal(selling)
+    profit = selling - purchase
+    margin = ((profit / selling) * 100).quantize(Decimal("0.01"), ROUND_HALF_UP) if selling else None
+    return {"profit_per_pack": profit, "margin_percent": margin,
+            "min_price": purchase + Decimal("0.01")}
+
+
+# --- Dealer profit (customer sales) -----------------------------------------------------------
+_SOLD_LINES = (
+    "SELECT i.id, i.product_id, i.product_name, i.product_code, i.pack_size, i.pack_unit, "
+    "i.pack_quantity, i.quantity, i.unit_price, "
+    # Lines accepted before the purchase cost was recorded: cost of the lots they reserved.
+    "COALESCE(i.purchase_cost, (SELECT SUM(a.quantity * s.purchase_price) FROM order_allocations a "
+    "  JOIN distributor_stock s ON s.id = a.distributor_stock_id WHERE a.order_item_id = i.id "
+    "  AND a.status = 'DISPATCHED')) AS purchase_cost, "
+    # Packs back in free stock (inspected SELLABLE; older requests: a RETURN) ...
+    "(SELECT COALESCE(SUM(COALESCE(r.qty_sellable, IF(r.request_type = 'RETURN', r.quantity, 0))), 0) "
+    "  FROM return_requests r WHERE r.order_item_id = i.id "
+    "  AND r.status IN ('INSPECTED', 'COMPLETED')) AS returned, "
+    # ... and packs taken back but not for sale (written off).
+    "(SELECT COALESCE(SUM(r.quantity - COALESCE(r.qty_sellable, "
+    "  IF(r.request_type = 'RETURN', r.quantity, 0))), 0) FROM return_requests r "
+    "  WHERE r.order_item_id = i.id AND r.status IN ('INSPECTED', 'COMPLETED')) AS damaged, "
+    # What was given back for those packs: the paid refund, else their full price.
+    "(SELECT COALESCE(SUM(COALESCE((SELECT f.amount FROM refunds f WHERE "
+    "  f.return_request_id = r.id AND f.status = 'PAID'), r.quantity * i.unit_price)), 0) "
+    "  FROM return_requests r WHERE r.order_item_id = i.id "
+    "  AND r.status IN ('INSPECTED', 'COMPLETED')) AS given_back "
+    "FROM order_items i JOIN orders o ON o.id = i.order_id "
+    "WHERE o.supplier_id = %s AND o.order_type = 'DEALER_PURCHASE' AND o.status = 'DELIVERED'"
+)
+
+
+def profit(distributor_id):
+    """The dealer's profit from completed (delivered) customer sales.
+
+    Pending, cancelled or rejected orders are not counted. Completed returns are
+    taken off once inspected: a pack back in SELLABLE stock reverses its sale and
+    its cost; a pack not fit for sale (quarantined, damaged, expired) reverses its
+    sale but its cost remains a loss. The sale is reversed by the refund actually
+    paid, or by the full price when nothing was refunded.
+        Total profit = total customer sales - total purchase cost.
+    Returns {"sales", "cost", "profit", "margin_percent", "packs", "lines": [...]}
+    with one line per product and pack size."""
+    groups = {}
+    for row in query_all(_SOLD_LINES + " ORDER BY i.product_name, i.pack_unit, i.pack_quantity",
+                         (distributor_id,)):
+        quantity = int(row["quantity"])
+        returned, damaged = int(row["returned"]), int(row["damaged"])
+        unit_cost = Decimal(row["purchase_cost"] or 0) / quantity
+        sold = max(quantity - returned - damaged, 0)
+        key = (row["product_id"], row["pack_size"])
+        g = groups.setdefault(key, {
+            "product_id": row["product_id"], "product_name": row["product_name"],
+            "product_code": row["product_code"], "pack_size": row["pack_size"],
+            "packs": 0, "sales": Decimal("0"), "cost": Decimal("0"),
+            "cost_of_sold": Decimal("0"), "returned": 0, "damaged": 0})
+        g["packs"] += sold
+        g["returned"] += returned
+        g["damaged"] += damaged
+        # Sales: the line's value minus what was given back for returned packs (a
+        # partial refund keeps part of the sale).
+        g["sales"] += Decimal(row["unit_price"]) * quantity - Decimal(row["given_back"])
+        g["cost"] += unit_cost * max(quantity - returned, 0)
+        g["cost_of_sold"] += unit_cost * sold
+    lines = []
+    for g in groups.values():
+        g["sales"] = g["sales"].quantize(PRICE_PLACES, ROUND_HALF_UP)
+        g["cost"] = g["cost"].quantize(PRICE_PLACES, ROUND_HALF_UP)
+        g["profit"] = g["sales"] - g["cost"]
+        packs = g["packs"]
+        g["selling_price"] = (g["sales"] / packs).quantize(PRICE_PLACES, ROUND_HALF_UP) if packs else None
+        g["purchase_price"] = ((g["cost_of_sold"] / packs).quantize(PRICE_PLACES, ROUND_HALF_UP)
+                               if packs else None)
+        g["profit_per_pack"] = (g["selling_price"] - g["purchase_price"]) if packs else None
+        g["damage_loss"] = (g["cost"] - g["cost_of_sold"]).quantize(PRICE_PLACES, ROUND_HALF_UP)
+        lines.append(g)
+    sales = sum((g["sales"] for g in lines), Decimal("0"))
+    cost = sum((g["cost"] for g in lines), Decimal("0"))
+    total = sales - cost
+    return {"sales": sales, "cost": cost, "profit": total,
+            "margin_percent": ((total / sales) * 100).quantize(Decimal("0.01"), ROUND_HALF_UP)
+            if sales else None,
+            "packs": sum(g["packs"] for g in lines), "lines": lines}
 
 
 def lots(distributor_id):
@@ -235,3 +365,69 @@ def stats(distributor_id):
     free, committed = int(row["free"]), int(row["committed"])
     return {"free": free, "committed": committed, "on_hand": free + committed,
             "items": int(row["items"])}
+
+
+# --- Inventory page: one row per received batch ---------------------------------------------
+IN_STOCK, LOW_STOCK, OUT_OF_STOCK = "IN_STOCK", "LOW_STOCK", "OUT_OF_STOCK"
+STOCK_STATUSES = {IN_STOCK: "In Stock", LOW_STOCK: "Low Stock", OUT_OF_STOCK: "Out of Stock"}
+INVENTORY_LOW_PACKS = 5  # same "low stock" line as the rest of CoatWise (1 to 5 packs free)
+_LITRES_PER_UNIT = {"L": Decimal("1"), "ml": Decimal("0.001")}
+
+
+def stock_status(buckets):
+    if buckets <= 0:
+        return OUT_OF_STOCK
+    return LOW_STOCK if buckets <= INVENTORY_LOW_PACKS else IN_STOCK
+
+
+def inventory(distributor_id, q="", status=""):
+    """The dealer's own stock, one row per production batch received.
+
+    Only rows of ``distributor_stock`` (packs actually delivered to this dealer)
+    are listed, never the manufacturer's stock. "Available buckets" are the free
+    packs (received minus reserved for customer orders minus dispatched); a batch
+    that may not be sold (expired, recalled or not quality-approved) has none."""
+    sql = (
+        "SELECT s.id, s.product_id, p.product_name, p.product_code, b.batch_code, b.expiry_date, "
+        "s.pack_size, s.pack_quantity, s.pack_unit, s.quantity_received, s.quantity_available, "
+        "s.quantity_reserved, s.quantity_dispatched, s.selling_price, s.purchase_price, "
+        f"CASE WHEN {sellable('s')} THEN 1 ELSE 0 END AS can_sell "
+        "FROM distributor_stock s JOIN products p ON p.id = s.product_id "
+        "JOIN production_batches b ON b.id = s.batch_id WHERE s.distributor_id = %s"
+    )
+    params = [distributor_id]
+    if q:
+        sql += " AND (p.product_name LIKE %s OR p.product_code LIKE %s OR b.batch_code LIKE %s)"
+        params.extend([like_pattern(q)] * 3)
+    sql += " ORDER BY p.product_name, s.pack_unit, s.pack_quantity, b.batch_code"
+    rows = []
+    for row in query_all(sql, params):
+        row["can_sell"] = bool(row["can_sell"])
+        free = int(row["quantity_available"])
+        row["buckets"] = free if row["can_sell"] else 0
+        row["held_back"] = free - row["buckets"]  # free packs of an unsellable batch
+        per = _LITRES_PER_UNIT.get(row["pack_unit"])
+        row["litres"] = (round_quantity(Decimal(row["pack_quantity"]) * per * row["buckets"])
+                         if per is not None else None)
+        row["return_held"] = return_held(distributor_id, stock_id=row["id"])
+        # On the dealer's shelf: free + reserved for customer orders + held for returns.
+        row["total"] = free + int(row["quantity_reserved"]) + row["return_held"]
+        row["status"] = stock_status(row["buckets"])
+        row["status_label"] = STOCK_STATUSES[row["status"]]
+        if status and row["status"] != status:
+            continue
+        rows.append(row)
+    return rows
+
+
+def inventory_totals(rows):
+    litres = [r["litres"] for r in rows if r["litres"] is not None]
+    return {
+        "products": len({r["product_id"] for r in rows}),
+        "buckets": sum(r["buckets"] for r in rows),
+        "total": sum(r["total"] for r in rows),
+        "return_held": sum(r["return_held"] for r in rows),
+        "litres": round_quantity(sum(litres, Decimal("0"))),
+        "low": sum(1 for r in rows if r["status"] == LOW_STOCK),
+        "out": sum(1 for r in rows if r["status"] == OUT_OF_STOCK),
+    }

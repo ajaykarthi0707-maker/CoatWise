@@ -497,6 +497,21 @@ def distributor_inventory():
     )
 
 
+@orders_bp.route("/distributor/stock-inventory")
+@role_required(ROLE_DISTRIBUTOR)
+def distributor_stock_list():
+    """Inventory: the dealer's own paint, per batch and bucket size, with what can be sold."""
+    q = search_text(request.args)
+    status = request.args.get("status", "").strip()
+    status = status if status in distributor_stock.STOCK_STATUSES else ""
+    everything = distributor_stock.inventory(current_user.id)
+    rows = distributor_stock.inventory(current_user.id, q, status) if (q or status) else everything
+    return render_template(
+        "orders/distributor_inventory.html", rows=rows, q=q, status=status,
+        statuses=distributor_stock.STOCK_STATUSES, low_packs=distributor_stock.INVENTORY_LOW_PACKS,
+        totals=distributor_stock.inventory_totals(everything), has_stock=bool(everything))
+
+
 @orders_bp.route("/distributor/inventory/price", methods=["POST"])
 @role_required(ROLE_DISTRIBUTOR)
 def distributor_price():

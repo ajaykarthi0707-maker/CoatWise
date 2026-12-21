@@ -43,7 +43,7 @@
     {% if summary %}
     <div class="table-responsive">
         <table class="table cw-table align-middle mb-0">
-            <thead><tr><th>Product</th><th>Pack size</th><th class="text-end">Received</th><th class="text-end">On hand</th><th class="text-end">Committed</th><th class="text-end">Free</th><th class="text-end">Dispatched</th><th>Price customers pay</th></tr></thead>
+            <thead><tr><th>Product</th><th>Pack size</th><th class="text-end">Received</th><th class="text-end">On hand</th><th class="text-end">Committed</th><th class="text-end">Free</th><th class="text-end">Dispatched</th><th>Your selling price (customers pay)</th></tr></thead>
             <tbody>
                 {% set ratings = ratings_for(summary|map(attribute='product_id')) %}
                 {% for s in summary %}
@@ -62,11 +62,12 @@
                             <input type="hidden" name="product_id" value="{{ s.product_id }}">
                             <input type="hidden" name="pack_size" value="{{ s.pack_size }}">
                             <label class="visually-hidden" for="price_{{ loop.index }}">Price per {{ s.pack_size }} pack of {{ s.product_name }}</label>
-                            <input type="number" class="form-control form-control-sm cw-price-input" id="price_{{ loop.index }}" name="selling_price" value="{{ '%.2f'|format(s.selling_price) }}" min="0" step="0.01" inputmode="decimal" required>
+                            <input type="number" class="form-control form-control-sm cw-price-input" id="price_{{ loop.index }}" name="selling_price" value="{{ '%.2f'|format(s.selling_price) }}" min="{{ '%.2f'|format(s.min_price) }}" step="0.01" inputmode="decimal" required>
                             <button type="submit" class="btn btn-sm cw-btn-action cw-btn-neutral" data-loading>Save</button>
-                            <div class="invalid-feedback">Enter a price.</div>
+                            <div class="invalid-feedback">The selling price must be higher than the purchase price of {{ s.purchase_price|money }}.</div>
                         </form>
-                        <span class="cw-cell-sub">Bought at {{ s.purchase_price|money }}</span>
+                        <span class="cw-cell-sub">Bought at {{ s.purchase_price|money }} &middot;
+                            {% if s.profit_per_pack > 0 %}profit {{ s.profit_per_pack|money }} per pack ({{ s.margin_percent }}% margin){% else %}<span class="text-danger">no profit: set a price above the purchase price</span>{% endif %}</span>
                     </td>
                 </tr>
                 {% endfor %}

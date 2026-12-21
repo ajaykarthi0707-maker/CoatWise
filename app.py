@@ -44,6 +44,9 @@ from modules.passports import passports_bp
 from modules.receivables import receivables_bp
 from modules.payment_views import payments_bp
 from modules.returns import returns_bp
+from modules.refunds import refunds_bp
+from modules.manufacturer_profit import manufacturer_profit_bp
+from modules.operating_expenses import operating_expenses_bp
 from modules.production import production_bp
 from modules.production_api import production_api_bp
 from modules.products import products_bp
@@ -106,6 +109,9 @@ def create_app(test_config=None):
     app.register_blueprint(payments_bp)
     app.register_blueprint(receivables_bp)
     app.register_blueprint(returns_bp)
+    app.register_blueprint(refunds_bp)
+    app.register_blueprint(manufacturer_profit_bp)
+    app.register_blueprint(operating_expenses_bp)
     app.register_blueprint(notifications_bp)
     app.register_blueprint(reviews_bp)
     app.register_blueprint(support_bp)

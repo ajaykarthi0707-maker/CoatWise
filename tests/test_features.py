@@ -8,6 +8,7 @@ from datetime import date, timedelta
 
 from tests.conftest import PASSWORD
 from tests.test_customer_roles import delivered_customer_order, priced_stock, second_customer
+from tests.test_refunds import receive_and_inspect
 from tests.test_payments import complete, demo, start  # noqa: F401  (demo is a fixture)
 from tests.test_phase3 import maker  # noqa: F401  (fixture)
 from tests.test_phase4 import q1, qall
@@ -228,19 +229,23 @@ def test_customer_return_restocks_the_dealer_only_when_completed(app, actions, c
     assert client.post(f"/returns/{number}/approve").status_code == 404
     assert customer.post(f"/returns/{number}/approve").status_code == 403
 
-    # Completing needs approval first; stock changes only on completion.
-    dist.post(f"/returns/{number}/complete")
+    # Receiving needs approval first; stock changes only after the inspection.
+    dist.post(f"/returns/{number}/receive")
     assert "Only an approved request" in flashes(dist)
     dist.post(f"/returns/{number}/approve", data={"response": "Send it back"})
     assert free_dealer_packs(app, dist_user["id"]) == 1
-    dist.post(f"/returns/{number}/complete")
+    dist.post(f"/returns/{number}/receive")
+    assert free_dealer_packs(app, dist_user["id"]) == 1      # received, not inspected yet
+    receive_and_inspect(dist, number, receive=False, sellable=1)
+    assert free_dealer_packs(app, dist_user["id"]) == 2
+    # The order was never paid: nothing to refund, so the dealer closes it.
+    dist.post(f"/returns/{number}/close")
     assert q1(app, "SELECT status FROM return_requests WHERE request_number = %s",
               (number,))["status"] == "COMPLETED"
-    assert free_dealer_packs(app, dist_user["id"]) == 2
     events = [r["status"] for r in qall(
         app, "SELECT e.status FROM return_request_events e JOIN return_requests r "
              "ON r.id = e.request_id WHERE r.request_number = %s ORDER BY e.id", (number,))]
-    assert events == ["PENDING", "APPROVED", "COMPLETED"]
+    assert events == ["PENDING", "APPROVED", "RECEIVED", "INSPECTED", "COMPLETED"]
     assert "Completed" in page(customer, f"/returns/{number}")
     # Only 1 more pack of that line can still be claimed.
     response = customer.post("/returns/new", data={"item_id": item, "request_type": "DAMAGE",
@@ -261,7 +266,7 @@ def test_damage_claims_and_rejections_do_not_restock(app, client, maker, distrib
         numbers.append(re.search(r"(RET-\d+)", response.headers["Location"])[1])
     damage, unwanted = numbers
     dist.post(f"/returns/{damage}/approve")
-    dist.post(f"/returns/{damage}/complete")
+    receive_and_inspect(dist, damage, damaged=1)
     assert free_dealer_packs(app, dist_user["id"]) == 1       # damaged packs written off
     dist.post(f"/returns/{unwanted}/reject", data={"response": ""})
     assert q1(app, "SELECT status FROM return_requests WHERE request_number = %s",
@@ -282,7 +287,7 @@ def test_dealer_returns_packs_to_the_manufacturer(app, client, maker, distributo
     number = re.search(r"(RET-\d+)", response.headers["Location"])[1]
     assert number in page(client, "/returns")                  # the manufacturer reviews it
     client.post(f"/returns/{number}/approve")
-    client.post(f"/returns/{number}/complete")
+    receive_and_inspect(client, number, sellable=2)
     assert free_dealer_packs(app, dist_user["id"]) == 1
     assert free_maker_packs(app, batch["id"]) == maker_free + 2
     assert q1(app, "SELECT COUNT(*) AS n FROM inventory_transactions "

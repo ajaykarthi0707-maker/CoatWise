@@ -176,6 +176,12 @@ def _upgrade(cur, db_name):
         cur.execute(f"ALTER TABLE `{db_name}`.raw_materials "
                     "ADD COLUMN bucket_litres TINYINT UNSIGNED NULL AFTER storage_location, "
                     "ADD UNIQUE KEY uq_materials_bucket (manufacturer_id, bucket_litres)")
+    # Dealer profit: the purchase cost of each customer order line.
+    cur.execute("SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = %s AND "
+                "TABLE_NAME = 'order_items' AND COLUMN_NAME = 'purchase_cost'", (db_name,))
+    if cur.fetchone() is None:
+        cur.execute(f"ALTER TABLE `{db_name}`.order_items "
+                    "ADD COLUMN purchase_cost DECIMAL(14, 2) NULL AFTER line_total")
     # Return requests: returned packs move back into stock as 'RETURN'.
     cur.execute(
         "SELECT COLUMN_TYPE AS t FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = %s "
@@ -200,6 +206,97 @@ def _upgrade(cur, db_name):
             ("cancel_decided_at", "DATETIME NULL")):
         _add_column(cur, db_name, "orders", column, f"{definition} AFTER {previous}")
         previous = column
+    # Returns and refunds: received and inspected steps, and the inspection result.
+    return_statuses = ("ENUM('PENDING', 'APPROVED', 'RECEIVED', 'INSPECTED', 'REJECTED', "
+                       "'COMPLETED', 'CANCELLED')")
+    for table, column, extra in (("return_requests", "status", " NOT NULL DEFAULT 'PENDING'"),
+                                 ("return_request_events", "status", " NOT NULL")):
+        cur.execute("SELECT COLUMN_TYPE AS t FROM information_schema.COLUMNS WHERE "
+                    "TABLE_SCHEMA = %s AND TABLE_NAME = %s AND COLUMN_NAME = %s",
+                    (db_name, table, column))
+        row = cur.fetchone()
+        if row and "'CANCELLED'" not in row["t"]:
+            cur.execute(f"ALTER TABLE `{db_name}`.`{table}` MODIFY `{column}` "
+                        f"{return_statuses}{extra}")
+    previous = "decided_at"
+    for column, definition in (
+            ("received_at", "DATETIME NULL"), ("inspected_at", "DATETIME NULL"),
+            ("inspected_by", "INT UNSIGNED NULL"), ("opened_packs", "INT UNSIGNED NULL"),
+            ("qty_sellable", "INT UNSIGNED NULL"), ("qty_quarantined", "INT UNSIGNED NULL"),
+            ("qty_damaged", "INT UNSIGNED NULL"), ("qty_expired", "INT UNSIGNED NULL"),
+            ("inspection_note", "VARCHAR(500) NULL")):
+        _add_column(cur, db_name, "return_requests", column, f"{definition} AFTER {previous}")
+        previous = column
+    # Several products in one return request; what a dealer's return took at receipt.
+    _add_column(cur, db_name, "return_requests", "group_number",
+                "VARCHAR(30) NULL AFTER request_number")
+    _add_column(cur, db_name, "return_requests", "stock_taken",
+                "INT UNSIGNED NULL AFTER inspection_note")
+    _add_column(cur, db_name, "return_requests", "held_taken",
+                "INT UNSIGNED NULL AFTER stock_taken")
+    cur.execute("SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = %s AND "
+                "TABLE_NAME = 'return_requests' AND INDEX_NAME = 'idx_returns_group'", (db_name,))
+    if cur.fetchone() is None:
+        cur.execute(f"ALTER TABLE `{db_name}`.return_requests "
+                    "ADD KEY idx_returns_group (group_number)")
+    # Dealer -> manufacturer returns hold the packs from the request on: each stock
+    # movement names the return request it belongs to, so a release goes back to
+    # exactly the batches the packs came from.
+    _add_column(cur, db_name, "distributor_stock_movements", "return_request_id",
+                "INT UNSIGNED NULL AFTER order_id")
+    cur.execute("SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = %s AND "
+                "TABLE_NAME = 'distributor_stock_movements' AND INDEX_NAME = 'idx_dmoves_return'",
+                (db_name,))
+    if cur.fetchone() is None:
+        cur.execute(f"ALTER TABLE `{db_name}`.distributor_stock_movements "
+                    "ADD KEY idx_dmoves_return (return_request_id)")
+    # Historical bucket costing: the empty bucket's price when it was used.
+    _add_column(cur, db_name, "packaging_run_items", "bucket_unit_cost",
+                "DECIMAL(12, 2) NULL AFTER finished_good_id")
+    _add_column(cur, db_name, "packaging_run_items", "bucket_cost_source",
+                "ENUM('PACKING', 'BACKFILL') NULL AFTER bucket_unit_cost")
+    # Older runs (once): the price the profit report used until now, frozen.
+    cur.execute(f"UPDATE `{db_name}`.packaging_run_items pi "
+                f"JOIN `{db_name}`.raw_materials rm ON rm.id = pi.raw_material_id "
+                "SET pi.bucket_unit_cost = rm.unit_price, pi.bucket_cost_source = 'BACKFILL' "
+                "WHERE pi.bucket_unit_cost IS NULL")
+    # A dealer may send every pack of a lot back: its received count can reach 0.
+    cur.execute("SELECT CHECK_CLAUSE AS c FROM information_schema.CHECK_CONSTRAINTS "
+                "WHERE CONSTRAINT_SCHEMA = %s AND CONSTRAINT_NAME = 'chk_dstock_received'",
+                (db_name,))
+    row = cur.fetchone()
+    if row and ">=" not in row["c"]:
+        cur.execute(f"ALTER TABLE `{db_name}`.distributor_stock DROP CHECK chk_dstock_received, "
+                    "ADD CONSTRAINT chk_dstock_received CHECK (quantity_received >= 0)")
+    _upgrade_costs(cur, db_name)
+
+
+def _upgrade_costs(cur, db_name):
+    """Water charges as an expense type, and the water and empty-bucket costs on
+    each batch's cost record (existing records get 0 until they are refreshed)."""
+    cur.execute("SELECT COLUMN_TYPE AS t FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = %s "
+                "AND TABLE_NAME = 'production_expenses' AND COLUMN_NAME = 'category'", (db_name,))
+    row = cur.fetchone()
+    if row and "'WATER'" not in row["t"]:
+        cur.execute(f"ALTER TABLE `{db_name}`.production_expenses MODIFY category "
+                    "ENUM('LABOUR', 'ELECTRICITY', 'MACHINERY', 'PACKAGING', 'OTHER', 'WATER') "
+                    "NOT NULL")
+    _add_column(cur, db_name, "production_costs", "water_cost",
+                "DECIMAL(14, 2) NOT NULL DEFAULT 0 AFTER other_cost")
+    if _add_column(cur, db_name, "production_costs", "bucket_cost",
+                   "DECIMAL(14, 2) NOT NULL DEFAULT 0 AFTER water_cost"):
+        # Once: batches already packed get their buckets at the price saved at
+        # packing (not when a packaging expense already paid for them).
+        cur.execute(
+            f"UPDATE `{db_name}`.production_costs c JOIN (SELECT r.batch_id, "
+            "SUM(pi.buckets * COALESCE(pi.bucket_unit_cost, 0)) AS cost "
+            f"FROM `{db_name}`.packaging_run_items pi JOIN `{db_name}`.packaging_runs r "
+            "ON r.id = pi.run_id GROUP BY r.batch_id) k ON k.batch_id = c.batch_id "
+            "SET c.bucket_cost = ROUND(k.cost, 2) WHERE c.packaging_cost = 0")
+        # Single-table update: assignments run left to right.
+        cur.execute(f"UPDATE `{db_name}`.production_costs SET total_cost = total_cost + bucket_cost, "
+                    "cost_per_unit = CASE WHEN quantity > 0 THEN ROUND(total_cost / quantity, 4) "
+                    "ELSE cost_per_unit END WHERE bucket_cost > 0")
 
 
 def _add_column(cur, db_name, table, column, definition):
@@ -208,6 +305,8 @@ def _add_column(cur, db_name, table, column, definition):
                 "AND TABLE_NAME = %s AND COLUMN_NAME = %s", (db_name, table, column))
     if cur.fetchone() is None:
         cur.execute(f"ALTER TABLE `{db_name}`.`{table}` ADD COLUMN `{column}` {definition}")
+        return True
+    return False
 
 
 def init_app(app):

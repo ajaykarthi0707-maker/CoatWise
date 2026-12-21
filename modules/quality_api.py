@@ -158,7 +158,7 @@ def _result_entries(body):
         entries[parameter_id] = {"value": item.get("value"),
                                  "observation": item.get("observation")}
     header = {k: body[k] for k in ("tested_by_name", "test_date", "remarks") if k in body}
-    return entries, header
+    return entries, header, body.get("decision")
 
 
 def _save(test_id, submit):
@@ -166,9 +166,10 @@ def _save(test_id, submit):
     if current_user.role != ROLE_MANUFACTURER:
         raise CatalogError("Quality test not found.", http_status=404)
     body = _json_body() if (submit and not request.get_data()) else _body_or_400()
-    entries, header = _result_entries(body or {})
+    entries, header, decision = _result_entries(body or {})
     try:
-        quality.save_results(current_user.id, current_user.id, test_id, entries, header, submit)
+        quality.save_results(current_user.id, current_user.id, test_id, entries, header, submit,
+                             decision if submit else None)
     except quality.ValidationFailed as exc:
         return _invalid(exc.errors)
     return ok(_test_json(current_user.id, quality.get_test(current_user.id, test["id"])))

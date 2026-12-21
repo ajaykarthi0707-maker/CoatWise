@@ -13,9 +13,15 @@ No second inventory system is created:
     pack size (an existing lot of the same size gets the new packs), with a
     PRODUCTION_OUTPUT movement.
 
+Quality first: a completed batch is packed only after its quality test is
+APPROVED (PASSED). A batch pending its test, or REJECTED, cannot be packed - on
+the page, by a posted form or through the API.
+
 Unpacked paint of a batch = its actual quantity produced - everything already
-packed from it (packs filled when the batch was completed included). A batch
-completed with "quantity produced, to pack later" starts fully unpacked.
+packed from it. A completed batch starts fully unpacked; what is not packed
+stays as unpacked paint and can be packed later. Paint measured in litres is
+packed in the buckets below; paint measured in kg (e.g. putty) is packed in its
+product's own pack sizes (no container stock is tracked for those).
 
 Confirming packaging is one transaction on locked rows (batch, then bucket
 materials in id order): the buckets are checked and deducted, never below zero,
@@ -28,8 +34,9 @@ from flask import Blueprint, Response, abort, flash, redirect, render_template, 
 from flask_login import current_user
 
 from database.db import execute, query_all, query_one, transaction
-from modules import inventory, report_export
+from modules import costs, inventory, report_export
 from modules.catalog_common import (
+    BASE_UNIT,
     VOLUME,
     CatalogError,
     convert,
@@ -124,42 +131,70 @@ def bucket_stock(manufacturer_id):
 # =========================================================================================
 BATCH_SELECT = (
     "SELECT b.id, b.batch_code, b.product_id, b.actual_quantity, b.unit, b.completed_at, "
-    "b.expiry_date, p.product_name, p.product_code "
+    "b.expiry_date, p.product_name, p.product_code, p.packaging_sizes, "
+    "qt.status AS quality_status, qt.remarks AS quality_remarks "
     "FROM production_batches b JOIN products p ON p.id = b.product_id "
+    "LEFT JOIN quality_tests qt ON qt.batch_id = b.id "
     "WHERE b.manufacturer_id = %s AND b.status = 'COMPLETED'"
 )
 
 
-def _packed_litres(batch_ids):
-    """{batch_id: litres already packed} from the finished goods lots."""
-    if not batch_ids:
+def _packed(units):
+    """{batch_id: quantity already packed, in the batch's base unit (L or kg)}.
+
+    ``units`` maps batch id -> batch unit."""
+    if not units:
         return {}
-    marks = ", ".join(["%s"] * len(batch_ids))
+    marks = ", ".join(["%s"] * len(units))
     packed = {}
     for lot in query_all(
             "SELECT batch_id, pack_quantity, pack_unit, quantity_produced "
-            f"FROM finished_goods_inventory WHERE batch_id IN ({marks})", tuple(batch_ids)):
-        if is_volume(lot["pack_unit"]):
+            f"FROM finished_goods_inventory WHERE batch_id IN ({marks})", tuple(units)):
+        unit = units[lot["batch_id"]]
+        if dimension(lot["pack_unit"]) == dimension(unit):
             packed[lot["batch_id"]] = packed.get(lot["batch_id"], ZERO) + convert(
-                lot["pack_quantity"] * lot["quantity_produced"], lot["pack_unit"], "L")
+                lot["pack_quantity"] * lot["quantity_produced"], lot["pack_unit"],
+                BASE_UNIT[dimension(unit)])
     return packed
 
 
 def _decorate(batches):
-    packed = _packed_litres([b["id"] for b in batches])
+    from modules.quality import PASSED, PENDING, QC_LABELS
+
+    packed = _packed({b["id"]: b["unit"] for b in batches})
     for b in batches:
         b["volume"] = is_volume(b["unit"])
-        b["produced_l"] = litres(b["actual_quantity"] or 0, b["unit"]) if b["volume"] else None
+        b["base_unit"] = BASE_UNIT[dimension(b["unit"])]
+        # Field names say "_l" (litres); for paint made in kg they are in kg.
+        b["produced_l"] = round_quantity(convert(b["actual_quantity"] or 0, b["unit"],
+                                                 b["base_unit"]))
         b["packed_l"] = round_quantity(packed.get(b["id"], ZERO))
-        b["unpacked_l"] = (max(b["produced_l"] - b["packed_l"], ZERO) if b["volume"] else ZERO)
-        b["packing_state"] = ("na" if not b["volume"] else
-                              "done" if b["unpacked_l"] == 0 else
+        b["unpacked_l"] = max(b["produced_l"] - b["packed_l"], ZERO)
+        b["packing_state"] = ("done" if b["unpacked_l"] == 0 else
                               "partial" if b["packed_l"] > 0 else "waiting")
+        b["quality_status"] = b["quality_status"] or PENDING
+        b["quality_ok"] = b["quality_status"] == PASSED
+        b["quality_label"] = QC_LABELS[b["quality_status"]]
+        b["sizes"] = [s for s in (b["packaging_sizes"] or "").split(", ") if s]
     return batches
 
 
+def quality_block(batch):
+    """Why ``batch`` may not be packed (None when its quality test is approved)."""
+    from modules.quality import FAILED
+
+    if batch["quality_ok"]:
+        return None
+    if batch["quality_status"] == FAILED:
+        reason = f" Reason: {batch['quality_remarks']}." if batch["quality_remarks"] else ""
+        return (f"Batch {batch['batch_code']} is Quality Rejected, so it cannot be packed, sold, "
+                f"delivered or given a QR Paint Passport.{reason}")
+    return (f"Batch {batch['batch_code']} is {batch['quality_label']}. Paint can be packed only "
+            "after its quality test is approved (Quality Control).")
+
+
 PACKING_LABELS = {"waiting": "Not packed", "partial": "Partly packed", "done": "Fully packed",
-                  "na": "Not in litres"}
+                  "na": "Not packable"}
 
 
 def completed_batches(manufacturer_id, product_id=None):
@@ -262,47 +297,89 @@ def calculate(counts, unpacked_l, stock=None):
 # =========================================================================================
 # Confirming packaging
 # =========================================================================================
-def _add_packs(manufacturer_id, user_id, batch, size, buckets, code):
-    """Add packs of one bucket size to the batch's finished goods lot (one lot per size)."""
-    pack_size = pack_size_text(size)
+def _add_lot(manufacturer_id, user_id, batch, pack_size, pack_quantity, pack_unit, packs,
+             reason):
+    """Add ``packs`` to the batch's finished goods lot of ``pack_size`` (one lot per size)."""
     lot = query_one("SELECT * FROM finished_goods_inventory WHERE batch_id = %s AND pack_size = %s "
                     "FOR UPDATE", (batch["id"], pack_size))
     if lot:
         execute("UPDATE finished_goods_inventory SET quantity_produced = quantity_produced + %s, "
                 "quantity_available = quantity_available + %s WHERE id = %s",
-                (buckets, buckets, lot["id"]))
-        lot_id, available = lot["id"], lot["quantity_available"] + buckets
+                (packs, packs, lot["id"]))
+        lot_id, available = lot["id"], lot["quantity_available"] + packs
     else:
         _, lot_id = execute(
             "INSERT INTO finished_goods_inventory (manufacturer_id, product_id, batch_id, "
             "pack_size, pack_quantity, pack_unit, quantity_produced, quantity_available, "
-            "manufactured_at) VALUES (%s, %s, %s, %s, %s, 'L', %s, %s, %s)",
-            (manufacturer_id, batch["product_id"], batch["id"], pack_size, size, buckets, buckets,
-             batch["completed_at"]))
-        available = buckets
+            "manufactured_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (manufacturer_id, batch["product_id"], batch["id"], pack_size, pack_quantity,
+             pack_unit, packs, packs, batch["completed_at"]))
+        available = packs
     inventory.record_movement(
-        manufacturer_id, user_id, inventory.FINISHED_GOOD, "PRODUCTION_OUTPUT", buckets,
+        manufacturer_id, user_id, inventory.FINISHED_GOOD, "PRODUCTION_OUTPUT", packs,
         available, inventory.PACK_UNIT, finished_good_id=lot_id, batch_id=batch["id"],
-        reason=f"Packaging {code} of batch {batch['batch_code']}")
+        reason=reason)
     return lot_id
 
 
-def pack_batch(manufacturer_id, user_id, batch_id, counts, note=None):
-    """Confirm packaging: check buckets and quantity, deduct the empty buckets, add
-    the packs to finished goods and record the packaging. Returns its code.
+def _add_packs(manufacturer_id, user_id, batch, size, buckets, code):
+    """Add buckets of one size to the batch's finished goods lot."""
+    return _add_lot(manufacturer_id, user_id, batch, pack_size_text(size), size, "L", buckets,
+                    f"Packaging {code} of batch {batch['batch_code']}")
 
-    Also called by production.complete_batch inside its own transaction, so a batch
-    completed with buckets is completed and packed together, or not at all."""
+
+def _locked_batch(manufacturer_id, batch_id):
+    """Lock the batch row and return its packing figures; refuse unless quality approved."""
+    locked = query_one("SELECT id FROM production_batches WHERE id = %s AND manufacturer_id = %s "
+                       "FOR UPDATE", (batch_id, manufacturer_id))
+    if locked is None:
+        raise CatalogError("Production batch not found.", http_status=404)
+    batch = get_batch(manufacturer_id, batch_id)
+    if batch is None:
+        raise CatalogError("Only a completed production batch can be packed.")
+    blocked = quality_block(batch)
+    if blocked:
+        raise CatalogError(blocked)
+    return batch
+
+
+def pack_sizes_batch(manufacturer_id, user_id, batch_id, entries, note=None):
+    """Pack paint that is not measured in litres (e.g. putty in kg) in its product's
+    own pack sizes: [{"pack_size": "20 kg", "packs": 3}, ...]. The total may not
+    exceed the unpacked quantity. Returns the quantity packed (base unit)."""
+    from modules.production import parse_packaging
+
+    with transaction():
+        batch = _locked_batch(manufacturer_id, batch_id)
+        if batch["volume"]:
+            raise CatalogError("Paint measured in litres is packed in buckets.", field="packaging",
+                               http_status=400)
+        product = {"product_name": batch["product_name"],
+                   "packaging_sizes": batch["packaging_sizes"]}
+        lots, total = parse_packaging(entries, product, batch["unit"])
+        total = round_quantity(convert(total, batch["unit"], batch["base_unit"]))
+        if total > batch["unpacked_l"]:
+            raise CatalogError(
+                f"Total packed quantity ({fmt_quantity(total)} {batch['base_unit']}) exceeds the "
+                f"available production quantity ({fmt_quantity(batch['unpacked_l'])} "
+                f"{batch['base_unit']}). Please reduce the pack quantities.", field="packaging")
+        reason = f"Packed after quality approval: batch {batch['batch_code']}"
+        if note:
+            reason = f"{reason} ({str(note).strip()[:NOTE_MAX]})"
+        for lot in lots:
+            _add_lot(manufacturer_id, user_id, batch, lot["pack_size"], lot["pack_quantity"],
+                     lot["pack_unit"], lot["packs"], reason[:255])
+    return total
+
+
+def pack_batch(manufacturer_id, user_id, batch_id, counts, note=None):
+    """Confirm packaging of a quality-approved batch: check buckets and quantity,
+    deduct the empty buckets, add the packs to finished goods and record the
+    packaging. Returns its code. All or nothing."""
     note = (note or "").strip()[:NOTE_MAX] or None
     ensure_buckets(manufacturer_id)
     with transaction():
-        locked = query_one("SELECT id FROM production_batches WHERE id = %s AND manufacturer_id = %s "
-                           "FOR UPDATE", (batch_id, manufacturer_id))
-        if locked is None:
-            raise CatalogError("Production batch not found.", http_status=404)
-        batch = get_batch(manufacturer_id, batch_id)
-        if batch is None:
-            raise CatalogError("Only a completed production batch can be packed.")
+        batch = _locked_batch(manufacturer_id, batch_id)
         if not batch["volume"]:
             raise CatalogError(f"Batch {batch['batch_code']} was made in {batch['unit']}. Only "
                                "paint measured in litres can be packed in buckets.")
@@ -337,10 +414,16 @@ def pack_batch(manufacturer_id, user_id, batch_id, counts, note=None):
                 manufacturer_id, user_id, material, -line["buckets"], "PRODUCTION_CONSUMPTION",
                 reason=f"Packaging {code}: batch {batch['batch_code']}")
             lot_id = _add_packs(manufacturer_id, user_id, batch, line["size"], line["buckets"], code)
+            # The bucket's purchase price now (the costing method used for every
+            # material: the price at the moment its stock is deducted), kept for
+            # profit reports whatever the price later becomes.
             execute("INSERT INTO packaging_run_items (run_id, bucket_litres, buckets, litres, "
-                    "raw_material_id, finished_good_id) VALUES (%s, %s, %s, %s, %s, %s)",
+                    "raw_material_id, finished_good_id, bucket_unit_cost, bucket_cost_source) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, 'PACKING')",
                     (run_id, line["size"], line["buckets"], line["capacity"], material["id"],
-                     lot_id))
+                     lot_id, material["unit_price"]))
+        # The batch's cost record now includes these buckets.
+        costs.save_cost_record(manufacturer_id, batch_id)
     return code
 
 
@@ -410,8 +493,10 @@ def dashboard(manufacturer_id):
         "packed": round_quantity(sum((b["packed_l"] for b in volume), ZERO)),
         "unpacked": round_quantity(sum((b["unpacked_l"] for b in volume), ZERO)),
         "buckets_used": int(used),
-        "waiting": [b for b in volume if b["unpacked_l"] > 0],
-        "other_units": [b for b in batches if not b["volume"]],
+        # Ready to pack: quality approved with paint left (litres in buckets, kg in packs).
+        "waiting": [b for b in batches if b["unpacked_l"] > 0 and b["quality_ok"]],
+        # Not packable yet (Pending Quality Test) or never (Quality Rejected).
+        "not_approved": [b for b in batches if b["unpacked_l"] > 0 and not b["quality_ok"]],
     }
 
 
@@ -500,6 +585,17 @@ def pack(batch_id):
     batch = get_batch(mine, batch_id)
     if batch is None:
         abort(404)
+    page = {"batch": batch, "sizes": BUCKET_SIZES, "labels": PACKING_LABELS, "note": "",
+            "runs": history(mine, batch_id=batch_id), "blocked": quality_block(batch),
+            "stock": {}, "counts": {}, "result": None, "checked": False}
+    if page["blocked"]:
+        # Pending Quality Test or Quality Rejected: nothing can be packed, however it is posted.
+        if request.method == "POST":
+            flash(page["blocked"], "danger")
+        return render_template("packaging/pack.html", **page), (409 if request.method == "POST"
+                                                                else 200)
+    if not batch["volume"]:
+        return _pack_in_sizes(mine, batch, page)
     stock = bucket_stock(mine)
     counts = {s: 0 for s in BUCKET_SIZES}
     form_error, note, checked, parsed = None, "", False, True
@@ -532,6 +628,26 @@ def pack(batch_id):
                            result=result, checked=checked, note=note, sizes=BUCKET_SIZES,
                            labels=PACKING_LABELS,
                            runs=history(mine, batch_id=batch_id)), (400 if form_error else 200)
+
+
+def _pack_in_sizes(manufacturer_id, batch, page):
+    """The pack page of a quality-approved batch made in kg (product pack sizes)."""
+    if request.method == "POST":
+        entries = [{"pack_size": s, "packs": c} for s, c in zip(
+            request.form.getlist("pack_size"), request.form.getlist("pack_count"))]
+        note = (request.form.get("note") or "").strip()[:NOTE_MAX]
+        try:
+            total = pack_sizes_batch(manufacturer_id, current_user.id, batch["id"], entries, note)
+        except CatalogError as exc:
+            if exc.http_status == 404:
+                abort(404)
+            flash(exc.message, "danger")
+            page["note"] = note
+            return render_template("packaging/pack.html", **page), 400
+        flash(f"{fmt_quantity(total)} {batch['base_unit']} of batch {batch['batch_code']} packed "
+              "and added to finished paint stock.", "success")
+        return redirect(url_for("packaging.pack", batch_id=batch["id"]))
+    return render_template("packaging/pack.html", **page)
 
 
 @packaging_bp.route("/runs/<code>")

@@ -12,8 +12,12 @@ Quality tests
   test. Its quality status is
     PENDING      completed, testing not started (no test row yet)
     IN_PROGRESS  testing started; results can be saved and changed
-    PASSED       submitted, every mandatory parameter within its limits
-    FAILED       submitted, at least one mandatory parameter outside them
+    PASSED       Quality Approved: every mandatory parameter within its limits
+    FAILED       Quality Rejected: a mandatory parameter outside its limits, or
+                 rejected by the manufacturer with a reason
+  A completed batch is "Pending Quality Test" until its test is approved or
+  rejected. Only an approved batch can be packed, sold, delivered or given a
+  QR Paint Passport.
   Starting a test copies the parameters that apply (with their limits) into
   the test, so a later change to a parameter never alters a recorded result.
   Each value is checked against its limits as it is saved; submitting fixes
@@ -46,7 +50,9 @@ quality_bp = Blueprint("quality", __name__, url_prefix="/manufacturer/quality-co
 # --- Statuses --------------------------------------------------------------------------
 PENDING, IN_PROGRESS, PASSED, FAILED = "PENDING", "IN_PROGRESS", "PASSED", "FAILED"
 QC_STATUSES = (PENDING, IN_PROGRESS, PASSED, FAILED)
-QC_LABELS = {PENDING: "Pending", IN_PROGRESS: "In progress", PASSED: "Passed", FAILED: "Failed"}
+QC_LABELS = {PENDING: "Pending Quality Test", IN_PROGRESS: "Testing in progress",
+             PASSED: "Quality Approved", FAILED: "Quality Rejected"}
+APPROVE, REJECT = "APPROVE", "REJECT"
 FINAL = (PASSED, FAILED)
 
 NUMERIC, PASS_FAIL = "NUMERIC", "PASS_FAIL"
@@ -613,9 +619,19 @@ def _validated_header(test, source):
     return header, errors
 
 
-def save_results(manufacturer_id, user_id, test_id, entries, header=None, submit=False):
+def save_results(manufacturer_id, user_id, test_id, entries, header=None, submit=False,
+                 decision=None):
     """Record measured values (each is checked against its limits at once) and,
-    with ``submit``, fix the final result. Returns the test's status."""
+    with ``submit``, fix the final result. Returns the test's status.
+
+    ``decision`` (with ``submit``): APPROVE is allowed only when every mandatory
+    parameter is within its limits; REJECT needs remarks giving the reason. With
+    no decision the result follows the limits (approved or rejected)."""
+    if decision is not None:
+        decision = str(decision).strip().upper()
+        if decision not in (APPROVE, REJECT):
+            raise CatalogError("decision must be APPROVE or REJECT.", field="decision",
+                               http_status=400)
     with transaction():
         test = _lock_test(manufacturer_id, test_id)
         rows = results(test_id)
@@ -648,6 +664,17 @@ def save_results(manufacturer_id, user_id, test_id, entries, header=None, submit
                     + ", ".join(counts["mandatory_missing"]) + ".",
                     field="results", http_status=400)
             status = FAILED if counts["failed_mandatory"] else PASSED
+            if decision == APPROVE and status == FAILED:
+                raise CatalogError(
+                    "This batch cannot be approved: outside the acceptable limits - "
+                    + ", ".join(counts["failed_mandatory"]) + ". Reject it instead.",
+                    field="decision")
+            if decision == REJECT:
+                remarks = fields.get("remarks") if "remarks" in fields else test["remarks"]
+                if not remarks:
+                    raise CatalogError("Enter the reason for rejecting this batch in the remarks.",
+                                       field="remarks", http_status=400)
+                status = FAILED
             execute(
                 "UPDATE quality_tests SET status = %s, submitted_by = %s, submitted_at = NOW() "
                 "WHERE id = %s AND status = %s",
@@ -822,8 +849,10 @@ def history():
 
 def _render_test(test, form=None, errors=None, status=200):
     rows = results(test["id"])
+    packed = bool(query_one("SELECT id FROM finished_goods_inventory WHERE batch_id = %s "
+                            "AND quantity_produced > 0 LIMIT 1", (test["batch_id"],)))
     return render_template(
-        "quality/test.html", test=test, rows=rows, counts=summary(rows),
+        "quality/test.html", test=test, rows=rows, counts=summary(rows), packed=packed,
         form=form or {}, errors=errors or {}, today=date.today().isoformat(),
     ), status
 
@@ -855,20 +884,25 @@ def test(test_id):
     }
     header = {k: request.form.get(k) for k in ("tested_by_name", "test_date", "remarks")}
     try:
+        decision = {"approve": APPROVE, "reject": REJECT}.get(action)
         status = save_results(owner_id(), current_user.id, test_id, entries, header,
-                              submit=action == "submit")
+                              submit=action in ("submit", "approve", "reject"),
+                              decision=decision)
     except ValidationFailed as exc:
         flash("Please correct the highlighted values and try again.", "danger")
         return _render_test(test_row, request.form.to_dict(), exc.errors, 400)
     except CatalogError as exc:
         flash(exc.message, "danger")
+        if exc.field in ("remarks", "decision"):
+            return _render_test(test_row, request.form.to_dict(),
+                                {exc.field: exc.message}, 400)
         return redirect(url_for("quality.test", test_id=test_id))
     if status == PASSED:
-        flash(f"Test {test_row['test_code']} is submitted: batch {test_row['batch_code']} PASSED. "
-              "You can now issue its Digital Product Passport.", "success")
+        flash(f"Batch {test_row['batch_code']} is Quality Approved (test {test_row['test_code']}). "
+              "You can now pack it in buckets under Packaging.", "success")
     elif status == FAILED:
-        flash(f"Test {test_row['test_code']} is submitted: batch {test_row['batch_code']} FAILED. "
-              "A failed batch cannot receive a product passport.", "warning")
+        flash(f"Batch {test_row['batch_code']} is Quality Rejected (test {test_row['test_code']}). "
+              "It cannot be packed, sold, delivered or given a QR Paint Passport.", "warning")
     else:
         flash("The test results have been saved. Submit them when testing is finished.", "success")
     return redirect(url_for("quality.test", test_id=test_id))

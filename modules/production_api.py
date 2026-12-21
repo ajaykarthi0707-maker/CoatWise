@@ -249,13 +249,14 @@ def record_consumption(batch_id):
 @production_api_bp.route("/production/batches/<int:batch_id>/complete", methods=["POST"])
 @api_access(*WRITE)
 def complete(batch_id):
-    """{"packaging": [{"pack_size": "20 L", "packs": 10}], "consumption": [...], "note": ""}
+    """{"produced_quantity": 100, "consumption": [...], "note": ""}
 
-    Or {"produced_quantity": 100, ...} without packaging: the paint is packed later."""
+    The batch becomes Pending Quality Test. Packaging ("packaging" or "buckets")
+    is refused here (409): paint is packed only after quality approval."""
     _own_batch(batch_id)
     body = _body_or_400()
     produced = body.get("produced_quantity")
-    packaging = body.get("packaging", [] if produced is not None else None)
+    packaging = body.get("packaging", [])
     if not isinstance(packaging, list) or not all(isinstance(p, dict) for p in packaging):
         return _invalid({"packaging": "packaging must be a list of {pack_size, packs}."})
     if isinstance(produced, bool):

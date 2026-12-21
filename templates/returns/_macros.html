@@ -1,4 +1,4 @@
 {% macro return_status(status, labels) %}
-{% set tone = {'PENDING': 'pending', 'APPROVED': 'active', 'REJECTED': 'rejected', 'COMPLETED': 'approved'}[status] %}
+{% set tone = {'PENDING': 'pending', 'APPROVED': 'active', 'RECEIVED': 'active', 'INSPECTED': 'pending', 'REJECTED': 'rejected', 'COMPLETED': 'approved', 'CANCELLED': 'inactive'}[status] %}
 <span class="cw-status cw-status-{{ tone }}">{{ labels[status] }}</span>
 {% endmacro %}

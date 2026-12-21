@@ -1,0 +1,154 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head, invalid, feedback %}
+{% block title %}{{ label }}{% endblock %}
+{% block content %}
+{{ page_head(label, url_for('manufacturer_profit.index'), 'Profit & Loss', 'Enter ' ~ label|lower ~ ' for a week or a month. A week is a quarter of a month: weekly = monthly ÷ 4.') }}
+
+<div class="row g-3">
+    <div class="col-xl-4">
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>Default amount</h2>
+                <span class="badge {{ 'text-bg-secondary' if not default_row else 'text-bg-success' }}">{{ 'Built-in default' if not default_row else 'Your default' }}</span></div>
+            <table class="table cw-table cw-cost-table mb-0">
+                <tbody>
+                    <tr><th scope="row">Monthly</th><td class="text-end"><strong>{{ default|money }}</strong></td></tr>
+                    <tr><th scope="row">Weekly <span class="cw-cell-sub d-inline">monthly ÷ 4</span></th><td class="text-end">{{ (default / 4)|money }}</td></tr>
+                </tbody>
+            </table>
+            <p class="cw-panel-note">Used for every month, or week, with nothing entered.{% if default_row %} In use since {{ default_row.effective_month.strftime('%B %Y') }}; built-in default {{ built_in|money }} a month.{% endif %}</p>
+            <form method="post" class="needs-validation" novalidate>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="form" value="default">
+                <div class="row g-2">
+                    <div class="col-7">
+                        <label for="default_amount" class="form-label">New default (₹)</label>
+                        <input type="number" class="form-control form-control-sm {{ invalid(errors, 'default_amount') if which == 'default' }}" id="default_amount" name="default_amount" value="{{ form.get('default_amount') or '' }}" step="0.01" min="0" inputmode="decimal" required>
+                        {% if which == 'default' %}{{ feedback(errors, 'default_amount') }}{% endif %}
+                    </div>
+                    <div class="col-5">
+                        <label for="per" class="form-label">Per</label>
+                        <select class="form-select form-select-sm" id="per" name="per">
+                            <option value="MONTH" {{ 'selected' if form.get('per') != 'WEEK' }}>Month</option>
+                            <option value="WEEK" {{ 'selected' if form.get('per') == 'WEEK' }}>Week (× 4)</option>
+                        </select>
+                    </div>
+                    <div class="col-12">
+                        <label for="effective_month" class="form-label">Applies from</label>
+                        <input type="month" class="form-control form-control-sm {{ invalid(errors, 'effective_month') if which == 'default' }}" id="effective_month" name="effective_month" value="{{ form.get('effective_month') }}" min="{{ this_month.strftime('%Y-%m') }}" required>
+                        {% if which == 'default' %}{{ feedback(errors, 'effective_month') }}{% endif %}
+                    </div>
+                </div>
+                <div class="cw-form-actions"><button type="submit" class="btn btn-sm cw-btn-action cw-btn-neutral" data-loading><i class="bi bi-save me-1" aria-hidden="true"></i>Save default</button></div>
+            </form>
+        </section>
+
+        <section class="cw-panel">
+            <div class="cw-panel-head"><h2>{{ this_month.strftime('%B %Y') }}</h2><span class="cw-panel-hint">{{ plan.source }}</span></div>
+            <ul class="cw-list">
+                {% for n, w_from, w_to in weeks %}
+                <li><span>Week {{ n }} <span class="cw-cell-sub d-inline">{{ w_from.strftime('%d') }}–{{ w_to.strftime('%d %b') }}</span></span><strong>{{ plan.weeks[loop.index0]|money }}</strong></li>
+                {% endfor %}
+                <li><span><strong>Month</strong></span><strong>{{ plan.month|money }}</strong></li>
+            </ul>
+        </section>
+    </div>
+
+    <div class="col-xl-8">
+        <div class="row g-3">
+            <div class="col-lg-6">
+                <section class="cw-panel h-100">
+                    <div class="cw-panel-head"><h2>Weekly expense</h2></div>
+                    <form method="post" class="needs-validation" novalidate>
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <input type="hidden" name="form" value="weekly">
+                        <div class="row g-2">
+                            <div class="col-12">
+                                <label for="w_amount" class="form-label">Expense amount (₹)</label>
+                                <input type="number" class="form-control {{ invalid(errors, 'amount') if which == 'weekly' }}" id="w_amount" name="amount" value="{{ form.get('amount') if which == 'weekly' else '' }}" step="0.01" min="0" inputmode="decimal" required>
+                                {% if which == 'weekly' %}{{ feedback(errors, 'amount') }}{% endif %}
+                            </div>
+                            <div class="col-6">
+                                <label for="week_start" class="form-label">Week start date</label>
+                                <input type="date" class="form-control {{ invalid(errors, 'week_start') if which == 'weekly' }}" id="week_start" name="week_start" value="{{ form.get('week_start') }}" required>
+                                {% if which == 'weekly' %}{{ feedback(errors, 'week_start') }}{% endif %}
+                            </div>
+                            <div class="col-6">
+                                <label for="week_end" class="form-label">Week end date</label>
+                                <input type="date" class="form-control {{ invalid(errors, 'week_end') if which == 'weekly' }}" id="week_end" name="week_end" value="{{ form.get('week_end') }}" required>
+                                {% if which == 'weekly' %}{{ feedback(errors, 'week_end') }}{% endif %}
+                            </div>
+                            <div class="col-12">
+                                <label for="w_description" class="form-label">Description <span class="cw-optional">(optional)</span></label>
+                                <input type="text" class="form-control" id="w_description" name="description" value="{{ form.get('description') if which == 'weekly' else '' }}" maxlength="255">
+                            </div>
+                        </div>
+                        <div class="cw-form-actions"><button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Add weekly expense</button></div>
+                    </form>
+                    <p class="cw-panel-note mb-0">Counts for the week of the month it starts in (days 1–7, 8–14, 15–21 or 22–end). Monthly equivalent = weekly × 4.</p>
+                </section>
+            </div>
+            <div class="col-lg-6">
+                <section class="cw-panel h-100">
+                    <div class="cw-panel-head"><h2>Monthly expense</h2></div>
+                    <form method="post" class="needs-validation" novalidate>
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <input type="hidden" name="form" value="monthly">
+                        <div class="row g-2">
+                            <div class="col-12">
+                                <label for="m_amount" class="form-label">Expense amount (₹)</label>
+                                <input type="number" class="form-control {{ invalid(errors, 'amount') if which == 'monthly' }}" id="m_amount" name="amount" value="{{ form.get('amount') if which == 'monthly' else '' }}" step="0.01" min="0" inputmode="decimal" required>
+                                {% if which == 'monthly' %}{{ feedback(errors, 'amount') }}{% endif %}
+                            </div>
+                            <div class="col-7">
+                                <label for="month" class="form-label">Month</label>
+                                <select class="form-select {{ invalid(errors, 'month') if which == 'monthly' }}" id="month" name="month">
+                                    {% for n, name in months %}<option value="{{ n }}" {{ 'selected' if form.get('month') == n|string }}>{{ name }}</option>{% endfor %}
+                                </select>
+                                {% if which == 'monthly' %}{{ feedback(errors, 'month') }}{% endif %}
+                            </div>
+                            <div class="col-5">
+                                <label for="year" class="form-label">Year</label>
+                                <input type="number" class="form-control" id="year" name="year" value="{{ form.get('year') }}" min="2000" max="2100" required>
+                            </div>
+                            <div class="col-12">
+                                <label for="m_description" class="form-label">Description <span class="cw-optional">(optional)</span></label>
+                                <input type="text" class="form-control" id="m_description" name="description" value="{{ form.get('description') if which == 'monthly' else '' }}" maxlength="255">
+                            </div>
+                        </div>
+                        <div class="cw-form-actions"><button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Add monthly expense</button></div>
+                    </form>
+                    <p class="cw-panel-note mb-0">Weekly equivalent = monthly ÷ 4. A month takes either a monthly expense or weekly expenses, never both.</p>
+                </section>
+            </div>
+        </div>
+
+        <section class="cw-panel cw-panel-flush mt-3">
+            <div class="cw-panel-head cw-panel-head-pad"><h2>{{ label }} entered</h2>
+                <a class="cw-link small" href="{{ url_for('operating_expenses.history', charge=key) }}">Expense history</a></div>
+            {% if rows %}
+            <div class="table-responsive">
+                <table class="table cw-table align-middle mb-0">
+                    <thead><tr><th>Period</th><th>Type</th><th class="text-end">Amount</th><th class="text-end">Weekly</th><th class="text-end">Monthly</th><th>Description</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+                    <tbody>
+                        {% for r in rows %}
+                        <tr>
+                            <td>{{ r.period_text }}</td>
+                            <td>{{ 'Weekly' if r.period_type == 'WEEKLY' else 'Monthly' }}</td>
+                            <td class="text-end text-nowrap"><strong>{{ r.amount|money }}</strong></td>
+                            <td class="text-end text-nowrap">{{ r.weekly|money }}</td>
+                            <td class="text-end text-nowrap">{{ r.monthly|money }}</td>
+                            <td>{{ r.description or '—' }}<span class="cw-cell-sub">by {{ r.recorded_by_name or '—' }}</span></td>
+                            <td class="text-end"><a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('operating_expenses.edit', key=key, entry_id=r.id) }}"><i class="bi bi-pencil" aria-hidden="true"></i> Edit</a></td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="cw-empty cw-empty-sm"><i class="bi bi-receipt" aria-hidden="true"></i> Nothing entered yet: the default amount is used.</p>
+            {% endif %}
+        </section>
+    </div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

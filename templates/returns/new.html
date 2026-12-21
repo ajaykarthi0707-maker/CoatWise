@@ -2,45 +2,60 @@
 {% from "catalog/_macros.html" import page_head %}
 {% block title %}New return request{% endblock %}
 {% block content %}
-{{ page_head('New return or damage request', url_for('returns.index'), 'Returns', 'Choose the product from a delivered order and tell the seller what is wrong.') }}
+{{ page_head('New return or damage request', url_for('returns.index'), 'Returns', 'Select one or more products from your delivered orders, how many packs of each and why. All products go to the seller in one request.') }}
 
 <section class="cw-panel">
     {% if items %}
-    <form method="post" action="{{ url_for('returns.new') }}" enctype="multipart/form-data" class="cw-form">
+    <form method="post" action="{{ url_for('returns.new') }}" enctype="multipart/form-data" class="cw-form" data-return-form>
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% if errors.get('items') %}<div class="alert alert-danger py-2" role="alert">{{ errors['items'] }}</div>{% endif %}
+        <p class="cw-panel-note">Products from one seller per request. You can return the rest of a product later, up to the packs still available.{% if dealer_form %} Figures are per product and bucket size: can return = purchased &minus; previously returned &minus; sold &minus; pending returns. Packs in a pending return are held out of your stock until the manufacturer receives them or the request is rejected or cancelled.{% endif %}</p>
+        <div class="table-responsive">
+            <table class="table cw-table align-middle cw-return-table{{ ' cw-return-dealer' if dealer_form }}">
+                <thead><tr><th scope="col"><span class="visually-hidden">Select</span></th><th class="cw-col-product">Product</th>{% if not dealer_form %}<th>Order</th>{% endif %}{% if dealer_form %}<th class="text-end cw-col-fig">Total purchased</th><th class="text-end cw-col-fig">Prev. returned</th><th class="text-end cw-col-fig">Total sold</th><th class="text-end cw-col-fig">Current stock</th><th class="text-end cw-col-fig">Pending returns</th>{% else %}<th class="text-end cw-col-num">Bought / already returned</th>{% endif %}<th class="text-end cw-col-num">Can return</th><th class="cw-col-qty">Packs to return</th><th class="cw-col-type">Type</th><th class="cw-col-reason">Reason <span class="cw-optional">(if different)</span></th></tr></thead>
+                <tbody>
+                    {% for i in items %}
+                    {% set key = i.item_id|string %}
+                    {% set picked = key in selected %}
+                    <tr>
+                        <td><input class="form-check-input" type="checkbox" name="items" value="{{ i.item_id }}" id="pick_{{ key }}" {{ 'checked' if picked and i.open }} {{ 'disabled' if not i.open }} aria-label="Return {{ i.product_name }} {{ i.pack_size }} from order {{ i.order_number }}"></td>
+                        <td><label for="pick_{{ key }}">{{ i.product_name }} <span class="cw-cell-sub cw-mono">{{ i.product_code }}</span> {{ i.pack_size }}{% if dealer_form %}{% for o in i.orders %}<span class="cw-cell-sub cw-mono text-nowrap">{{ o }}</span>{% endfor %}{% endif %}</label></td>
+                        {% if dealer_form %}{# order shown under the product to keep the figures in view #}{% else %}<td class="cw-mono text-nowrap">{{ i.order_number }}<span class="cw-cell-sub">{{ i.supplier_name }}</span></td>{% endif %}
+                        {% if dealer_form %}
+                        <td class="text-end cw-col-fig">{{ i.stock.purchased }}</td>
+                        <td class="text-end cw-col-fig">{{ i.stock.returned }}</td>
+                        <td class="text-end cw-col-fig">{{ i.stock.sold }}</td>
+                        <td class="text-end cw-col-fig">{{ i.stock.in_stock }}</td>
+                        <td class="text-end cw-col-fig">{{ i.stock.pending }}</td>
+                        {% else %}
+                        <td class="text-end text-nowrap">{{ i.quantity }} <span class="cw-cell-sub d-inline">/ {{ i.claimed }}</span></td>
+                        {% endif %}
+                        <td class="text-end"><strong>{{ i.open }}</strong>{% if i.stock and i.stock.inconsistent %}<span class="cw-cell-sub text-danger text-nowrap" title="The purchase, sale and return records do not add up to the stock on hand. Ask the administrator to check this product."><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i> Check stock</span>{% endif %}</td>
+                        <td>
+                            <input type="number" class="form-control form-control-sm cw-return-qty {{ 'is-invalid' if errors.get('quantity_' ~ key) }}" name="quantity_{{ key }}" min="1" max="{{ i.open }}" step="1" value="{{ form.get('quantity_' ~ key, '1') }}" aria-label="Packs of {{ i.product_name }} {{ i.pack_size }} to return">
+                            {% if errors.get('quantity_' ~ key) %}<div class="invalid-feedback">{{ errors['quantity_' ~ key] }}</div>{% endif %}
+                        </td>
+                        <td>
+                            <select class="form-select form-select-sm cw-return-type" name="type_{{ key }}" aria-label="Request type for {{ i.product_name }} {{ i.pack_size }}">
+                                {% for t, label in types.items() %}<option value="{{ t }}" {{ 'selected' if form.get('type_' ~ key, 'RETURN') == t }}>{{ 'Damaged' if t == 'DAMAGE' else label }}</option>{% endfor %}
+                            </select>
+                        </td>
+                        <td>
+                            <input type="text" class="form-control form-control-sm cw-return-reason {{ 'is-invalid' if errors.get('reason_' ~ key) }}" name="reason_{{ key }}" maxlength="500" value="{{ form.get('reason_' ~ key, '') }}" placeholder="Optional" aria-label="Reason for {{ i.product_name }} {{ i.pack_size }}">
+                            {% if errors.get('reason_' ~ key) %}<div class="invalid-feedback">{{ errors['reason_' ~ key] }}</div>{% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
         <div class="row g-3">
             <div class="col-12">
-                <label for="item_id" class="form-label">Order and product</label>
-                <select class="form-select {{ 'is-invalid' if errors.get('item_id') }}" id="item_id" name="item_id" required>
-                    <option value="">Choose a product from a delivered order</option>
-                    {% for i in items %}
-                    <option value="{{ i.item_id }}" {{ 'selected' if form.get('item_id')|string == i.item_id|string }}>{{ i.order_number }} · {{ i.product_name }} ({{ i.product_code }}) {{ i.pack_size }} · up to {{ i.open }} pack(s) · {{ i.supplier_name }}</option>
-                    {% endfor %}
-                </select>
-                {% if errors.get('item_id') %}<div class="invalid-feedback">{{ errors.item_id }}</div>{% endif %}
-            </div>
-            <div class="col-md-6">
-                <span class="form-label d-block">Request type</span>
-                {% for key, label in types.items() %}
-                <div class="form-check form-check-inline">
-                    <input class="form-check-input" type="radio" name="request_type" id="type_{{ key }}" value="{{ key }}" {{ 'checked' if form.get('request_type', 'RETURN') == key }} required>
-                    <label class="form-check-label" for="type_{{ key }}">{{ label }}</label>
-                </div>
-                {% endfor %}
-                {% if errors.get('request_type') %}<div class="text-danger small">{{ errors.request_type }}</div>{% endif %}
-            </div>
-            <div class="col-md-6">
-                <label for="quantity" class="form-label">Number of packs</label>
-                <input type="number" class="form-control {{ 'is-invalid' if errors.get('quantity') }}" id="quantity" name="quantity" min="1" step="1" required value="{{ form.get('quantity', '1') }}">
-                {% if errors.get('quantity') %}<div class="invalid-feedback">{{ errors.quantity }}</div>{% endif %}
+                <label for="reason" class="form-label">Reason <span class="cw-optional">(for every product without its own reason)</span></label>
+                <textarea class="form-control" id="reason" name="reason" rows="2" maxlength="500">{{ form.get('reason', '') }}</textarea>
             </div>
             <div class="col-12">
-                <label for="reason" class="form-label">Reason</label>
-                <textarea class="form-control {{ 'is-invalid' if errors.get('reason') }}" id="reason" name="reason" rows="3" maxlength="500" required>{{ form.get('reason', '') }}</textarea>
-                {% if errors.get('reason') %}<div class="invalid-feedback">{{ errors.reason }}</div>{% endif %}
-            </div>
-            <div class="col-12">
-                <label for="image" class="form-label">Photo of the product <span class="cw-optional">(optional, JPEG, PNG or WebP, up to 900 KB)</span></label>
+                <label for="image" class="form-label">Photo of the products <span class="cw-optional">(optional, JPEG, PNG or WebP, up to 900 KB)</span></label>
                 <input type="file" class="form-control {{ 'is-invalid' if errors.get('image') }}" id="image" name="image" accept="image/jpeg,image/png,image/webp">
                 {% if errors.get('image') %}<div class="invalid-feedback">{{ errors.image }}</div>{% endif %}
             </div>
@@ -55,3 +70,4 @@
     {% endif %}
 </section>
 {% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/returns.js') }}"></script>{% endblock %}
