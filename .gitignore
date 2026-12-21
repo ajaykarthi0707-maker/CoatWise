@@ -9,10 +9,10 @@ logs/
 uploads/
 
 # --- Local environment secrets (.env.example stays tracked) ---
-.env.local
-.env.*.local
-.env.development
-.env.production
+.env.*
+!.env.example
+*.pem
+*.key
 
 # --- Python caches and tools ---
 *.pyo
@@ -47,3 +47,12 @@ playwright-report/
 
 # --- Saved local folder listing (not part of the software) ---
 folder_structure.txt
+
+# --- Database files, dumps and archives (the schema stays tracked) ---
+*.sql
+!database/schema.sql
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+*.zip
