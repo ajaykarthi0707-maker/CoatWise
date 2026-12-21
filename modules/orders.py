@@ -19,8 +19,9 @@ Stock rules:
   ``quantity_available`` is the free stock and ``quantity_reserved`` the
   committed stock, so on hand = available + reserved.
 * Accepting reserves every line in one transaction (all lines or none), oldest
-  stock first. A batch that FAILED quality control, or whose passport was
-  revoked, is never offered or reserved.
+  stock first. Only stock of a batch whose quality test PASSED is offered or
+  reserved (never an untested or failed batch, nor one whose passport was
+  revoked), and dispatch and delivery check the quality approval again.
 * Rejecting or cancelling releases what was reserved.
 * Dispatching deducts the reserved packs (reserved -> dispatched) exactly once:
   every allocation moves from RESERVED to DISPATCHED under a row lock, and a
@@ -399,10 +400,13 @@ def place_order(buyer, data):
                     "pack you chose.", field="items")
             offer = offer[0]
             if item["quantity"] > offer["free"]:
+                note = (distributor_stock.held_for_return_note(
+                    supplier["id"], item["product_id"], item["pack_size"], offer["free"])
+                    if order_type != DISTRIBUTOR_PURCHASE else None)
                 raise CatalogError(
                     f"Only {offer['free']} pack(s) of {offer['product_name']} "
-                    f"{offer['pack_size']} are available; you ordered {item['quantity']}.",
-                    field="items")
+                    f"{offer['pack_size']} are available; you ordered {item['quantity']}."
+                    + (f" {note}" if note else ""), field="items")
             line_total = (offer["price"] * item["quantity"]).quantize(PRICE_PLACES)
             total += line_total
             lines.append((number, offer, item["quantity"], line_total))
@@ -523,15 +527,20 @@ def _reserve_line(order, item, user_id):
                                               item["pack_size"])
     free = sum(s["quantity_available"] for s in sources)
     if free < item["quantity"]:
+        note = (distributor_stock.held_for_return_note(
+            order["supplier_id"], item["product_id"], item["pack_size"], free)
+            if order["order_type"] != DISTRIBUTOR_PURCHASE else None)
         raise CatalogError(
             f"Not enough free stock of {item['product_name']} {item['pack_size']}: "
-            f"{free} pack(s) free, {item['quantity']} ordered. Nothing was reserved.",
-            field="stock")
-    remaining = item["quantity"]
+            f"{free} pack(s) free, {item['quantity']} ordered. Nothing was reserved."
+            + (f" {note}" if note else ""), field="stock")
+    remaining, cost = item["quantity"], Decimal("0")
     for source in sources:
         take = min(remaining, source["quantity_available"])
         if take <= 0:
             continue
+        if order["order_type"] != DISTRIBUTOR_PURCHASE:
+            cost += Decimal(source["purchase_price"]) * take
         if order["order_type"] == DISTRIBUTOR_PURCHASE:
             inventory.reserve_finished_goods(order["supplier_id"], user_id, source["id"], take,
                                              reason)
@@ -545,6 +554,10 @@ def _reserve_line(order, item, user_id):
         remaining -= take
         if remaining == 0:
             break
+    if order["order_type"] != DISTRIBUTOR_PURCHASE:
+        # The dealer's purchase cost of these packs, for its profit figures.
+        execute("UPDATE order_items SET purchase_cost = %s WHERE id = %s",
+                (cost.quantize(PRICE_PLACES, rounding=ROUND_HALF_UP), item["id"]))
 
 
 def accept_order(supplier_id, user_id, order_id):
@@ -736,6 +749,22 @@ def _lock_dispatch(order_id):
     return query_one("SELECT * FROM dispatches WHERE order_id = %s FOR UPDATE", (order_id,))
 
 
+def _require_quality_approved(order, allocation_status, action):
+    """Refuse to ``action`` stock of a batch that has not PASSED quality testing."""
+    rows = query_all(
+        "SELECT DISTINCT b.batch_code FROM order_allocations a "
+        "LEFT JOIN finished_goods_inventory g ON g.id = a.finished_good_id "
+        "LEFT JOIN distributor_stock s ON s.id = a.distributor_stock_id "
+        "JOIN production_batches b ON b.id = COALESCE(g.batch_id, s.batch_id) "
+        "WHERE a.order_id = %s AND a.status = %s AND NOT EXISTS (SELECT 1 FROM quality_tests qt "
+        "WHERE qt.batch_id = b.id AND qt.status = 'PASSED')", (order["id"], allocation_status))
+    if rows:
+        raise CatalogError(
+            f"This order cannot be {action}: batch "
+            f"{', '.join(r['batch_code'] for r in rows)} has not passed quality testing. "
+            "Only quality-approved paint can reach dealers and customers.")
+
+
 def _ship(order, user_id):
     """Deduct every reserved pack of the order (reserved -> dispatched), once."""
     reason = f"Order {order['order_number']} dispatched"
@@ -751,6 +780,7 @@ def _ship(order, user_id):
         "JOIN production_batches b ON b.id = COALESCE(g.batch_id, s.batch_id) "
         "WHERE a.order_id = %s AND a.status = 'RESERVED' AND b.expiry_date < CURDATE()",
         (order["id"],))
+    _require_quality_approved(order, "RESERVED", "dispatched")
     if expired:
         raise CatalogError("Expired stock cannot be dispatched: batch "
                            f"{', '.join(r['batch_code'] for r in expired)} has passed its "
@@ -810,6 +840,7 @@ def _advance(order, dispatch, target, user_id, data):
         elif step == IN_TRANSIT and details["tracking_number"]:
             note = f"Tracking number {details['tracking_number']}"
         elif step == DELIVERED:
+            _require_quality_approved(order, "DISPATCHED", "delivered")
             _deliver(order, user_id)
         extra = ", delivered_at = NOW()" if step == DELIVERED else ""
         _set_status(order, ORDER_STATUS_FOR_DISPATCH[step], user_id, note, extra)

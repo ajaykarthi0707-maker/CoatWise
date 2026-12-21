@@ -5,12 +5,21 @@ Cost of a production batch:
   raw material cost  = sum over ingredients of
                        actual quantity consumed x purchase price per unit
                        (the price of the material when its stock was deducted)
-  total cost         = raw material cost + labour + electricity
-                       + machinery/operational + packaging + other expenses
-  cost per unit      = total cost / actual quantity produced
-  cost per pack      = cost per unit x pack size (in the batch unit)
+  bucket cost        = sum over packing lines of
+                       empty buckets used x the bucket's price saved at packing
+  total cost         = raw material cost + bucket cost + labour + electricity
+                       + water (+ machinery, packaging and other on older batches)
+  paint cost         = total cost - bucket cost
+  cost per unit      = total cost / actual quantity produced (average)
+  cost per pack      = paint cost per unit x pack size + that pack's bucket
 
-Operational expenses are entered by the manufacturer per batch. Before a batch
+The raw material and bucket costs are calculated. No expense is entered per
+batch any more: labour, electricity and water charges are managed in
+Manufacturer -> Operating Expenses (modules/operating_expenses) and charged in
+the Profit & Loss. Batches that already have expenses (labour, electricity,
+water, machinery, packaging, other) keep them, shown read-only. A batch with a
+packaging expense already paid for its buckets, so its buckets are not counted
+a second time. Before a batch
 is completed its raw material cost is an *estimate* (planned quantity x current
 price). Completed and cancelled batches keep their figures in
 ``production_costs`` as history; adding or removing an expense afterwards
@@ -34,18 +43,23 @@ from modules.role_management import ROLE_MANUFACTURER, role_required
 
 costs_bp = Blueprint("costs", __name__, url_prefix="/manufacturer/costs")
 
+# Expense types batches may already have: shown (and counted) where a batch
+# has them. None can be entered per batch any more.
 EXPENSE_CATEGORIES = (
-    ("LABOUR", "Labour"),
-    ("ELECTRICITY", "Electricity"),
+    ("LABOUR", "Labour charges"),
+    ("ELECTRICITY", "Electricity charges"),
+    ("WATER", "Water charges"),
     ("MACHINERY", "Machinery / operational"),
     ("PACKAGING", "Packaging"),
     ("OTHER", "Other production expenses"),
 )
+ENTRY_CATEGORIES = ()
 EXPENSE_LABELS = dict(EXPENSE_CATEGORIES)
 # expense category -> production_costs column
 COST_COLUMNS = {
     "LABOUR": "labour_cost",
     "ELECTRICITY": "electricity_cost",
+    "WATER": "water_cost",
     "MACHINERY": "machinery_cost",
     "PACKAGING": "packaging_cost",
     "OTHER": "other_cost",
@@ -79,9 +93,10 @@ def parse_date(value):
 def validate_expense(source):
     v = Validator(source)
     category = v.raw("category").upper()
-    if category not in EXPENSE_LABELS:
-        v.error("category", "Choose an expense type: labour, electricity, machinery, "
-                            "packaging or other.")
+    if category not in dict(ENTRY_CATEGORIES):
+        v.error("category", "Expenses are no longer entered per batch: labour, electricity "
+                            "and water charges are managed in Operating Expenses. Raw "
+                            "material and bucket costs are calculated automatically.")
     v.data["category"] = category
     v.text("description", "Description", 255, required=False)
     v.price("amount", "Amount", positive=True)
@@ -199,18 +214,30 @@ def breakdown(manufacturer_id, batch_id):
         "WHERE batch_id = %s GROUP BY category", (batch_id,),
     ):
         by_category[row["category"]] = money(row["total"])
-    total = money(raw_material + sum(by_category.values(), ZERO))
+    buckets = bucket_lines(batch_id)
+    # A packaging expense on an older batch already paid for its buckets.
+    buckets_in_expense = by_category["PACKAGING"] > 0
+    bucket_cost = ZERO if buckets_in_expense else money(sum((b["cost"] for b in buckets), ZERO))
+    paint_cost = money(raw_material + sum(by_category.values(), ZERO))
+    total = money(paint_cost + bucket_cost)
 
     estimate = batch["status"] not in FINAL_STATUSES
     quantity = batch["planned_quantity"] if estimate else (batch["actual_quantity"] or ZERO)
     per_unit = (Decimal(total) / Decimal(quantity)).quantize(UNIT_COST, ROUND_HALF_UP) if quantity else None
+    paint_per_unit = (Decimal(paint_cost) / Decimal(quantity)) if quantity else None
     packs = query_all(
-        "SELECT pack_size, pack_quantity, pack_unit, quantity_produced FROM finished_goods_inventory "
-        "WHERE batch_id = %s ORDER BY pack_unit, pack_quantity", (batch_id,),
+        "SELECT id, pack_size, pack_quantity, pack_unit, quantity_produced "
+        "FROM finished_goods_inventory WHERE batch_id = %s ORDER BY pack_unit, pack_quantity",
+        (batch_id,),
     )
+    bucket_price = {b["finished_good_id"]: b for b in buckets}
     for pack in packs:
         size_in_batch_unit = convert(pack["pack_quantity"], pack["pack_unit"], batch["unit"])
-        pack["cost_per_pack"] = money(per_unit * size_in_batch_unit) if per_unit is not None else None
+        line = bucket_price.get(pack["id"])
+        pack["bucket_cost"] = (line["unit_cost"] if line and not buckets_in_expense else ZERO)
+        pack["cost_per_pack"] = (money(paint_per_unit * size_in_batch_unit + pack["bucket_cost"])
+                                 if paint_per_unit is not None else None)
+    shown = [(code, label) for code, label in EXPENSE_CATEGORIES if by_category[code] > 0]
     return {
         "batch": batch,
         "lines": lines,
@@ -219,15 +246,37 @@ def breakdown(manufacturer_id, batch_id):
         "raw_material_cost": raw_material,
         "expenses": by_category,
         "expense_rows": expenses(batch_id),
-        "components": [("Raw materials", raw_material)] + [
-            (label, by_category[code]) for code, label in EXPENSE_CATEGORIES
+        "components": [("Raw materials", raw_material), ("Empty buckets", bucket_cost)] + [
+            (label, by_category[code]) for code, label in shown
         ],
+        "buckets": buckets,
+        "bucket_cost": bucket_cost,
+        "buckets_in_expense": buckets_in_expense and bool(buckets),
+        "paint_cost": paint_cost,
         "total_cost": total,
         "quantity": quantity,
         "unit": batch["unit"],
         "cost_per_unit": per_unit,
+        "paint_cost_per_unit": (money(paint_per_unit) if paint_per_unit is not None else None),
         "packs": packs,
     }
+
+
+def bucket_lines(batch_id):
+    """Empty buckets used to pack a batch, one row per packed lot, at the price
+    saved when they were packed."""
+    rows = query_all(
+        "SELECT pi.finished_good_id, pi.bucket_litres, SUM(pi.buckets) AS buckets, "
+        "SUM(pi.buckets * COALESCE(pi.bucket_unit_cost, 0)) AS cost "
+        "FROM packaging_run_items pi JOIN packaging_runs r ON r.id = pi.run_id "
+        "WHERE r.batch_id = %s GROUP BY pi.finished_good_id, pi.bucket_litres "
+        "ORDER BY pi.bucket_litres", (batch_id,),
+    )
+    for row in rows:
+        row["buckets"] = int(row["buckets"])
+        row["cost"] = money(row["cost"])
+        row["unit_cost"] = money(row["cost"] / row["buckets"]) if row["buckets"] else ZERO
+    return rows
 
 
 def save_cost_record(manufacturer_id, batch_id):
@@ -237,23 +286,26 @@ def save_cost_record(manufacturer_id, batch_id):
     e = sheet["expenses"]
     execute(
         "INSERT INTO production_costs (batch_id, manufacturer_id, raw_material_cost, labour_cost, "
-        "electricity_cost, machinery_cost, packaging_cost, other_cost, total_cost, quantity, unit, "
-        "cost_per_unit) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+        "electricity_cost, machinery_cost, packaging_cost, other_cost, water_cost, bucket_cost, "
+        "total_cost, quantity, unit, cost_per_unit) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
         "ON DUPLICATE KEY UPDATE raw_material_cost = VALUES(raw_material_cost), "
         "labour_cost = VALUES(labour_cost), electricity_cost = VALUES(electricity_cost), "
         "machinery_cost = VALUES(machinery_cost), packaging_cost = VALUES(packaging_cost), "
-        "other_cost = VALUES(other_cost), total_cost = VALUES(total_cost), "
+        "other_cost = VALUES(other_cost), water_cost = VALUES(water_cost), "
+        "bucket_cost = VALUES(bucket_cost), total_cost = VALUES(total_cost), "
         "quantity = VALUES(quantity), unit = VALUES(unit), cost_per_unit = VALUES(cost_per_unit), "
         "calculated_at = CURRENT_TIMESTAMP",
         (batch_id, manufacturer_id, sheet["raw_material_cost"], e["LABOUR"], e["ELECTRICITY"],
-         e["MACHINERY"], e["PACKAGING"], e["OTHER"], sheet["total_cost"], sheet["quantity"],
+         e["MACHINERY"], e["PACKAGING"], e["OTHER"], e["WATER"], sheet["bucket_cost"],
+         sheet["total_cost"], sheet["quantity"],
          sheet["unit"], sheet["cost_per_unit"]),
     )
 
 
 # --- Reports ------------------------------------------------------------------------
-COST_FIELDS = ("raw_material_cost", "labour_cost", "electricity_cost", "machinery_cost",
-               "packaging_cost", "other_cost", "total_cost")
+COST_FIELDS = ("raw_material_cost", "bucket_cost", "labour_cost", "electricity_cost",
+               "water_cost", "machinery_cost", "packaging_cost", "other_cost", "total_cost")
 
 
 def batch_costs(manufacturer_id, q="", status="", product_id=None, date_from=None, date_to=None):
@@ -262,7 +314,8 @@ def batch_costs(manufacturer_id, q="", status="", product_id=None, date_from=Non
         "SELECT b.id, b.batch_code, b.status, b.planned_quantity, b.actual_quantity, b.unit, "
         "b.completed_at, b.cancelled_at, b.created_at, p.product_name, p.product_code, "
         "c.raw_material_cost, c.labour_cost, c.electricity_cost, c.machinery_cost, "
-        "c.packaging_cost, c.other_cost, c.total_cost, c.cost_per_unit, "
+        "c.packaging_cost, c.other_cost, c.water_cost, c.bucket_cost, c.total_cost, "
+        "c.cost_per_unit, "
         "(SELECT COALESCE(SUM(e.amount), 0) FROM production_expenses e WHERE e.batch_id = b.id) "
         "AS expenses_entered "
         "FROM production_batches b JOIN products p ON p.id = b.product_id "
@@ -345,8 +398,10 @@ def report(manufacturer_id, date_from=None, date_to=None):
     )
     return {
         "totals": totals,
-        "components": [("Raw materials", totals["raw_material_cost"])] + [
+        "components": [("Raw materials", totals["raw_material_cost"]),
+                       ("Empty buckets", totals["bucket_cost"])] + [
             (label, totals[COST_COLUMNS[code]]) for code, label in EXPENSE_CATEGORIES
+            if totals[COST_COLUMNS[code]] > 0
         ],
         "monthly": monthly,
         "by_product": by_product,
@@ -398,28 +453,15 @@ def index():
     )
 
 
-@costs_bp.route("/batches/<int:batch_id>", methods=["GET", "POST"])
+@costs_bp.route("/batches/<int:batch_id>")
 @role_required(ROLE_MANUFACTURER)
 def batch(batch_id):
-    mine = owner_id()
-    sheet = breakdown(mine, batch_id)
+    """A batch's cost sheet: raw material and bucket costs (read-only). Labour,
+    electricity and water are entered in Operating Expenses."""
+    sheet = breakdown(owner_id(), batch_id)
     if sheet is None:
         abort(404)
-    form, errors = {"category": "LABOUR"}, {}
-    if request.method == "POST":
-        form = request.form.to_dict()
-        v = validate_expense(request.form)
-        errors = v.errors
-        if not errors:
-            add_expense(mine, mine, batch_id, v.data)
-            flash(f"{EXPENSE_LABELS[v.data['category']]} expense of ₹{v.data['amount']:,.2f} "
-                  "has been recorded.", "success")
-            return redirect(url_for("costs.batch", batch_id=batch_id))
-        flash("Please correct the highlighted fields and try again.", "danger")
-    return render_template(
-        "costs/batch.html", sheet=sheet, form=form, errors=errors,
-        categories=EXPENSE_CATEGORIES,
-    ), (400 if errors else 200)
+    return render_template("costs/batch.html", sheet=sheet)
 
 
 @costs_bp.route("/expenses/<int:expense_id>/delete", methods=["POST"])

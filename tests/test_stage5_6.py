@@ -8,8 +8,9 @@ import re
 from decimal import Decimal
 
 from tests.test_phase3 import maker  # noqa: F401  (fixture)
-from tests.test_phase4 import new_batch, q1, qall, run_batch, setup_recipe, start, stock
-from tests.test_phase5 import GOOD, completed_batch, standard_parameters, start_test, submit
+from tests.test_phase4 import (approve_quality, new_batch, pack_in_buckets, q1, qall, run_batch,
+                               setup_recipe, start, stock, stock_buckets)
+from tests.test_phase5 import GOOD, completed_batch, pack, standard_parameters, start_test, submit
 from tests.test_phase6 import (  # noqa: F401  (distributor and dealer are fixtures)
     TRANSPORT,
     act,
@@ -110,8 +111,7 @@ def test_start_and_complete_through_the_pages_update_stock_once(app, client, mak
     lines = qall(app, "SELECT raw_material_id, planned_quantity FROM production_consumption "
                       "WHERE batch_id = %s", (batch["id"],))
     form = {f"actual_{l['raw_material_id']}": str(l["planned_quantity"]) for l in lines}
-    form.update(action="complete", pack_size=["20 L", "10 L", "4 L", "1 L"],
-                pack_count=["4", "2", "0", "0"], note="Filled on line 2")
+    form.update(action="complete", produced_quantity="100", note="Filled on line 2")
     assert client.post(f"/manufacturer/production/{batch['id']}/consumption",
                        data=form).status_code == 302
     done = batch_row(app, batch["id"])
@@ -121,6 +121,13 @@ def test_start_and_complete_through_the_pages_update_stock_once(app, client, mak
     used = {l["raw_material_id"]: Decimal(l["planned_quantity"]) for l in lines}
     for key, material in materials.items():
         assert Decimal(stock(app, material)) == Decimal(before[key]) - used[material["id"]]
+    # Nothing is saleable until quality approval; then the paint is packed.
+    assert q1(app, "SELECT COUNT(*) AS n FROM finished_goods_inventory WHERE batch_id = %s",
+              (batch["id"],))["n"] == 0
+    approve_quality(client, batch["id"])
+    stock_buckets(client)
+    pack_in_buckets(client, batch["id"], [{"pack_size": "20 L", "packs": 4},
+                                          {"pack_size": "10 L", "packs": 2}])
     # Finished paint stock increased.
     assert lot(app, batch["id"], "20 L")["quantity_available"] == 4
     assert lot(app, batch["id"], "10 L")["quantity_available"] == 2
@@ -184,6 +191,9 @@ def test_qr_paint_passport_from_the_batch_page(app, client, maker):
     assert "Continue quality approval" in page(client, url)
     submit(client, test, params, GOOD)
     html = page(client, url)
+    assert "Pack this batch" in html and "Generate QR code" not in html  # packed first
+    pack(client, batch)
+    html = page(client, url)
     assert "Generate QR code" in html and "Quality approved" in html
 
     response = client.post("/manufacturer/passports/issue", data={"batch_id": batch["id"]})
@@ -214,10 +224,14 @@ def test_qr_paint_passport_from_the_batch_page(app, client, maker):
 def test_each_completed_batch_gets_its_own_qr_code(app, client, maker):
     params = standard_parameters(client)
     product, formulation, first = completed_batch(client)
-    second = run_batch(client, product, formulation, 10, [{"pack_size": "10 L", "packs": 1}])
+    second = run_batch(client, product, formulation, 10, [{"pack_size": "10 L", "packs": 1}],
+                       pack=False)
     codes = []
-    for batch in (first, second):
+    stock_buckets(client)
+    for batch, packs in ((first, [{"pack_size": "20 L", "packs": 5}]),
+                         (second, [{"pack_size": "10 L", "packs": 1}])):
         submit(client, start_test(client, batch), params, GOOD)
+        pack_in_buckets(client, batch["id"], packs)
         client.post("/manufacturer/passports/issue", data={"batch_id": batch["id"]})
         codes.append(q1(app, "SELECT passport_code, verify_token FROM digital_product_passports "
                              "WHERE batch_id = %s", (batch["id"],)))

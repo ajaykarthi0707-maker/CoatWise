@@ -4,7 +4,8 @@
 {% block title %}Returns{% endblock %}
 {% block content %}
 {% call page_head('Returns and damage requests', url_for('dashboards.my_dashboard'), 'Dashboard',
-                  'Ask the seller to take back unwanted or damaged packs of a delivered order. Stock changes only when the seller has received and checked them.') %}
+                  'Ask the seller to take back unwanted or damaged packs of a delivered order. The seller receives and inspects them; only sellable packs go back into stock, then the refund is paid.') %}
+    <a class="btn btn-sm cw-btn-action" href="{{ url_for('refunds.index') }}"><i class="bi bi-cash-coin" aria-hidden="true"></i> Refunds</a>
     {% if can_request %}<a class="btn btn-sm cw-btn-primary" href="{{ url_for('returns.new') }}"><i class="bi bi-plus-lg" aria-hidden="true"></i> New request</a>{% endif %}
 {% endcall %}
 
@@ -15,22 +16,22 @@
 
 {% for s in sections %}
 <section class="cw-panel cw-panel-flush">
-    <div class="cw-panel-head cw-panel-head-pad"><h2>{{ s.title }}</h2><span class="cw-panel-hint">{{ s.rows|length }} request{{ 's' if s.rows|length != 1 }}</span></div>
-    {% if s.rows %}
+    <div class="cw-panel-head cw-panel-head-pad"><h2>{{ s.title }}</h2><span class="cw-panel-hint">{{ s.groups|length }} request{{ 's' if s.groups|length != 1 }}</span></div>
+    {% if s.groups %}
     <div class="table-responsive">
         <table class="table cw-table align-middle mb-0">
-            <thead><tr><th>Request</th><th>Order</th><th>Product</th><th>Type</th><th class="text-end">Packs</th><th>{{ 'From' if s.incoming else 'Seller' }}</th><th>Date</th><th>Status</th></tr></thead>
+            <thead><tr><th>Request</th><th>Order</th><th>Products</th><th>Type</th><th class="text-end">Packs</th><th>{{ 'From' if s.incoming else 'Seller' }}</th><th>Date</th><th>Status</th></tr></thead>
             <tbody>
-                {% for r in s.rows %}
+                {% for g in s.groups %}
                 <tr>
-                    <td><a class="cw-link cw-mono" href="{{ url_for('returns.detail', number=r.request_number) }}">{{ r.request_number }}</a></td>
-                    <td class="cw-mono">{{ r.order_number }}</td>
-                    <td>{{ r.product_name }} <span class="cw-cell-sub">{{ r.pack_size }}</span></td>
-                    <td>{{ types[r.request_type] }}</td>
-                    <td class="text-end">{{ r.quantity }}</td>
-                    <td>{{ r.requester_name if s.incoming else r.supplier_name }}</td>
-                    <td class="text-nowrap">{{ r.created_at.strftime('%d %b %Y') }}</td>
-                    <td>{{ return_status(r.status, labels) }}</td>
+                    <td><a class="cw-link cw-mono" href="{{ url_for('returns.detail', number=g.number) }}">{{ g.number }}</a></td>
+                    <td class="cw-mono">{{ g.orders|join(', ') }}</td>
+                    <td>{% for r in g.lines %}<div>{{ r.product_name }} <span class="cw-cell-sub">{{ r.pack_size }} · {{ r.quantity }} pack{{ 's' if r.quantity != 1 }}</span></div>{% endfor %}</td>
+                    <td>{% for t in g.types %}{{ types[t] }}{{ ', ' if not loop.last }}{% endfor %}</td>
+                    <td class="text-end">{{ g.packs }}</td>
+                    <td>{{ g.requester_name if s.incoming else g.supplier_name }}</td>
+                    <td class="text-nowrap">{{ g.created_at.strftime('%d %b %Y') }}</td>
+                    <td>{{ return_status(g.status, labels) }}</td>
                 </tr>
                 {% endfor %}
             </tbody>

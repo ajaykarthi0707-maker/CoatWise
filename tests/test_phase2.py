@@ -32,7 +32,9 @@ MANUFACTURER_MODULES = {
     "/manufacturer/production": "Production",
     "/manufacturer/inventory/raw-materials": "Inventory",  # /manufacturer/inventory opens it
     "/manufacturer/costs": "Costs",
-    "/manufacturer/quality-control": "Quality Approval",
+    "/manufacturer/quality-control": "Quality Control",
+    "/manufacturer/operating-expenses/labour": "Operating Expenses",
+    "/manufacturer/operating-expenses/history": "Expense History",
     "/manufacturer/passports": "QR Paint Passport",
     "/manufacturer/orders": "Orders &amp; Dispatch",
     "/manufacturer/dispatches": "Dispatches",
@@ -65,15 +67,19 @@ DASHBOARD_MODULES = {
     "MANUFACTURER": {
         "Raw Materials": "/manufacturer/raw-materials",
         "Formulations": "/manufacturer/formulations",
-        "Production": "/manufacturer/production",
+        "Production &amp; Cost": "/manufacturer/production",
+        "Quality Control": "/manufacturer/quality-control",
         "Packaging": "/manufacturer/packaging",
         "Inventory": "/manufacturer/inventory",
         "QR Paint Passport": "/manufacturer/passports",
         "Orders &amp; Dispatch": "/manufacturer/orders",
+        "Operating Expenses": "/manufacturer/operating-expenses/labour",
+        "Profit &amp; Loss": "/manufacturer/profit",
         "Reports": "/reports",
     },
     "DISTRIBUTOR": {
         "Available Stock": "/distributor/inventory",
+        "Inventory": "/distributor/stock-inventory",
         "Orders": "/distributor/orders",
         "Dispatches": "/distributor/deliveries",
         "Payments": "/payments",
@@ -211,11 +217,13 @@ def test_combined_modules_show_their_pages_as_sub_links(actions, client, role):
     combined = {
         "MANUFACTURER": {
             "/manufacturer/products": ("Formulations", ["Formulations", "Paint Products"]),
-            "/manufacturer/quality-control": ("QR Paint Passport",
-                                              ["Passports", "Quality Approval"]),
+            "/manufacturer/costs": ("Production &amp; Cost", ["Batches", "Production Costs"]),
             "/manufacturer/dispatches": ("Orders &amp; Dispatch",
-                                         ["Orders", "Dispatches", "Payments", "Dealer Receivables",
+                                         ["Orders", "Dispatches", "Dealer Receivables",
                                           "Returns"]),
+            "/manufacturer/operating-expenses/water": (
+                "Operating Expenses", ["Labour Charges", "Electricity Charges",
+                                       "Water Charges", "Expense History"]),
         },
     }.get(role, {})
     for path, (module, subs) in combined.items():

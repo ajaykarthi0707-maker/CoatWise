@@ -1,0 +1,82 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% from "dashboards/_macros.html" import stat_card %}
+{% block title %}Refunds{% endblock %}
+{% block content %}
+{% call page_head('Refund Management', url_for('returns.index'), 'Returns', 'Refunds for returned paint: the ones you pay and the ones paid to you. A refund is approved after the returned packs are received and inspected.') %}
+{% endcall %}
+<div class="alert alert-info py-2" role="note"><i class="bi bi-info-circle" aria-hidden="true"></i> Simulated refunds: no money moves through CoatWise. The seller records the Cash, UPI or bank transfer payment and confirms it.</div>
+
+<section class="cw-tiles" aria-label="Refund figures">
+    {{ stat_card('Total refunds', totals.total, 'cash-coin') }}
+    {{ stat_card('Pending refunds', totals.pending, 'hourglass-split', tone='pending' if totals.pending else '') }}
+    {{ stat_card('Completed refunds', totals.paid, 'check2-circle', tone='approved') }}
+    {{ stat_card('Failed refunds', totals.failed, 'exclamation-octagon', tone='rejected' if totals.failed else '') }}
+    {{ stat_card('Total refunded amount', totals.refunded|money, 'currency-rupee', note='Paid refunds only') }}
+</section>
+
+<form method="get" action="{{ url_for('refunds.index') }}" class="cw-panel cw-search" role="search">
+    <div class="cw-search-field">
+        <label for="q" class="form-label">Refund or order ID</label>
+        <div class="input-group cw-input">
+            <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+            <input type="search" class="form-control" id="q" name="q" value="{{ q }}" maxlength="60" placeholder="RFD-, order or return number">
+        </div>
+    </div>
+    <div class="cw-search-role">
+        <label for="party" class="form-label">Customer / dealer</label>
+        <select class="form-select" id="party" name="party">
+            <option value="">Everyone</option>
+            {% for p in parties %}<option value="{{ p.id }}" {{ 'selected' if party_id == p.id }}>{{ p.company_name }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="cw-search-role">
+        <label for="from" class="form-label">From</label>
+        <input type="date" class="form-control" id="from" name="from" value="{{ date_from.isoformat() if date_from }}">
+    </div>
+    <div class="cw-search-role">
+        <label for="to" class="form-label">To</label>
+        <input type="date" class="form-control" id="to" name="to" value="{{ date_to.isoformat() if date_to }}">
+    </div>
+    <div class="cw-search-role">
+        <label for="status" class="form-label">Refund status</label>
+        <select class="form-select" id="status" name="status">
+            <option value="">All</option>
+            {% for key, label in labels.items() %}<option value="{{ key }}" {{ 'selected' if status == key }}>{{ label }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="cw-search-buttons">
+        <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-search me-1" aria-hidden="true"></i>Search</button>
+        {% if q or status or party_id or date_from or date_to %}<a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('refunds.index') }}">Clear</a>{% endif %}
+    </div>
+</form>
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Refund history</h2><span class="cw-panel-hint">{{ rows|length }} refund{{ 's' if rows|length != 1 }}</span></div>
+    {% if rows %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Refund ID</th><th>Order / return</th><th>Product</th><th>Paid by / to</th><th class="text-end">Qty</th><th class="text-end">Original</th><th class="text-end">Refund</th><th>Method</th><th>Date</th><th>Status</th></tr></thead>
+            <tbody>
+                {% for f in rows %}
+                <tr>
+                    <td class="cw-mono text-nowrap"><a class="cw-link" href="{{ url_for('refunds.detail', number=f.refund_number) }}">{{ f.refund_number }}</a></td>
+                    <td class="cw-mono text-nowrap">{{ f.order_number }}<span class="cw-cell-sub">{{ f.request_number }}</span></td>
+                    <td>{{ f.product_name }} <span class="cw-cell-sub">{{ f.pack_size }}</span></td>
+                    <td>{% if f.payer_id == current_user.id %}To {{ f.recipient_company }}{% else %}From {{ f.payer_company }}{% endif %}</td>
+                    <td class="text-end">{{ f.quantity }}</td>
+                    <td class="text-end text-nowrap">{{ f.original_amount|money }}</td>
+                    <td class="text-end text-nowrap"><strong>{{ f.amount|money }}</strong></td>
+                    <td>{{ methods[f.method] if f.method else '—' }}</td>
+                    <td class="text-nowrap">{{ (f.refund_date or f.created_at).strftime('%d %b %Y') }}</td>
+                    <td><span class="cw-status cw-status-{{ {'PENDING': 'pending', 'PAID': 'approved', 'FAILED': 'rejected'}[f.status] }}">{{ labels[f.status] }}</span></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="cw-empty"><i class="bi bi-cash-coin" aria-hidden="true"></i> No refunds{{ ' match these filters' if q or status or party_id or date_from or date_to }}. A refund is approved from an inspected return request.</p>
+    {% endif %}
+</section>
+{% endblock %}

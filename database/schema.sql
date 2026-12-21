@@ -358,14 +358,15 @@ CREATE TABLE IF NOT EXISTS inventory_transactions (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ------------------------------------------------------------
---  production_expenses  (labour, electricity, machinery,
---  packaging and other costs entered for a batch)
+--  production_expenses  (labour, electricity and water charges
+--  entered for a batch; machinery, packaging and other are
+--  older types, kept for the records that use them)
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS production_expenses (
     id               INT UNSIGNED NOT NULL AUTO_INCREMENT,
     batch_id         INT UNSIGNED NOT NULL,
     manufacturer_id  INT UNSIGNED NOT NULL,
-    category         ENUM('LABOUR', 'ELECTRICITY', 'MACHINERY', 'PACKAGING', 'OTHER') NOT NULL,
+    category         ENUM('LABOUR', 'ELECTRICITY', 'MACHINERY', 'PACKAGING', 'OTHER', 'WATER') NOT NULL,
     description      VARCHAR(255) NULL,
     amount           DECIMAL(12, 2) NOT NULL,
     expense_date     DATE NULL,
@@ -394,6 +395,8 @@ CREATE TABLE IF NOT EXISTS production_costs (
     machinery_cost     DECIMAL(14, 2) NOT NULL,
     packaging_cost     DECIMAL(14, 2) NOT NULL,
     other_cost         DECIMAL(14, 2) NOT NULL,
+    water_cost         DECIMAL(14, 2) NOT NULL DEFAULT 0,
+    bucket_cost        DECIMAL(14, 2) NOT NULL DEFAULT 0,
     total_cost         DECIMAL(14, 2) NOT NULL,
     quantity           DECIMAL(14, 3) NOT NULL,
     unit               ENUM('kg', 'g', 'L', 'ml', 'pcs') NOT NULL,
@@ -676,7 +679,8 @@ CREATE TABLE IF NOT EXISTS distributor_stock (
         REFERENCES finished_goods_inventory (id, manufacturer_id) ON DELETE RESTRICT,
     CONSTRAINT fk_dstock_product FOREIGN KEY (product_id, manufacturer_id)
         REFERENCES products (id, manufacturer_id) ON DELETE RESTRICT,
-    CONSTRAINT chk_dstock_received CHECK (quantity_received > 0),
+    -- 0 once every pack of the lot went back to the manufacturer.
+    CONSTRAINT chk_dstock_received CHECK (quantity_received >= 0),
     CONSTRAINT chk_dstock_prices CHECK (purchase_price >= 0 AND selling_price >= 0),
     CONSTRAINT chk_dstock_balance CHECK (
         quantity_available + quantity_reserved + quantity_dispatched = quantity_received)
@@ -746,6 +750,9 @@ CREATE TABLE IF NOT EXISTS order_items (
     quantity         INT UNSIGNED NOT NULL,
     unit_price       DECIMAL(12, 2) NOT NULL,
     line_total       DECIMAL(14, 2) NOT NULL,
+    -- Customer orders: what the dealer paid the manufacturer for the packs of this
+    -- line (from the stock lots reserved), kept for the dealer's profit figures.
+    purchase_cost    DECIMAL(14, 2) NULL,
     PRIMARY KEY (id),
     UNIQUE KEY uq_order_items_line (order_id, line_number),
     UNIQUE KEY uq_order_items_item (order_id, product_id, pack_size),
@@ -878,11 +885,14 @@ CREATE TABLE IF NOT EXISTS distributor_stock_movements (
     quantity_change  INT NOT NULL,
     balance_after    INT UNSIGNED NOT NULL,
     order_id         INT UNSIGNED NULL,
+    -- Dealer -> manufacturer return the packs were held for (or released from).
+    return_request_id INT UNSIGNED NULL,
     reason           VARCHAR(255) NULL,
     performed_by     INT UNSIGNED NULL,
     created_at       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     PRIMARY KEY (id),
     UNIQUE KEY uq_dmoves_once (order_id, stock_id, movement_type),
+    KEY idx_dmoves_return (return_request_id),
     KEY idx_dmoves_owner_time (distributor_id, created_at),
     KEY idx_dmoves_stock (stock_id, created_at),
     CONSTRAINT fk_dmoves_distributor FOREIGN KEY (distributor_id)
@@ -945,12 +955,17 @@ CREATE TABLE IF NOT EXISTS payments (
 -- ------------------------------------------------------------
 --  return_requests  (a buyer asks the seller to take back packs
 --  of a delivered order: RETURN = unwanted, DAMAGE = damaged.
---  Stock changes only when the seller marks it COMPLETED, i.e.
---  the packs were received back and checked.)
+--  PENDING -> APPROVED -> RECEIVED -> INSPECTED -> COMPLETED.
+--  At inspection each pack is classified SELLABLE, QUARANTINED,
+--  DAMAGED or EXPIRED; only SELLABLE packs go back to free stock.
+--  Older requests were COMPLETED directly, without a classification.)
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS return_requests (
     id               INT UNSIGNED NOT NULL AUTO_INCREMENT,
     request_number   VARCHAR(30) NULL,
+    -- One request can cover several products: each product is one row and the
+    -- rows share group_number (the first row's number). NULL = its own request.
+    group_number     VARCHAR(30) NULL,
     order_id         INT UNSIGNED NOT NULL,
     order_item_id    INT UNSIGNED NOT NULL,
     flow             ENUM('DEALER_TO_MANUFACTURER', 'CUSTOMER_TO_DEALER') NOT NULL,
@@ -960,9 +975,24 @@ CREATE TABLE IF NOT EXISTS return_requests (
     quantity         INT UNSIGNED NOT NULL,
     reason           VARCHAR(500) NOT NULL,
     image_path       VARCHAR(255) NULL,
-    status           ENUM('PENDING', 'APPROVED', 'REJECTED', 'COMPLETED') NOT NULL DEFAULT 'PENDING',
+    status           ENUM('PENDING', 'APPROVED', 'RECEIVED', 'INSPECTED', 'REJECTED', 'COMPLETED',
+                     'CANCELLED')
+                     NOT NULL DEFAULT 'PENDING',
     response         VARCHAR(500) NULL,
     decided_at       DATETIME NULL,
+    received_at      DATETIME NULL,
+    inspected_at     DATETIME NULL,
+    inspected_by     INT UNSIGNED NULL,
+    opened_packs     INT UNSIGNED NULL,
+    qty_sellable     INT UNSIGNED NULL,
+    qty_quarantined  INT UNSIGNED NULL,
+    qty_damaged      INT UNSIGNED NULL,
+    qty_expired      INT UNSIGNED NULL,
+    inspection_note  VARCHAR(500) NULL,
+    -- Dealer -> manufacturer, at receipt: packs taken out of the dealer's free
+    -- stock, and packs the dealer had held aside (customer returns not for sale).
+    stock_taken      INT UNSIGNED NULL,
+    held_taken       INT UNSIGNED NULL,
     completed_at     DATETIME NULL,
     created_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -971,6 +1001,7 @@ CREATE TABLE IF NOT EXISTS return_requests (
     KEY idx_returns_requester (requester_id, status, created_at),
     KEY idx_returns_supplier (supplier_id, status, created_at),
     KEY idx_returns_item (order_item_id, status),
+    KEY idx_returns_group (group_number),
     CONSTRAINT fk_returns_order FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE RESTRICT,
     CONSTRAINT fk_returns_item FOREIGN KEY (order_item_id) REFERENCES order_items (id) ON DELETE RESTRICT,
     CONSTRAINT fk_returns_requester FOREIGN KEY (requester_id) REFERENCES users (id) ON DELETE CASCADE,
@@ -984,7 +1015,9 @@ CREATE TABLE IF NOT EXISTS return_requests (
 CREATE TABLE IF NOT EXISTS return_request_events (
     id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     request_id    INT UNSIGNED NOT NULL,
-    status        ENUM('PENDING', 'APPROVED', 'REJECTED', 'COMPLETED') NOT NULL,
+    status        ENUM('PENDING', 'APPROVED', 'RECEIVED', 'INSPECTED', 'REJECTED', 'COMPLETED',
+                  'CANCELLED')
+                  NOT NULL,
     note          VARCHAR(500) NULL,
     performed_by  INT UNSIGNED NULL,
     created_at    DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
@@ -994,6 +1027,71 @@ CREATE TABLE IF NOT EXISTS return_request_events (
         REFERENCES return_requests (id) ON DELETE CASCADE,
     CONSTRAINT fk_return_events_user FOREIGN KEY (performed_by)
         REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  refunds  (the seller pays back the buyer for an inspected
+--  return: one refund per return request, PENDING -> PAID or
+--  FAILED; a FAILED refund can be paid again. Simulated: no
+--  money moves. The original payment record is never changed.)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS refunds (
+    id                     INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    refund_number          VARCHAR(30) NULL,
+    return_request_id      INT UNSIGNED NOT NULL,
+    order_id               INT UNSIGNED NOT NULL,
+    order_item_id          INT UNSIGNED NOT NULL,
+    flow                   ENUM('DEALER_TO_MANUFACTURER', 'CUSTOMER_TO_DEALER') NOT NULL,
+    payer_id               INT UNSIGNED NOT NULL,
+    recipient_id           INT UNSIGNED NOT NULL,
+    quantity               INT UNSIGNED NOT NULL,
+    unit_price             DECIMAL(12, 2) NOT NULL,
+    original_amount        DECIMAL(14, 2) NOT NULL,
+    amount                 DECIMAL(14, 2) NOT NULL,
+    method                 ENUM('CASH', 'UPI', 'BANK_TRANSFER') NULL,
+    transaction_reference  VARCHAR(100) NULL,
+    status                 ENUM('PENDING', 'PAID', 'FAILED') NOT NULL DEFAULT 'PENDING',
+    failure_reason         VARCHAR(255) NULL,
+    note                   VARCHAR(500) NULL,
+    approved_by            INT UNSIGNED NULL,
+    processed_by           INT UNSIGNED NULL,
+    refund_date            DATETIME NULL,
+    created_at             TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at             TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_refunds_number (refund_number),
+    UNIQUE KEY uq_refunds_return (return_request_id),
+    KEY idx_refunds_payer (payer_id, status, created_at),
+    KEY idx_refunds_recipient (recipient_id, status, created_at),
+    KEY idx_refunds_order (order_id, status),
+    CONSTRAINT fk_refunds_return FOREIGN KEY (return_request_id)
+        REFERENCES return_requests (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_refunds_order FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_refunds_item FOREIGN KEY (order_item_id) REFERENCES order_items (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_refunds_payer FOREIGN KEY (payer_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_refunds_recipient FOREIGN KEY (recipient_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_refunds_approved_by FOREIGN KEY (approved_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_refunds_processed_by FOREIGN KEY (processed_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT chk_refunds_amounts CHECK (quantity > 0 AND amount > 0 AND amount <= original_amount)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  refund_events  (history of each refund)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS refund_events (
+    id                     BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    refund_id              INT UNSIGNED NOT NULL,
+    status                 ENUM('PENDING', 'PAID', 'FAILED') NOT NULL,
+    amount                 DECIMAL(14, 2) NOT NULL,
+    method                 ENUM('CASH', 'UPI', 'BANK_TRANSFER') NULL,
+    transaction_reference  VARCHAR(100) NULL,
+    note                   VARCHAR(500) NULL,
+    performed_by           INT UNSIGNED NULL,
+    created_at             DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    KEY idx_refund_events (refund_id, created_at),
+    CONSTRAINT fk_refund_events_refund FOREIGN KEY (refund_id) REFERENCES refunds (id) ON DELETE CASCADE,
+    CONSTRAINT fk_refund_events_user FOREIGN KEY (performed_by) REFERENCES users (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ------------------------------------------------------------
@@ -1141,6 +1239,11 @@ CREATE TABLE IF NOT EXISTS packaging_run_items (
     litres            DECIMAL(14, 3) NOT NULL,
     raw_material_id   INT UNSIGNED NULL,
     finished_good_id  INT UNSIGNED NULL,
+    -- Purchase price of one empty bucket when it was used (profit reports use it,
+    -- never today's price). PACKING: saved at packing; BACKFILL: older runs, set
+    -- once from the price in use when this column was added.
+    bucket_unit_cost  DECIMAL(12, 2) NULL,
+    bucket_cost_source ENUM('PACKING', 'BACKFILL') NULL,
     PRIMARY KEY (id),
     UNIQUE KEY uq_packaging_items (run_id, bucket_litres),
     CONSTRAINT fk_packaging_items_run FOREIGN KEY (run_id)
@@ -1216,4 +1319,59 @@ CREATE TABLE IF NOT EXISTS receivable_payments (
     CONSTRAINT fk_rpayments_verified_by FOREIGN KEY (verified_by)
         REFERENCES users (id) ON DELETE SET NULL,
     CONSTRAINT chk_rpayments_amount CHECK (amount > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  operating_expenses  (a manufacturer's monthly labour,
+--  electricity and water charges, from a month on; with no row
+--  the defaults apply: 20,000 / 10,000 / 5,000 a month)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS operating_expenses (
+    id                   INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    manufacturer_id      INT UNSIGNED NOT NULL,
+    effective_month      DATE NOT NULL,
+    labour_charges       DECIMAL(12, 2) NOT NULL,
+    electricity_charges  DECIMAL(12, 2) NOT NULL,
+    water_charges        DECIMAL(12, 2) NOT NULL,
+    note                 VARCHAR(255) NULL,
+    updated_by           INT UNSIGNED NULL,
+    created_at           TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at           TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_opex_month (manufacturer_id, effective_month),
+    CONSTRAINT fk_opex_manufacturer FOREIGN KEY (manufacturer_id)
+        REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_opex_user FOREIGN KEY (updated_by)
+        REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT chk_opex_amounts CHECK (labour_charges >= 0 AND electricity_charges >= 0
+                                       AND water_charges >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  operating_expense_entries  (labour, electricity and water
+--  expenses a manufacturer enters for a week or a month; an
+--  edit keeps the old row as REPLACED, for the history)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS operating_expense_entries (
+    id               INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    manufacturer_id  INT UNSIGNED NOT NULL,
+    category         ENUM('LABOUR', 'ELECTRICITY', 'WATER') NOT NULL,
+    period_type      ENUM('WEEKLY', 'MONTHLY') NOT NULL,
+    period_start     DATE NOT NULL,
+    period_end       DATE NOT NULL,
+    amount           DECIMAL(12, 2) NOT NULL,
+    description      VARCHAR(255) NULL,
+    status           ENUM('ACTIVE', 'REPLACED') NOT NULL DEFAULT 'ACTIVE',
+    replaced_by      INT UNSIGNED NULL,
+    recorded_by      INT UNSIGNED NULL,
+    created_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_opex_entries (manufacturer_id, category, status, period_start),
+    CONSTRAINT fk_opex_entries_manufacturer FOREIGN KEY (manufacturer_id)
+        REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_opex_entries_user FOREIGN KEY (recorded_by)
+        REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT chk_opex_entries_amount CHECK (amount >= 0),
+    CONSTRAINT chk_opex_entries_period CHECK (period_end >= period_start)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

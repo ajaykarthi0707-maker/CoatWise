@@ -11,7 +11,7 @@
 
 <section class="cw-tiles" aria-label="Receivables">
     {{ stat_card('Total amount to receive', totals.to_receive|money, 'receipt', note='Invoices of delivered orders') }}
-    {{ stat_card('Total amount received', totals.received|money, 'cash-coin', tone='approved', note='Verified payments only') }}
+    {{ stat_card('Total amount received', totals.received|money, 'cash-coin', tone='approved', note=('Verified payments only · ' ~ refunded|money ~ ' refunded for returns') if refunded else 'Verified payments only') }}
     {{ stat_card('Total pending amount', totals.pending|money, 'hourglass-split', tone='pending' if totals.pending > 0 else '', note=(totals.awaiting|money ~ ' awaiting verification') if totals.awaiting_count else None) }}
     {{ stat_card('Pending / paid invoices', totals.pending_invoices ~ ' / ' ~ totals.paid_invoices, 'files', note='Pending (incl. partially paid) / paid') }}
 </section>

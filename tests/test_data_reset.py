@@ -29,6 +29,10 @@ BUSINESS_TABLES = {
     "notifications", "product_reviews", "review_reports", "support_tickets", "support_messages",
     # Paint packaging runs and dealer receivables.
     "packaging_runs", "packaging_run_items", "receivables", "receivable_payments",
+    # Refunds for returned paint.
+    "refunds", "refund_events",
+    # Operating expenses (Profit & Loss): defaults and weekly/monthly entries.
+    "operating_expenses", "operating_expense_entries",
 }
 ROUTES = [("get", "/admin/reset-data"), ("post", "/admin/reset-data/backup"),
           ("post", "/admin/reset-data/skip-backup"), ("get", "/admin/reset-data/confirm"),
@@ -148,7 +152,12 @@ def test_backup_then_reset_then_restore(app, admin, seeded, backups):
     optional = {"payments", "return_requests", "return_request_events", "product_reviews",
                 "review_reports", "support_tickets", "support_messages",
                 # Filled only by packing a batch or delivering an order, not by the demo.
-                "packaging_runs", "packaging_run_items", "receivables", "receivable_payments"}
+                "packaging_runs", "packaging_run_items", "receivables", "receivable_payments",
+                # Refunds need an inspected return.
+                "refunds", "refund_events",
+                # Empty until the manufacturer enters their own (defaults apply);
+                # batch expenses are no longer entered.
+                "operating_expenses", "operating_expense_entries", "production_expenses"}
     assert all(v for t, v in business_before.items() if t not in optional), business_before
 
     response = admin.post("/admin/reset-data/backup")

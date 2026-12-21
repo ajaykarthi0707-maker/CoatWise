@@ -19,11 +19,13 @@ from tests.conftest import ADMIN_EMAIL, PASSWORD, TEST_DB_NAME
 from tests.test_phase3 import _sign_in, maker, rival  # noqa: F401  (fixtures)
 from tests.test_phase4 import (
     new_batch,
+    pack_in_buckets,
     q1,
     qall,
     run_batch,
     setup_recipe,
     start,
+    stock_buckets,
 )
 
 
@@ -66,9 +68,15 @@ def completed_batch(client):
             "raw_material_id": material["id"], "direction": "IN", "quantity": 1000,
             "reason": "Stock for quality tests"})
         assert response.status_code in (200, 201), response.get_json()
-    batch = run_batch(client, product, formulation)
+    batch = run_batch(client, product, formulation, pack=False)  # Pending Quality Test
     assert batch["status"] == "COMPLETED"
     return product, formulation, batch
+
+
+def pack(client, batch):
+    """Pack an approved batch (5 x 20 L buckets), as needed before its passport."""
+    stock_buckets(client)
+    pack_in_buckets(client, batch["id"], [{"pack_size": "20 L", "packs": 5}])
 
 
 def start_test(client, batch, expected=201, **body):
@@ -103,6 +111,8 @@ def submitted_batch(client, values=None):
     _, _, batch = completed_batch(client)
     test = start_test(client, batch)
     result = submit(client, test, params, values or GOOD)["data"]
+    if result["status"] == "PASSED":
+        pack(client, batch)
     return batch, result, params
 
 
@@ -305,7 +315,7 @@ def completed_batch_again(client):
     """A second completed batch of the same product (recipe already exists)."""
     product = client.get("/api/products").get_json()["data"][0]
     formulation = client.get("/api/formulations").get_json()["data"][0]
-    return product, formulation, run_batch(client, product, formulation)
+    return product, formulation, run_batch(client, product, formulation, pack=False)
 
 
 def test_product_specific_parameter_overrides_the_general_one(client, maker):
@@ -442,6 +452,8 @@ def test_passport_for_a_passed_batch(app, client, maker):
 
     _, _, second = completed_batch_again(client)
     submit(client, start_test(client, second), current_params(client), GOOD)
+    assert "not been packed" in issue(client, second, expected=409)["error"]["message"]
+    pack(client, second)
     other = issue(client, second, expiry_date=(date.today() + timedelta(days=730)).isoformat())
     assert other["passport_code"].endswith("-00002")
     assert other["verify_token"] != passport["verify_token"]
@@ -686,7 +698,7 @@ def test_admin_has_read_only_access(app, actions, client, maker):
                  "Quality test passed", "Passport issued", code, "ABC Paint Industries"):
         assert text in html, text
     detail = admin.get(f"/admin/quality/tests/{test['id']}").get_data(as_text=True)
-    assert "Read-only view" in detail and "Submit final result" not in detail
+    assert "Read-only view" in detail and "Approve batch" not in detail
     assert admin.get(f"/passports/{code}").status_code == 200
     assert admin.get(f"/manufacturer/passports/{code}/qr.svg").status_code == 200
     # The admin quality page left the menu but still opens, read-only.
@@ -737,7 +749,8 @@ def test_quality_workflow_through_the_pages(app, client, maker):
     assert started.status_code == 302
     test_url = started.headers["Location"]
     page = client.get(test_url).get_data(as_text=True)
-    assert "Viscosity" in page and "90 – 110 KU" in page and "Submit final result" in page
+    assert "Viscosity" in page and "90 – 110 KU" in page
+    assert "Approve batch" in page and "Reject batch" in page
     test_id = int(test_url.rsplit("/", 1)[1])
     param_id = q1(app, "SELECT id FROM quality_parameters")["id"]
 
@@ -748,10 +761,17 @@ def test_quality_workflow_through_the_pages(app, client, maker):
                                         "tested_by_name": "Ravi", "test_date": date.today().isoformat()},
                         follow_redirects=True)
     assert b"have been saved" in saved.data and b"Within limits" in saved.data
-    done = client.post(test_url, data={"action": "submit", f"value_{param_id}": "104",
+    done = client.post(test_url, data={"action": "approve", f"value_{param_id}": "104",
                                        "tested_by_name": "Ravi", "test_date": date.today().isoformat(),
                                        "remarks": "OK"}, follow_redirects=True)
-    assert b"PASSED" in done.data and b"Issue passport" in done.data
+    assert b"Quality Approved" in done.data and b"Pack this batch" in done.data
+    assert b"Issue passport" not in done.data  # not before the paint is packed
+
+    refused = client.post("/manufacturer/passports/issue", data={"batch_id": batch["id"]},
+                          follow_redirects=True)
+    assert b"has not been packed yet" in refused.data
+    pack(client, batch)
+    assert b"Issue passport" in client.get(test_url).data
 
     issued = client.post("/manufacturer/passports/issue", data={"batch_id": batch["id"]},
                          follow_redirects=True)

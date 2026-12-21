@@ -1,0 +1,53 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head, invalid, feedback %}
+{% block title %}Edit {{ label|lower }}{% endblock %}
+{% block content %}
+{{ page_head('Edit ' ~ label|lower, url_for('operating_expenses.' ~ key), label, row.period_text) }}
+<section class="cw-panel">
+    <div class="cw-panel-head"><h2>{{ 'Weekly' if row.period_type == 'WEEKLY' else 'Monthly' }} expense</h2>
+        <span class="cw-panel-hint">Now {{ row.amount|money }} &middot; the current amount is kept in Expense History</span></div>
+    <form method="post" class="needs-validation" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="row g-3">
+            <div class="col-md-4">
+                <label for="amount" class="form-label">Expense amount (₹)</label>
+                <input type="number" class="form-control {{ invalid(errors, 'amount') }}" id="amount" name="amount" value="{{ form.get('amount') }}" step="0.01" min="0" inputmode="decimal" required>
+                {{ feedback(errors, 'amount') }}
+            </div>
+            {% if row.period_type == 'WEEKLY' %}
+            <div class="col-md-4">
+                <label for="week_start" class="form-label">Week start date</label>
+                <input type="date" class="form-control {{ invalid(errors, 'week_start') }}" id="week_start" name="week_start" value="{{ form.get('week_start') }}" required>
+                {{ feedback(errors, 'week_start') }}
+            </div>
+            <div class="col-md-4">
+                <label for="week_end" class="form-label">Week end date</label>
+                <input type="date" class="form-control {{ invalid(errors, 'week_end') }}" id="week_end" name="week_end" value="{{ form.get('week_end') }}" required>
+                {{ feedback(errors, 'week_end') }}
+            </div>
+            {% else %}
+            <div class="col-md-4">
+                <label for="month" class="form-label">Month</label>
+                <select class="form-select {{ invalid(errors, 'month') }}" id="month" name="month">
+                    {% for n, name in months %}<option value="{{ n }}" {{ 'selected' if form.get('month') == n|string }}>{{ name }}</option>{% endfor %}
+                </select>
+                {{ feedback(errors, 'month') }}
+            </div>
+            <div class="col-md-4">
+                <label for="year" class="form-label">Year</label>
+                <input type="number" class="form-control" id="year" name="year" value="{{ form.get('year') }}" min="2000" max="2100" required>
+            </div>
+            {% endif %}
+            <div class="col-12">
+                <label for="description" class="form-label">Description <span class="cw-optional">(optional)</span></label>
+                <input type="text" class="form-control" id="description" name="description" value="{{ form.get('description') }}" maxlength="255">
+            </div>
+        </div>
+        <div class="cw-form-actions">
+            <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('operating_expenses.' ~ key) }}">Cancel</a>
+            <button type="submit" class="btn cw-btn-primary btn-sm" data-loading><i class="bi bi-save me-1" aria-hidden="true"></i>Save changes</button>
+        </div>
+    </form>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/catalog.js') }}"></script>{% endblock %}

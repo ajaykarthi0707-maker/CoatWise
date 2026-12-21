@@ -69,18 +69,15 @@
     <div class="cw-panel-head cw-panel-head-pad"><h2>By month</h2></div>
     <div class="table-responsive">
         <table class="table cw-table align-middle mb-0">
-            <thead><tr><th>Month</th><th class="text-end">Batches</th><th class="text-end">Raw materials</th><th class="text-end">Labour</th><th class="text-end">Electricity</th><th class="text-end">Machinery</th><th class="text-end">Packaging</th><th class="text-end">Other</th><th class="text-end">Total</th></tr></thead>
+            <thead><tr><th>Month</th><th class="text-end">Batches</th><th class="text-end">Raw materials</th><th class="text-end">Buckets</th><th class="text-end">Earlier batch expenses</th><th class="text-end">Total</th></tr></thead>
             <tbody>
                 {% for m in report.monthly %}
                 <tr>
                     <td class="text-nowrap">{{ m.month }}</td>
                     <td class="text-end">{{ m.batches }}</td>
                     <td class="text-end">{{ m.raw_material_cost|money }}</td>
-                    <td class="text-end">{{ m.labour_cost|money }}</td>
-                    <td class="text-end">{{ m.electricity_cost|money }}</td>
-                    <td class="text-end">{{ m.machinery_cost|money }}</td>
-                    <td class="text-end">{{ m.packaging_cost|money }}</td>
-                    <td class="text-end">{{ m.other_cost|money }}</td>
+                    <td class="text-end">{{ m.bucket_cost|money }}</td>
+                    <td class="text-end">{{ (m.labour_cost + m.electricity_cost + m.water_cost + m.machinery_cost + m.packaging_cost + m.other_cost)|money }}</td>
                     <td class="text-end"><strong>{{ m.total_cost|money }}</strong></td>
                 </tr>
                 {% endfor %}

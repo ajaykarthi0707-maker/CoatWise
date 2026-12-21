@@ -4,9 +4,13 @@
 {% block title %}Invoice {{ r.invoice_number }}{% endblock %}
 {% block content %}
 {% if dealer_view %}
-{{ page_head('Invoice ' ~ r.invoice_number, url_for('receivables.dealer_invoices'), 'Invoices to pay', 'From ' ~ r.manufacturer_name ~ ' · order ' ~ r.order_number) }}
+{% call page_head('Invoice ' ~ r.invoice_number, url_for('receivables.dealer_invoices'), 'Invoices to pay', 'From ' ~ r.manufacturer_name ~ ' · order ' ~ r.order_number) %}
+    <a class="btn btn-sm cw-btn-primary" href="{{ url_for('receivables.statement', invoice=r.invoice_number) }}"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Payment statement (PDF)</a>
+{% endcall %}
 {% else %}
-{{ page_head('Invoice ' ~ r.invoice_number, url_for('receivables.index'), 'Dealer Receivables', r.dealer_name ~ ' · order ' ~ r.order_number) }}
+{% call page_head('Invoice ' ~ r.invoice_number, url_for('receivables.index'), 'Dealer Receivables', r.dealer_name ~ ' · order ' ~ r.order_number) %}
+    <a class="btn btn-sm cw-btn-primary" href="{{ url_for('receivables.statement', invoice=r.invoice_number) }}"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Payment statement (PDF)</a>
+{% endcall %}
 {% endif %}
 {{ simulated_note() }}
 
@@ -43,6 +47,28 @@
 </section>
 {% endif %}
 
+{% if refunds %}
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Refunds for returns</h2><span class="cw-panel-hint">Separate from the payments above</span></div>
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Refund ID</th><th>Return</th><th>Product</th><th class="text-end">Qty</th><th class="text-end">Refund</th><th>Status</th></tr></thead>
+            <tbody>
+                {% for f in refunds %}
+                <tr>
+                    <td class="cw-mono"><a class="cw-link" href="{{ url_for('refunds.detail', number=f.refund_number) }}">{{ f.refund_number }}</a></td>
+                    <td class="cw-mono">{{ f.request_number }}</td>
+                    <td>{{ f.product_name }} <span class="cw-cell-sub">{{ f.pack_size }}</span></td>
+                    <td class="text-end">{{ f.quantity }}</td>
+                    <td class="text-end text-nowrap">{{ f.amount|money }}</td>
+                    <td>{{ refund_labels[f.status] }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endif %}
 <section class="cw-panel cw-panel-flush">
     <div class="cw-panel-head cw-panel-head-pad"><h2>Payment history</h2></div>
     {% if payments %}

@@ -25,5 +25,38 @@
     </div>
 </section>
 {% endif %}
+<section class="cw-panel cw-panel-flush" aria-label="Dealer profit">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Dealer Profit</h2>
+        <a class="cw-link cw-cell-small" href="{{ url_for('orders.distributor_inventory') }}">Set selling prices</a></div>
+    <div class="cw-pack-summary cw-note-pad">
+        <div><span class="cw-summary-label">Total Purchase Cost</span><strong>{{ profit.cost|money }}</strong></div>
+        <div><span class="cw-summary-label">Total Customer Sales</span><strong>{{ profit.sales|money }}</strong></div>
+        <div><span class="cw-summary-label">Total Profit</span><strong class="{{ 'text-danger' if profit.profit < 0 }}">{{ profit.profit|money }}</strong></div>
+        <div><span class="cw-summary-label">Profit margin</span><strong>{{ (profit.margin_percent ~ '%') if profit.margin_percent is not none else '—' }}</strong></div>
+    </div>
+    {% if profit.lines %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Product</th><th>Size</th><th class="text-end">Purchase price</th><th class="text-end">Selling price</th><th class="text-end">Quantity sold</th><th class="text-end">Profit per pack</th><th class="text-end">Total profit</th></tr></thead>
+            <tbody>
+                {% for l in profit.lines %}
+                <tr>
+                    <td>{{ l.product_name }} <span class="cw-cell-sub">{{ l.product_code }}</span></td>
+                    <td class="text-nowrap">{{ l.pack_size }}</td>
+                    <td class="text-end text-nowrap">{{ l.purchase_price|money if l.purchase_price is not none else '—' }}</td>
+                    <td class="text-end text-nowrap">{{ l.selling_price|money if l.selling_price is not none else '—' }}</td>
+                    <td class="text-end">{{ l.packs }}{% if l.returned or l.damaged %}<span class="cw-cell-sub">{{ l.returned }} returned, {{ l.damaged }} damaged</span>{% endif %}</td>
+                    <td class="text-end text-nowrap">{{ l.profit_per_pack|money if l.profit_per_pack is not none else '—' }}</td>
+                    <td class="text-end text-nowrap"><strong>{{ l.profit|money }}</strong>{% if l.damage_loss > 0 %}<span class="cw-cell-sub">incl. {{ l.damage_loss|money }} damage loss</span>{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="cw-empty"><i class="bi bi-graph-up" aria-hidden="true"></i> No completed customer sales yet. Profit is counted when a customer order is delivered; pending and cancelled orders are not included.</p>
+    {% endif %}
+    <p class="cw-panel-note cw-note-pad"><i class="bi bi-info-circle" aria-hidden="true"></i> Total Profit = Total Customer Sales &minus; Total Purchase Cost. Completed returns are taken off; damaged packs keep their purchase cost as a loss.</p>
+</section>
 {% include "dashboards/_business_body.html" %}
 {% endblock %}

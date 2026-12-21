@@ -155,8 +155,6 @@ BATCHES = [
     dict(key="DIS", qty=200, status="CANCELLED",
          reason="Customer order withdrawn before production began"),
 ]
-EXPENSE_RATES = {"LABOUR": "2.40", "ELECTRICITY": "0.90", "MACHINERY": "0.60",
-                 "PACKAGING": "6.50", "OTHER": "0.35"}  # ₹ per L or kg planned
 
 
 class DemoError(Exception):
@@ -173,6 +171,27 @@ def _check(response, what):
     if response.status_code not in (200, 201):
         raise DemoError(f"Could not create {what}: {response.get_json()}")
     return response.get_json()["data"]
+
+
+def _pack(client, maker_id, batch_id, packs):
+    """Pack a quality-approved demo batch: {"20 L": 10, ...} in empty buckets
+    (the buckets it needs are bought first, with a buffer, as a real plant would)."""
+    from modules import packaging
+
+    packaging.ensure_buckets(maker_id)
+    sizes = {int(Decimal(size.split()[0])): n for size, n in packs.items()}
+    rows = query_all("SELECT id, bucket_litres FROM raw_materials WHERE manufacturer_id = %s "
+                     "AND bucket_litres IS NOT NULL", (maker_id,))
+    for row in rows:  # what this packing uses, plus a buffer of 50 empty buckets per size
+        _check(client.post("/api/inventory/adjustments", json={
+            "raw_material_id": row["id"], "direction": "IN",
+            "quantity": sizes.get(row["bucket_litres"], 0) + 50,
+            "reason": "Empty buckets purchased"}), "bucket stock")
+    form = {f"buckets_{size}": str(n) for size, n in sizes.items()}
+    response = client.post(f"/manufacturer/packaging/batch/{batch_id}",
+                           data={**form, "action": "confirm", "note": "Demo packaging"})
+    if response.status_code != 302:
+        raise DemoError(f"Could not pack demo batch {batch_id} (status {response.status_code}).")
 
 
 def _shift_batch(batch_id, days):
@@ -289,14 +308,12 @@ def seed(client_factory, log=print):
                                 "actual_quantity": float(
                                     (Decimal(str(line["planned_quantity"])) * factor)
                                     .quantize(Decimal("0.001")))})
+        # Completion records the quantity made; packing follows quality approval below.
+        produced = sum(Decimal(size.split()[0]) * n for size, n in spec["packs"].items())
         _check(client.post(f"{base}/complete", json={
-            "packaging": [{"pack_size": s, "packs": n} for s, n in spec["packs"].items()],
+            "produced_quantity": str(produced),
             "consumption": consumption, "note": "Demo production run"}), "completion")
-        for category, rate in EXPENSE_RATES.items():
-            _check(client.post(f"/api/costs/batches/{batch['id']}/expenses", json={
-                "category": category, "amount": str(Decimal(rate) * spec["qty"]),
-                "description": f"{category.title()} for the batch",
-                "expense_date": date.today().isoformat()}), "expense")
+        # Labour, electricity and water: Operating Expenses (defaults apply), not per batch.
         _shift_batch(batch["id"], spec["days"])
 
         if spec["quality"] is None:
@@ -315,10 +332,13 @@ def seed(client_factory, log=print):
             continue
         remarks = ("All mandatory parameters within specification." if spec["quality"] == "PASS"
                    else "Viscosity above the limit. Batch held for rework.")
-        _check(client.post(f"/api/quality/tests/{test['id']}/submit",
-                           json={"results": results, "remarks": remarks}), "test submission")
+        _check(client.post(f"/api/quality/tests/{test['id']}/submit", json={
+            "results": results, "remarks": remarks,
+            "decision": "APPROVE" if spec["quality"] == "PASS" else "REJECT"}), "test submission")
         execute("UPDATE quality_tests SET submitted_at = %s + INTERVAL 15 HOUR WHERE id = %s",
                 (tested_on, test["id"]))
+        if spec["quality"] == "PASS":  # only approved paint is packed
+            _pack(client, maker_id, batch["id"], spec["packs"])
         if spec.get("passport"):
             # No expiry date sent: the passport takes the batch's (manufacture + shelf life).
             passport = _check(client.post("/api/passports", json={
@@ -362,9 +382,11 @@ DISTRIBUTOR_ORDERS = [
     ("DISTRIBUTOR", {("PIE", "10 L"): 12, ("EXT", "10 L"): 6}, "DELIVERED", 40, {}),
     ("DISTRIBUTOR", {("EXT", "4 L"): 10}, "REJECTED", 20,
      {"reason": "Credit limit reached for this month"}),
-    ("DISTRIBUTOR", {("WPR", "20 L"): 4, ("PIE", "4 L"): 6}, "DISPATCHED", 5, {}),
-    ("DISTRIBUTOR", {("PRI", "20 L"): 5}, "STOCK_RESERVED", 3, {}),
-    ("DISTRIBUTOR", {("WPR", "10 L"): 4}, "PENDING", 1, {}),
+    # Only quality-approved, packed paint is sold (the primer and putty batches are
+    # still pending or in quality testing, so they are not offered).
+    ("DISTRIBUTOR", {("PIE", "20 L"): 4, ("PIE", "4 L"): 6}, "DISPATCHED", 5, {}),
+    ("DISTRIBUTOR", {("EXT", "20 L"): 5}, "STOCK_RESERVED", 3, {}),
+    ("DISTRIBUTOR", {("EXT", "10 L"): 4}, "PENDING", 1, {}),
 ]
 DEALER_ORDERS = [
     ("DEALER", {("PIE", "20 L"): 3}, "DELIVERED", 50, {}),

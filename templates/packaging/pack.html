@@ -8,17 +8,43 @@
 <section class="cw-panel">
     <div class="cw-panel-head"><h2>Production batch</h2>{{ packing_badge(batch.packing_state, labels) }}</div>
     <div class="cw-pack-summary">
-        <div><span class="cw-tile-label">Paint produced</span><strong>{{ (batch.produced_l|qty ~ ' L') if batch.volume else (batch.actual_quantity|qty ~ ' ' ~ batch.unit) }}</strong></div>
-        <div><span class="cw-tile-label">Already packed</span><strong>{{ batch.packed_l|qty }} L</strong></div>
-        <div><span class="cw-tile-label">Unpacked, available to pack</span><strong>{{ batch.unpacked_l|qty }} L</strong></div>
-        <div><span class="cw-tile-label">Completed</span><strong>{{ batch.completed_at.strftime('%d %b %Y') }}</strong></div>
+        <div><span class="cw-tile-label">Paint produced</span><strong>{{ batch.produced_l|qty }} {{ batch.base_unit }}</strong></div>
+        <div><span class="cw-tile-label">Already packed</span><strong>{{ batch.packed_l|qty }} {{ batch.base_unit }}</strong></div>
+        <div><span class="cw-tile-label">Unpacked, available to pack</span><strong>{{ batch.unpacked_l|qty }} {{ batch.base_unit }}</strong></div>
+        <div><span class="cw-tile-label">Quality</span><strong>{{ batch.quality_label }}</strong></div>
     </div>
 </section>
 
-{% if not batch.volume %}
-<div class="alert alert-info cw-alert" role="note"><i class="bi bi-info-circle" aria-hidden="true"></i> This batch was made in {{ batch.unit }}. Only paint measured in litres can be packed in buckets.</div>
+{% if blocked %}
+<div class="alert {{ 'alert-danger' if batch.quality_status == 'FAILED' else 'alert-warning' }} cw-alert" role="alert"><i class="bi bi-shield-exclamation" aria-hidden="true"></i>
+    {{ blocked }}
+    {% if batch.quality_status != 'FAILED' %}<a class="cw-link" href="{{ url_for('quality.batches') }}">Go to Quality Control</a>.{% endif %}</div>
 {% elif batch.unpacked_l <= 0 %}
 <div class="alert alert-success cw-alert" role="status"><i class="bi bi-check2-circle" aria-hidden="true"></i> All the paint of this batch has been packed. <a class="cw-link" href="{{ url_for('inventory.finished_goods', q=batch.batch_code) }}">View finished paint stock</a>.</div>
+{% elif not batch.volume %}
+<section class="cw-panel">
+    <div class="cw-panel-head"><h2>Pack in {{ batch.product_name }} pack sizes</h2>
+        <span class="cw-panel-hint">Made in {{ batch.unit }}; packed in the product's own pack sizes</span></div>
+    <form method="post" class="needs-validation" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="cw-pack-grid">
+            {% for size in batch.sizes %}
+            <div>
+                <input type="hidden" name="pack_size" value="{{ size }}">
+                <label for="pack_count_{{ loop.index }}" class="form-label">{{ size }} packs</label>
+                <input type="number" class="form-control" id="pack_count_{{ loop.index }}" name="pack_count" min="0" step="1" inputmode="numeric" placeholder="0">
+                <div class="invalid-feedback">Whole number, 0 or more.</div>
+            </div>
+            {% endfor %}
+        </div>
+        <p class="form-text">The total packed may not be more than the {{ batch.unpacked_l|qty }} {{ batch.base_unit }} still unpacked; the rest stays unpacked and can be packed later.</p>
+        <label for="note" class="form-label">Note <span class="cw-optional">(optional)</span></label>
+        <input type="text" class="form-control" id="note" name="note" maxlength="200" value="{{ note }}">
+        <div class="cw-form-actions">
+            <button type="submit" name="action" value="confirm" class="btn btn-sm cw-btn-primary" data-loading><i class="bi bi-box2 me-1" aria-hidden="true"></i>Confirm packaging</button>
+        </div>
+    </form>
+</section>
 {% else %}
 <section class="cw-panel cw-panel-flush">
     <div class="cw-panel-head cw-panel-head-pad"><h2>Bucket requirement calculator</h2>

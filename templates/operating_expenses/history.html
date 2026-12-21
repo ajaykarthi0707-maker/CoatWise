@@ -1,0 +1,69 @@
+{% extends "dashboards/_layout.html" %}
+{% from "catalog/_macros.html" import page_head %}
+{% block title %}Expense History{% endblock %}
+{% block content %}
+{{ page_head('Expense History', url_for('manufacturer_profit.index'), 'Profit & Loss', 'Every labour, electricity and water expense entered, including earlier amounts replaced by an edit, and every change of the defaults.') }}
+
+<form method="get" class="cw-panel cw-report-filter" role="search" aria-label="Filter">
+    <div>
+        <label for="charge" class="form-label">Charge</label>
+        <select class="form-select form-select-sm" id="charge" name="charge">
+            <option value="">All charges</option>
+            {% for k, l in labels.items() %}<option value="{{ k }}" {{ 'selected' if charge == k }}>{{ l }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="cw-report-filter-go"><button type="submit" class="btn cw-btn-primary btn-sm"><i class="bi bi-funnel" aria-hidden="true"></i> Show</button></div>
+</form>
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Expenses entered</h2><span class="cw-panel-hint">Newest period first</span></div>
+    {% if rows %}
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Charge</th><th>Period</th><th>Type</th><th class="text-end">Amount</th><th class="text-end">Weekly</th><th class="text-end">Monthly</th><th>Description</th><th>Status</th><th>Entered</th></tr></thead>
+            <tbody>
+                {% for r in rows %}
+                <tr class="{{ 'text-body-secondary' if r.status != 'ACTIVE' }}">
+                    <td>{{ r.label }}</td>
+                    <td>{{ r.period_text }}</td>
+                    <td>{{ 'Weekly' if r.period_type == 'WEEKLY' else 'Monthly' }}</td>
+                    <td class="text-end text-nowrap"><strong>{{ r.amount|money }}</strong></td>
+                    <td class="text-end text-nowrap">{{ r.weekly|money }}</td>
+                    <td class="text-end text-nowrap">{{ r.monthly|money }}</td>
+                    <td>{{ r.description or '—' }}</td>
+                    <td>{% if r.status == 'ACTIVE' %}<span class="badge text-bg-success">In use</span>{% else %}<span class="badge text-bg-secondary">Replaced</span>{% endif %}</td>
+                    <td class="text-nowrap cw-cell-small">{{ r.created_at.strftime('%d %b %Y %H:%M') }}<span class="cw-cell-sub">by {{ r.recorded_by_name or '—' }}</span></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="cw-empty cw-empty-sm"><i class="bi bi-clock-history" aria-hidden="true"></i> No expenses entered yet: the default amounts are used.</p>
+    {% endif %}
+</section>
+
+<section class="cw-panel cw-panel-flush">
+    <div class="cw-panel-head cw-panel-head-pad"><h2>Default amounts</h2><span class="cw-panel-hint">Monthly; weekly = monthly ÷ 4</span></div>
+    <div class="table-responsive">
+        <table class="table cw-table align-middle mb-0">
+            <thead><tr><th>Applies from</th>{% for k, l in labels.items() %}<th class="text-end">{{ l }}</th>{% endfor %}<th class="text-end">Total / month</th><th>Saved</th></tr></thead>
+            <tbody>
+                {% for d in defaults %}
+                <tr>
+                    <td class="text-nowrap">{{ d.effective_month.strftime('%B %Y') }}</td>
+                    {% for k in labels %}<td class="text-end text-nowrap">{{ d.amounts[k]|money }}</td>{% endfor %}
+                    <td class="text-end text-nowrap"><strong>{{ d.amounts.values()|sum|money }}</strong></td>
+                    <td class="text-nowrap cw-cell-small">{{ d.updated_at.strftime('%d %b %Y') }}<span class="cw-cell-sub">by {{ d.updated_by_name or '—' }}</span></td>
+                </tr>
+                {% endfor %}
+                <tr class="text-body-secondary">
+                    <td>Built-in (until changed)</td>
+                    {% for k in labels %}<td class="text-end text-nowrap">{{ built_in[k]|money }}</td>{% endfor %}
+                    <td class="text-end text-nowrap">{{ built_in.values()|sum|money }}</td><td>—</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}

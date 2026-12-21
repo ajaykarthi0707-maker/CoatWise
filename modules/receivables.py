@@ -423,34 +423,97 @@ def dealer_outstanding(dealer_id):
 # =========================================================================================
 # PDFs
 # =========================================================================================
-def receipt_pdf(payment):
-    pdf = report_export._Pdf(f"CoatWise - Payment confirmation {payment['receipt_number']}")
-    pdf.write("Payment confirmation receipt", 18, True, 26)
-    lines = [
-        f"Receipt number: {payment['receipt_number']}",
-        f"Invoice number: {payment['invoice_number']}    Order ID: {payment['order_number']}",
-        f"Dealer: {payment['dealer_name']}",
-        f"Manufacturer: {payment['manufacturer_name']}",
-        f"Payment date: {payment['payment_date']:%d %b %Y}",
-        f"Payment reference: {payment['payment_reference']}",
-        f"Verified on: {payment['verified_at']:%d %b %Y, %H:%M}"
-        + (f" by {payment['verified_by_name']}" if payment["verified_by_name"] else ""),
-        "Paid through: " + ("Demo checkout (Payments)" if payment["source"] == "CHECKOUT"
-                            else "Payment reported by the dealer, verified by the manufacturer"),
-    ]
-    for line in lines:
-        pdf.write(line, 10, False, 15)
-    pdf.y -= 8
-    pdf.write(f"Invoice amount: {report_export.cell_text(payment['invoice_amount'], 'money')}",
-              11, False, 16)
-    pdf.write(f"Amount received: {report_export.cell_text(payment['amount'], 'money')}",
-              13, True, 19)
-    pdf.write(f"Balance after this payment: "
-              f"{report_export.cell_text(balance_after(payment), 'money')}", 11, False, 16)
-    pdf.y -= 8
-    pdf.write("SIMULATED payment tracking for demonstration: no payment gateway is connected "
-              "and no real money was transferred by CoatWise.", 8.5, False, 13)
+def _transaction_rows(receivable, payments, focus=None):
+    """The invoice's payment transactions in order, with the balance after each
+    verified payment (submitted / rejected ones do not change the balance)."""
+    rows, received = [], ZERO
+    invoice = Decimal(receivable["invoice_amount"])
+    for p in sorted(payments, key=lambda p: (p["verified_at"] or p["submitted_at"], p["id"])):
+        balance = None
+        if p["status"] == VERIFIED:
+            received += Decimal(p["amount"])
+            balance = max(invoice - received, ZERO)
+        rows.append({
+            "receipt_number": p["receipt_number"], "date": f"{p['payment_date']:%d %b %Y}",
+            "reference": p["payment_reference"] or "-",
+            "method": "Online checkout" if p["source"] == "CHECKOUT" else "Dealer payment",
+            "status": PAYMENT_LABELS[p["status"]], "amount": p["amount"], "balance": balance,
+            "focus": bool(focus and p["id"] == focus["id"]),
+        })
+    return rows, received
+
+
+def _invoice_payments_pdf(receivable, payments, focus=None):
+    """Branded PDF for one invoice: a payment receipt (``focus`` = the payment) or,
+    without ``focus``, the invoice's payment statement."""
+    money = lambda v: report_export.cell_text(v, "money")  # noqa: E731
+    receipt = focus is not None
+    number = focus["receipt_number"] if receipt else receivable["invoice_number"]
+    pdf = report_export._Pdf(
+        f"CoatWise - {'Payment receipt' if receipt else 'Payment statement'} {number}",
+        report_export.INVOICE_SIZE)
+    report_export._doc_header(pdf, "PAYMENT RECEIPT" if receipt else "PAYMENT STATEMENT", number)
+    rows, received = _transaction_rows(receivable, payments, focus)
+    balance = max(Decimal(receivable["invoice_amount"]) - received, ZERO)
+    if receipt:
+        cells = [("Receipt number", focus["receipt_number"]),
+                 ("Payment date", f"{focus['payment_date']:%d %b %Y}"),
+                 ("Invoice", receivable["invoice_number"]),
+                 ("Order ID", receivable["order_number"]),
+                 ("Status", "Verified")]
+    else:
+        cells = [("Invoice", receivable["invoice_number"]),
+                 ("Order ID", receivable["order_number"]),
+                 ("Delivered", f"{receivable['delivered_at']:%d %b %Y}"),
+                 ("Transactions", len(rows)),
+                 ("Status", STATUS_LABELS[receivable["status"]])]
+    report_export._doc_strip(pdf, cells, highlight="Status")
+    report_export._doc_parties(pdf, [
+        ("RECEIVED FROM (DEALER)", receivable["dealer_name"],
+         [receivable["dealer_contact"], receivable["dealer_phone"], receivable["dealer_email"],
+          receivable["dealer_address"]]),
+        ("RECEIVED BY (MANUFACTURER)", receivable["manufacturer_name"],
+         [receivable["manufacturer_contact"], receivable["manufacturer_phone"],
+          receivable["manufacturer_email"]])])
+    report_export._doc_table(
+        pdf, "Payment transactions for invoice " + receivable["invoice_number"], [
+            ("Receipt", 92, "l", "receipt_number", "text"), ("Date", 62, "l", "date", "text"),
+            ("Reference", 96, "l", "reference", "text"), ("Method", 82, "l", "method", "text"),
+            ("Status", 70, "l", "status", "text"), ("Amount", 74, "r", "amount", "money"),
+            ("Balance after", 80, "r", "balance", "money")],
+        rows, empty="No payments yet.", highlight=lambda r: r["focus"],
+        totals={"receipt_number": "Total received (verified)", "amount": received,
+                "balance": balance})
+    lines = [("Invoice amount", money(receivable["invoice_amount"])),
+             ("Total received", money(received))]
+    notes = ["Only payments verified by the manufacturer count as received; submitted "
+             "payments waiting for verification and rejected ones do not."]
+    if receipt:
+        lines.insert(1, ("This payment", money(focus["amount"])))
+        verified = f"{focus['verified_at']:%d %b %Y, %H:%M}"
+        notes.insert(0, f"Payment reference {focus['payment_reference'] or '-'}, verified on "
+                        f"{verified}" + (f" by {focus['verified_by_name']}."
+                                          if focus["verified_by_name"] else "."))
+        notes.insert(1, "Paid through: " + ("online checkout (Payments)" if focus["source"] ==
+                                            "CHECKOUT" else "payment reported by the dealer and "
+                                            "verified by the manufacturer") + ".")
+    report_export._doc_totals(pdf, lines, "Balance due", money(balance), notes)
+    report_export._doc_closing(
+        pdf, "Thank you for your payment." if receipt else "CoatWise invoice payment statement",
+        "SIMULATED payment tracking for demonstration: no payment gateway is connected and no "
+        "real money was transferred by CoatWise. Generated from the invoice and payment records.")
     return pdf.build()
+
+
+def receipt_pdf(payment):
+    """The payment confirmation receipt of one verified payment."""
+    receivable = get_receivable(payment["invoice_number"])
+    return _invoice_payments_pdf(receivable, payments_for(receivable["id"]), focus=payment)
+
+
+def statement_pdf(receivable):
+    """Every payment transaction of one invoice."""
+    return _invoice_payments_pdf(receivable, payments_for(receivable["id"]))
 
 
 def report_pdf(rows, payments, title_scope):
@@ -526,8 +589,11 @@ def index():
     status, q = _filters()
     every = list_receivables(manufacturer_id=scope)
     rows = list_receivables(manufacturer_id=scope, status=status, q=q)
+    from modules import refunds
+
     return render_template(
         "receivables/index.html", rows=rows, totals=summary(every), status=status, q=q,
+        refunded=refunds.refunded_to_dealers(scope),
         waiting=payment_history(manufacturer_id=scope, status=SUBMITTED),
         labels=STATUS_LABELS, payment_labels=PAYMENT_LABELS)
 
@@ -559,8 +625,11 @@ def _detail(invoice, dealer_view):
                or (user.role == ROLE_DISTRIBUTOR and receivable["dealer_id"] == user.id))
     if not allowed or dealer_view != (user.role == ROLE_DISTRIBUTOR):
         abort(404)
+    from modules import refunds
+
     return render_template(
         "receivables/detail.html", r=receivable, payments=payments_for(receivable["id"]),
+        refunds=refunds.for_order(receivable["order_id"]), refund_labels=refunds.STATUS_LABELS,
         dealer_view=dealer_view, labels=STATUS_LABELS, payment_labels=PAYMENT_LABELS,
         today=date.today().isoformat(), form={}, errors={})
 
@@ -622,6 +691,20 @@ def receipt(receipt):
                                 else "receivables.detail", invoice=payment["invoice_number"]))
     return Response(receipt_pdf(payment), mimetype="application/pdf", headers={
         "Content-Disposition": f'attachment; filename="receipt-{receipt}.pdf"'})
+
+
+@receivables_bp.route("/receivables/<invoice>/statement.pdf")
+@role_required(ROLE_MANUFACTURER, ROLE_ADMIN, ROLE_DISTRIBUTOR)
+def statement(invoice):
+    """The invoice's payment transactions as a PDF (its dealer, manufacturer or Admin)."""
+    receivable = get_receivable(invoice.upper())
+    user = current_user
+    if receivable is None or not (user.role == ROLE_ADMIN or user.id in (
+            receivable["manufacturer_id"], receivable["dealer_id"])):
+        abort(404)
+    return Response(statement_pdf(receivable), mimetype="application/pdf", headers={
+        "Content-Disposition":
+            f'attachment; filename="payment-statement-{receivable["invoice_number"]}.pdf"'})
 
 
 # =========================================================================================

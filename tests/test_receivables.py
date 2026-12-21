@@ -259,7 +259,7 @@ def test_receipts_and_reports(app, client, maker, distributor):
         pdf = who.get(f"/receivables/payments/{receipt}/receipt.pdf")
         assert pdf.status_code == 200 and pdf.data.startswith(b"%PDF")
         assert receipt.encode() in pdf.data and b"UTR-RCPT" in pdf.data
-        assert b"Payment confirmation receipt" in pdf.data and b"Rs 10,730.00" in pdf.data
+        assert b"PAYMENT RECEIPT" in pdf.data and b"Rs 10,730.00" in pdf.data
 
     history = dist.get("/invoices").get_data(as_text=True)
     assert "My payment history" in history and receipt in history and "Verified" in history

@@ -118,6 +118,10 @@ def issue_passport(manufacturer_id, user_id, batch_id, expiry_date=None):
         if test["status"] != quality.PASSED:
             raise CatalogError("Quality testing of this batch is not finished. Submit a passing "
                                "result before issuing a passport.")
+        if not query_one("SELECT id FROM finished_goods_inventory WHERE batch_id = %s "
+                         "AND quantity_produced > 0 LIMIT 1", (batch_id,)):
+            raise CatalogError("This batch passed quality testing but has not been packed yet. "
+                               "Pack it under Packaging before issuing its passport.")
         existing = query_one("SELECT passport_code FROM digital_product_passports "
                              "WHERE batch_id = %s", (batch_id,))
         if existing:
@@ -193,7 +197,10 @@ def revoke_passport(manufacturer_id, user_id, code, reason):
 # =========================================================================================
 PASSPORT_COLUMNS = (
     "d.*, t.test_code, t.test_date, t.tested_by_name, t.remarks AS test_remarks, "
-    "t.status AS quality_status, ui.full_name AS issued_by_name"
+    "t.status AS quality_status, ui.full_name AS issued_by_name, "
+    "(SELECT GROUP_CONCAT(CONCAT(g.pack_size, ' x ', g.quantity_produced) "
+    "  ORDER BY g.pack_unit, g.pack_quantity SEPARATOR ', ') FROM finished_goods_inventory g "
+    "  WHERE g.batch_id = d.batch_id AND g.quantity_produced > 0) AS packed_sizes"
 )
 PASSPORT_FROM = (
     "FROM digital_product_passports d JOIN quality_tests t ON t.id = d.quality_test_id "
@@ -243,7 +250,7 @@ def list_passports(manufacturer_id=None, q="", status="", active_only=False):
 
 
 def ready_for_passport(manufacturer_id):
-    """Batches whose test PASSED and that have no passport yet."""
+    """Batches whose test PASSED, that are packed and that have no passport yet."""
     return query_all(
         "SELECT t.id AS test_id, t.test_code, t.submitted_at, b.id AS batch_id, b.batch_code, "
         "b.completed_at, b.expiry_date, b.actual_quantity, b.unit, p.product_name, p.product_code "
@@ -251,6 +258,8 @@ def ready_for_passport(manufacturer_id):
         "JOIN products p ON p.id = t.product_id "
         "LEFT JOIN digital_product_passports d ON d.quality_test_id = t.id "
         "WHERE t.manufacturer_id = %s AND t.status = 'PASSED' AND d.id IS NULL "
+        "AND EXISTS (SELECT 1 FROM finished_goods_inventory g WHERE g.batch_id = b.id "
+        "AND g.quantity_produced > 0) "
         "ORDER BY t.submitted_at DESC", (manufacturer_id,),
     )
 

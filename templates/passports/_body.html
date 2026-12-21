@@ -40,6 +40,7 @@
                 <dt class="col-sm-5">Manufacturer</dt><dd class="col-sm-7">{{ passport.manufacturer_name }}<span class="cw-cell-sub cw-prewrap">{{ passport.manufacturer_address }}</span></dd>
                 <dt class="col-sm-5">Manufacturing date</dt><dd class="col-sm-7">{{ passport.manufacturing_date.strftime('%d %b %Y') }}</dd>
                 <dt class="col-sm-5">Expiry date</dt><dd class="col-sm-7">{{ passport.expiry_date.strftime('%d %b %Y') if passport.expiry_date else 'Not applicable' }}</dd>
+                {% if passport.packed_sizes %}<dt class="col-sm-5">Packed in</dt><dd class="col-sm-7">{{ passport.packed_sizes }}</dd>{% endif %}
                 <dt class="col-sm-5">Quantity produced</dt><dd class="col-sm-7">{{ passport.quantity_produced|qty }} {{ passport.quantity_unit }}</dd>
                 <dt class="col-sm-5">Batch status</dt><dd class="col-sm-7"><span class="cw-status cw-status-qc-passed"><i class="bi bi-patch-check" aria-hidden="true"></i> Quality approved</span>{% if passport.approved_at %} <span class="cw-cell-sub">{{ passport.approved_at.strftime('%d %b %Y') }}</span>{% endif %}</dd>
                 <dt class="col-sm-5">QR passport</dt><dd class="col-sm-7 cw-mono">{{ passport.passport_code }}</dd>

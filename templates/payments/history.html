@@ -3,7 +3,9 @@
 {% from "payments/_macros.html" import payment_badge, refund_badge, demo_badge %}
 {% block title %}Payments{% endblock %}
 {% block content %}
-{{ page_head('Payments', url_for('dashboards.my_dashboard'), 'Dashboard', 'Payment history, receipts and refunds. Each list holds one kind of payment only.') }}
+{% call page_head('Payments', url_for('dashboards.my_dashboard'), 'Dashboard', 'Payment history, receipts and refunds. Each list holds one kind of payment only.') %}
+    <a class="btn btn-sm cw-btn-primary" href="{{ url_for('payments.statement') }}"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Download transactions (PDF)</a>
+{% endcall %}
 <div class="alert alert-warning cw-alert cw-demo-alert" role="note"><i class="bi bi-cone-striped" aria-hidden="true"></i>
     <span>Payments in CoatWise are <strong>DEMO / SIMULATED</strong>: no payment gateway is connected and no real money moves.</span></div>
 

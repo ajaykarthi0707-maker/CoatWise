@@ -9,7 +9,7 @@ import re
 from decimal import Decimal
 
 from tests.test_phase3 import maker  # noqa: F401  (fixture)
-from tests.test_phase4 import q1, qall, setup_recipe, stock
+from tests.test_phase4 import pack_in_buckets, q1, qall, setup_recipe, stock, stock_buckets
 from tests.test_phase5 import GOOD, standard_parameters, start_test, submit
 from tests.test_phase6 import dealer, distributor, lot  # noqa: F401  (fixtures)
 from tests.test_phase7 import raw, report
@@ -46,7 +46,8 @@ def test_one_business_flow_across_every_module(app, client, maker, distributor, 
     assert q1(app, "SELECT COUNT(*) AS n FROM inventory_transactions WHERE raw_material_id = %s "
                    "AND movement_type = 'PURCHASE'", (caco3["id"],))["n"] == 1
 
-    # 2. Production through the pages deducts raw materials once and adds paint stock.
+    # 2. Production through the pages deducts raw materials once; after quality
+    #    approval the paint is packed into finished paint stock.
     response = client.post("/manufacturer/production/new", data={
         "product_id": product["id"], "formulation_id": formulation["id"],
         "planned_quantity": "100", "unit": "L", "action": "plan"})
@@ -57,19 +58,24 @@ def test_one_business_flow_across_every_module(app, client, maker, distributor, 
              "WHERE batch_id = %s", (batch_id,))}
     stock_before = {m["id"]: Decimal(stock(app, m)) for m in materials.values()}
     form = {f"actual_{mid}": str(q) for mid, q in needed.items()}
-    form.update(action="complete", pack_size=["20 L", "4 L"], pack_count=["4", "5"])
+    form.update(action="complete", produced_quantity="100")
     client.post(f"/manufacturer/production/{batch_id}/consumption", data=form)
     batch = q1(app, "SELECT * FROM production_batches WHERE id = %s", (batch_id,))
     assert batch["status"] == "COMPLETED"
     for material in materials.values():
         assert Decimal(stock(app, material)) == stock_before[material["id"]] - needed[material["id"]]
+    assert lot(app, batch_id, "20 L") is None  # nothing to sell before quality approval
+
+    # 3. Quality approval, packing, then the QR code shows this batch.
+    params = standard_parameters(client)
+    submit(client, start_test(client, {"id": batch_id}), params, GOOD)
+    stock_buckets(client)
+    pack_in_buckets(client, batch_id, [{"pack_size": "20 L", "packs": 4},
+                                       {"pack_size": "4 L", "packs": 5}])
     assert lot(app, batch_id, "20 L")["quantity_available"] == 4
     assert lot(app, batch_id, "4 L")["quantity_available"] == 5
     assert tiles(client, "/dashboard/manufacturer")["Finished paint stock"] == "9"
 
-    # 3. Quality approval, then the QR code shows this batch.
-    params = standard_parameters(client)
-    submit(client, start_test(client, {"id": batch_id}), params, GOOD)
     client.post("/manufacturer/passports/issue", data={"batch_id": batch_id})
     passport = q1(app, "SELECT * FROM digital_product_passports WHERE batch_id = %s", (batch_id,))
     public = app.test_client().get(f"/verify/{passport['verify_token']}").get_data(as_text=True)

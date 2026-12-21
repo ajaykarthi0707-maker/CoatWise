@@ -12,7 +12,9 @@
 {% call page_head('Quality Test ' ~ test.test_code, url_for('quality.batches'), 'Batch selection',
                   'Batch ' ~ test.batch_code ~ ' · ' ~ test.product_name ~ ' (' ~ test.product_code ~ ')') %}
     <a class="btn btn-sm cw-btn-action cw-btn-neutral" href="{{ url_for('production.detail', batch_id=test.batch_id) }}"><i class="bi bi-boxes" aria-hidden="true"></i> Production batch</a>
-    {% if test.status == 'PASSED' and not test.passport_code %}
+    {% if test.status == 'PASSED' and not packed %}
+    <a class="btn btn-sm cw-btn-primary" href="{{ url_for('packaging.pack', batch_id=test.batch_id) }}"><i class="bi bi-box2" aria-hidden="true"></i> Pack this batch</a>
+    {% elif test.status == 'PASSED' and not test.passport_code %}
     <form method="post" action="{{ url_for('passports.issue') }}" class="d-inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="batch_id" value="{{ test.batch_id }}">
@@ -27,13 +29,17 @@
 
 {% if test.status == 'PASSED' %}
 <div class="alert alert-success cw-alert" role="status"><i class="bi bi-patch-check-fill me-1" aria-hidden="true"></i>
-    <strong>PASSED.</strong> Every mandatory parameter was within its limits. Submitted {{ test.submitted_at.strftime('%d %b %Y, %H:%M') }}{% if test.submitted_by_name %} by {{ test.submitted_by_name }}{% endif %}.</div>
+    <strong>Quality Approved.</strong> Every mandatory parameter was within its limits. Submitted {{ test.submitted_at.strftime('%d %b %Y, %H:%M') }}{% if test.submitted_by_name %} by {{ test.submitted_by_name }}{% endif %}.
+    {% if not packed %}Next step: <a class="cw-link" href="{{ url_for('packaging.pack', batch_id=test.batch_id) }}">pack the paint</a>; the QR Paint Passport can be issued once it is packed.{% endif %}</div>
 {% elif test.status == 'FAILED' %}
 <div class="alert alert-danger cw-alert" role="status"><i class="bi bi-x-octagon-fill me-1" aria-hidden="true"></i>
-    <strong>FAILED.</strong> Out of limits: {{ counts.failed_mandatory|join(', ') }}. A failed batch cannot receive a product passport. Submitted {{ test.submitted_at.strftime('%d %b %Y, %H:%M') }}.</div>
+    <strong>Quality Rejected.</strong>
+    {% if counts.failed_mandatory %}Out of limits: {{ counts.failed_mandatory|join(', ') }}.{% endif %}
+    {% if test.remarks %}Reason: {{ test.remarks }}.{% endif %}
+    This batch cannot be packed, sold, delivered or given a QR Paint Passport. Submitted {{ test.submitted_at.strftime('%d %b %Y, %H:%M') }}.</div>
 {% elif editable %}
 <div class="alert alert-info cw-alert" role="status"><i class="bi bi-info-circle me-1" aria-hidden="true"></i>
-    Testing in progress: {{ counts.recorded }} of {{ counts.parameters }} values recorded. Each value is checked against its limits when you save. <strong>Submit</strong> once every mandatory parameter is recorded; the result is then final.</div>
+    Testing in progress: {{ counts.recorded }} of {{ counts.parameters }} values recorded. Each value is checked against its limits when you save. <strong>Approve</strong> or <strong>Reject</strong> the batch once every mandatory parameter is recorded; the decision is final. A batch with a value outside its limits cannot be approved.</div>
 {% endif %}
 
 <div class="row g-3">
@@ -94,15 +100,17 @@
                         {{ feedback(errors, 'test_date', 'Enter the test date.') }}
                     </div>
                     <div class="col-12">
-                        <label for="remarks" class="form-label">Remarks <span class="cw-optional">(optional)</span></label>
+                        <label for="remarks" class="form-label">Remarks <span class="cw-optional">(required when rejecting: the reason)</span></label>
                         <textarea class="form-control {{ invalid(errors, 'remarks') }}" id="remarks" name="remarks" rows="3" maxlength="2000">{{ form.get('remarks', test.remarks or '') }}</textarea>
                         {{ feedback(errors, 'remarks') }}
                     </div>
                 </div>
                 <div class="cw-form-actions mt-3">
                     <button type="submit" name="action" value="save" class="btn btn-sm cw-btn-action cw-btn-neutral" data-loading><i class="bi bi-save" aria-hidden="true"></i> Save results</button>
-                    <button type="submit" name="action" value="submit" class="btn btn-sm cw-btn-primary" data-loading
-                            data-confirm="Submit the final result of {{ test.test_code }}? The batch is marked PASSED or FAILED automatically from its mandatory parameters, and the results can no longer be changed."><i class="bi bi-send-check" aria-hidden="true"></i> Submit final result</button>
+                    <button type="submit" name="action" value="approve" class="btn btn-sm cw-btn-approve" data-loading
+                            data-confirm="Approve batch {{ test.batch_code }}? Approval is refused if a mandatory value is outside its limits. The decision is final."><i class="bi bi-patch-check" aria-hidden="true"></i> Approve batch</button>
+                    <button type="submit" name="action" value="reject" class="btn btn-sm cw-btn-reject" data-loading data-require-remarks
+                            data-confirm="Reject batch {{ test.batch_code }}? It can then never be packed, sold, delivered or given a passport."><i class="bi bi-x-octagon" aria-hidden="true"></i> Reject batch</button>
                     <button type="submit" name="action" value="refresh" class="btn btn-sm cw-btn-action cw-btn-neutral" formnovalidate
                             data-confirm="Reload the parameter list from your current quality parameters? Values already entered are kept for parameters that still apply."><i class="bi bi-arrow-repeat" aria-hidden="true"></i> Reload parameters</button>
                 </div>

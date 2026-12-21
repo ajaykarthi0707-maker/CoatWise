@@ -688,52 +688,263 @@ def invoice_pdf(order, items, payment=None):
     return pdf.build()
 
 
-# --- Payment receipt ------------------------------------------------------------------------
+# --- Payment receipts and statements (branded, A4 portrait) -----------------------------------
+_LIGHT = (0.95, 0.96, 0.98)
+_SOFT_TEAL = (0.90, 0.97, 0.96)
+
+
+def _doc_header(pdf, label, number, subtitle="Paint manufacturing & supply chain"):
+    """The navy brand band with the document type and number (as on the invoice)."""
+    page_w, page_h = pdf.w, pdf.h
+    left, right = 40, page_w - 40
+    _fill(pdf, 0, page_h - 96, page_w, 96, _NAVY)
+    _fill(pdf, 0, page_h - 100, page_w, 4, _TEAL)
+    pdf.y = page_h - 50
+    pdf.text(left, "COAT", 24, True, _WHITE)
+    pdf.text(left + _tw("COAT", 24, True), "WISE", 24, True, (0.36, 0.83, 0.78))
+    _right(pdf, right, label, 20, True, _WHITE)
+    pdf.y = page_h - 72
+    pdf.text(left, subtitle, 10, False, (0.78, 0.83, 0.90))
+    _right(pdf, right, number, 11, True, (0.78, 0.83, 0.90))
+    pdf.y = page_h - 124
+
+
+def _doc_strip(pdf, cells, highlight=None):
+    """A row of labelled values under the header; ``highlight`` = label shown in teal."""
+    left, width = 40, pdf.w - 80
+    top = pdf.y
+    _fill(pdf, left, top - 46, width, 46, _LIGHT)
+    _box(pdf, left, top - 46, width, 46)
+    cell_w = width / len(cells)
+    for i, (label, value) in enumerate(cells):
+        x = left + i * cell_w + 10
+        pdf.y = top - 17
+        pdf.text(x, _tfit(label.upper(), cell_w - 14, 8, True), 8, True, _MUTED)
+        pdf.y = top - 34
+        pdf.text(x, _tfit(str(value), cell_w - 14, 10.5, True), 10.5, True,
+                 _TEAL if label == highlight else _INK)
+    pdf.y = top - 62
+
+
+def _doc_parties(pdf, parties):
+    """Two boxes side by side: [(title, name, [detail lines])]."""
+    left, width, gap = 40, pdf.w - 80, 16
+    half = (width - gap) / 2
+    blocks = []
+    for title, name, details in parties:
+        name_lines = _wrap(name or "-", half - 28, 12, True)
+        detail_lines = [ln for value in details if value for ln in _wrap(value, half - 28, 10)]
+        blocks.append((title, name_lines, detail_lines))
+    box_h = max(30 + 16 * len(n) + 14 * len(d) for _, n, d in blocks) + 8
+    top = pdf.y
+    for i, (title, name_lines, detail_lines) in enumerate(blocks):
+        x = left + i * (half + gap)
+        _box(pdf, x, top - box_h, half, box_h)
+        _fill(pdf, x, top - box_h, 3, box_h, _TEAL)
+        pdf.y = top - 18
+        pdf.text(x + 14, title, 8.5, True, _TEAL)
+        pdf.y -= 18
+        for ln in name_lines:
+            pdf.text(x + 14, ln, 12, True)
+            pdf.y -= 16
+        for ln in detail_lines:
+            pdf.text(x + 14, ln, 10, False, _MUTED)
+            pdf.y -= 14
+    pdf.y = top - box_h - 24
+
+
+def _doc_table(pdf, title, cols, rows, empty="No transactions.", highlight=None, totals=None):
+    """A navy-headed table. cols: [(label, width, align, key, kind)]; widths are scaled
+    to the page. ``highlight(row)`` -> True shades that row; ``totals`` is one row."""
+    left, right = 40, pdf.w - 40
+    width = right - left
+    scale = width / sum(c[1] for c in cols)
+    cols = [(label, w * scale, align, key, kind) for label, w, align, key, kind in cols]
+    pdf.need(70)
+    pdf.text(left, title, 12, True)
+    pdf.y -= 10
+
+    def header():
+        _fill(pdf, left, pdf.y - 22, width, 22, _NAVY)
+        base, x = pdf.y, left
+        pdf.y = base - 15
+        for label, w, align, _, _ in cols:
+            text = _tfit(label, w - 12, 8.5, True)
+            if align == "r":
+                _right(pdf, x + w - 6, text, 8.5, True, _WHITE)
+            else:
+                pdf.text(x + 6, text, 8.5, True, _WHITE)
+            x += w
+        pdf.y = base - 22
+
+    def line(row, bold=False, fill=None):
+        row_h = 22
+        if pdf.need(row_h):
+            pdf.y = pdf.h - 50
+            header()
+        base = pdf.y
+        if fill:
+            _fill(pdf, left, base - row_h, width, row_h, fill)
+        pdf.ops.append(b"0.88 0.90 0.93 RG 0.5 w %.1f %.1f m %.1f %.1f l S" % (
+            left, base - row_h, right, base - row_h))
+        x = left
+        pdf.y = base - 14.5
+        for label, w, align, key, kind in cols:
+            value = row.get(key)
+            text = "" if value is None else (cell_text(value, kind) if kind != "text" else str(value))
+            text = _tfit(text, w - 12, 9, bold)
+            if align == "r":
+                _right(pdf, x + w - 6, text, 9, bold)
+            else:
+                pdf.text(x + 6, text, 9, bold)
+            x += w
+        pdf.y = base - row_h
+
+    header()
+    for n, row in enumerate(rows):
+        shade = _SOFT_TEAL if highlight and highlight(row) else (_LIGHT if n % 2 else None)
+        line(row, bold=bool(highlight and highlight(row)), fill=shade)
+    if not rows:
+        pdf.y -= 18
+        pdf.text(left + 6, empty, 9.5, False, _MUTED)
+        pdf.y -= 8
+    if totals:
+        line(totals, bold=True, fill=(0.90, 0.92, 0.95))
+    pdf.y -= 18
+
+
+def _doc_totals(pdf, lines, grand_label, grand_value, note_lines=()):
+    """The totals panel on the right, notes on the left."""
+    left, right = 40, pdf.w - 40
+    pdf.need(40 + 20 * len(lines) + 40)
+    totals_w = 250
+    tx = right - totals_w
+    block_top = pdf.y
+    for label, value in lines:
+        pdf.text(tx + 12, label, 10.5, False, _MUTED)
+        _right(pdf, right - 12, value, 10.5)
+        pdf.y -= 20
+    pdf.y -= 6
+    _fill(pdf, tx, pdf.y - 14, totals_w, 30, _NAVY)
+    pdf.y -= 4
+    pdf.text(tx + 12, grand_label, 12, True, _WHITE)
+    _right(pdf, right - 12, grand_value, 12, True, _WHITE)
+    bottom = pdf.y - 10
+    pdf.y = block_top
+    for note in note_lines:
+        for ln in _wrap(note, tx - left - 24, 9.5):
+            pdf.text(left, ln, 9.5, False, _MUTED)
+            pdf.y -= 13
+        pdf.y -= 4
+    pdf.y = min(pdf.y, bottom) - 24
+
+
+def _doc_closing(pdf, thanks, small):
+    left, right = 40, pdf.w - 40
+    pdf.need(60)
+    pdf.ops.append(b"0.82 0.85 0.89 RG 0.6 w %.1f %.1f m %.1f %.1f l S" % (
+        left, pdf.y + 12, right, pdf.y + 12))
+    pdf.y -= 6
+    pdf.text(left, thanks, 11, True, _TEAL)
+    pdf.y -= 15
+    for ln in _wrap(small, right - left, 8.5):
+        pdf.text(left, ln, 8.5, False, _MUTED)
+        pdf.y -= 12
+
+
 def payment_receipt_pdf(payment, items):
-    """A one-page receipt for a successful DEMO / SIMULATED payment."""
+    """A branded receipt for a successful DEMO / SIMULATED checkout payment."""
     from modules.payments import FLOW_LABELS, REFUND_LABELS
 
-    pdf = _Pdf(f"CoatWise - Payment receipt {payment['transaction_id']}")
-    pdf.write("Payment receipt", 18, True, 26)
-    for line in (f"Transaction ID: {payment['transaction_id']}",
-                 f"Payment date: {payment['paid_at']:%d %b %Y, %H:%M}",
-                 f"Order ID: {payment['order_number']}   ({FLOW_LABELS[payment['flow']]})",
-                 "Payment type: DEMO / SIMULATED (no payment gateway)"
-                 if payment["method"] == "DEMO" else f"Payment type: {payment['method'] or '-'}",
-                 f"Payment reference: {payment['gateway_payment_id'] or '-'}"):
-        pdf.write(line, 10, False, 15)
+    money = lambda v: cell_text(v, "money")  # noqa: E731
+    pdf = _Pdf(f"CoatWise - Payment receipt {payment['transaction_id']}", INVOICE_SIZE)
+    _doc_header(pdf, "PAYMENT RECEIPT", payment["transaction_id"])
+    status = REFUND_LABELS[payment["refund_status"]] if payment["refund_status"] else "Paid"
+    _doc_strip(pdf, [("Transaction ID", payment["transaction_id"]),
+                     ("Paid on", f"{payment['paid_at']:%d %b %Y}"),
+                     ("Order ID", payment["order_number"]),
+                     ("Invoice", invoice_number({"order_number": payment["order_number"]})),
+                     ("Status", status)], highlight="Status")
+    _doc_parties(pdf, [
+        ("RECEIVED FROM", payment["payer_company"],
+         [payment["payer_name"], payment["payer_phone"], payment["payer_email"]]),
+        ("RECEIVED BY", payment["payee_company"],
+         [payment["payee_name"], payment["payee_phone"], payment["payee_email"]])])
+    _doc_table(pdf, "Items paid for", [
+        ("#", 24, "l", "n", "text"), ("Product", 170, "l", "product_name", "text"),
+        ("Code", 70, "l", "product_code", "text"), ("Pack size", 60, "l", "pack_size", "text"),
+        ("Qty", 44, "r", "quantity", "int"), ("Unit price", 76, "r", "unit_price", "money"),
+        ("Amount", 80, "r", "line_total", "money")],
+        [{**i, "n": n} for n, i in enumerate(items, start=1)], empty="No items.",
+        totals={"product_name": "Subtotal", "quantity": sum(i["quantity"] for i in items),
+                "line_total": payment["subtotal"]})
+    _doc_table(pdf, "Payment transaction", [
+        ("Transaction ID", 120, "l", "transaction_id", "text"),
+        ("Date & time", 100, "l", "when", "text"), ("Flow", 110, "l", "flow_label", "text"),
+        ("Method", 90, "l", "method_label", "text"), ("Reference", 110, "l", "reference", "text"),
+        ("Amount", 80, "r", "amount", "money")],
+        [{"transaction_id": payment["transaction_id"], "when": f"{payment['paid_at']:%d %b %Y, %H:%M}",
+          "flow_label": FLOW_LABELS[payment["flow"]],
+          "method_label": "Demo / simulated" if payment["method"] == "DEMO" else (payment["method"] or "-"),
+          "reference": payment["gateway_payment_id"] or "-", "amount": payment["amount"]}])
+    notes = [f"Payment for order {payment['order_number']} ({FLOW_LABELS[payment['flow']]})."]
     if payment["refund_status"]:
-        pdf.write(f"Refund: {REFUND_LABELS[payment['refund_status']]}", 10, True, 15)
-    pdf.y -= 8
-    top = pdf.y
-    half = (PAGE_W - 2 * MARGIN) / 2
-    for x, title, lines in (
-            (MARGIN, "Paid by", [payment["payer_company"], payment["payer_name"],
-                                 payment["payer_phone"], payment["payer_email"]]),
-            (MARGIN + half, "Paid to", [payment["payee_company"], payment["payee_name"],
-                                        payment["payee_phone"], payment["payee_email"]])):
-        pdf.y = top
-        pdf.text(x, title, 10, True)
-        for value in lines:
-            pdf.y -= 14
-            pdf.text(x, _fit(value or "-", half - 12, 9.5), 9.5)
-    pdf.y -= 30
-    _table(pdf, {
-        "title": "Items", "empty": "No items.", "truncated": False, "note": None,
-        "columns": [{"key": "product_name", "label": "Product", "kind": "text"},
-                    {"key": "product_code", "label": "Product code", "kind": "text"},
-                    {"key": "pack_size", "label": "Pack size", "kind": "text"},
-                    {"key": "quantity", "label": "Quantity (packs)", "kind": "int"},
-                    {"key": "unit_price", "label": "Unit price", "kind": "money"},
-                    {"key": "line_total", "label": "Total", "kind": "money"}],
-        "rows": items,
-        "totals": {"product_name": "Subtotal", "quantity": sum(i["quantity"] for i in items),
-                   "line_total": payment["subtotal"]},
-    })
-    pdf.write(f"Subtotal: {cell_text(payment['subtotal'], 'money')}", 10, False, 15)
-    pdf.write(f"GST ({payment['tax_percent']:g}%): {cell_text(payment['tax_amount'], 'money')}",
-              10, False, 15)
-    pdf.write(f"Amount paid: {cell_text(payment['amount'], 'money')}", 12, True, 18)
-    pdf.write("DEMO / SIMULATED payment for demonstration only: no real money was transferred.",
-              8.5, False, 13)
+        notes.append(f"Refund status: {REFUND_LABELS[payment['refund_status']]}.")
+    _doc_totals(pdf, [("Subtotal", money(payment["subtotal"])),
+                      (f"GST ({payment['tax_percent']:g}%)", money(payment["tax_amount"]))],
+                "Amount paid", money(payment["amount"]), notes)
+    _doc_closing(pdf, "Thank you for your payment.",
+                 "DEMO / SIMULATED payment for demonstration only: no payment gateway is "
+                 "connected and no real money was transferred. Generated by CoatWise from the "
+                 "payment record.")
+    return pdf.build()
+
+
+def payment_statement_pdf(user, sections, refund_labels, status_labels):
+    """All the checkout payment transactions a user made or received, by flow."""
+    money = lambda v: cell_text(v, "money")  # noqa: E731
+    pdf = _Pdf("CoatWise - Payment transactions", INVOICE_SIZE)
+    _doc_header(pdf, "PAYMENT TRANSACTIONS", f"{datetime.now():%d %b %Y}")
+    paid = [r for s in sections for r in s["rows"] if r["status"] == "PAID"]
+    _doc_strip(pdf, [("Account", user.company_name or user.full_name),
+                     ("Transactions", sum(len(s["rows"]) for s in sections)),
+                     ("Successful", len(paid)),
+                     ("Generated", f"{datetime.now():%d %b %Y, %H:%M}")])
+    grand_in, grand_out = Decimal("0"), Decimal("0")
+    for section in sections:
+        rows = []
+        total = Decimal("0")
+        for r in section["rows"]:
+            state = status_labels[r["status"]]
+            if r["refund_status"]:
+                state = refund_labels[r["refund_status"]]
+            counted = r["status"] == "PAID" and r["refund_status"] != "REFUNDED"
+            if counted:
+                total += Decimal(r["amount"])
+            rows.append({"transaction_id": r["transaction_id"],
+                         "when": f"{(r['paid_at'] or r['created_at']):%d %b %Y}",
+                         "order_number": r["order_number"],
+                         "party": r["payer_company"] if section["received"] else r["payee_company"],
+                         "status": state, "amount": r["amount"]})
+        if section["received"]:
+            grand_in += total
+        else:
+            grand_out += total
+        _doc_table(pdf, section["title"], [
+            ("Transaction ID", 118, "l", "transaction_id", "text"),
+            ("Date", 66, "l", "when", "text"), ("Order", 96, "l", "order_number", "text"),
+            ("Received from" if section["received"] else "Paid to", 130, "l", "party", "text"),
+            ("Status", 82, "l", "status", "text"), ("Amount", 80, "r", "amount", "money")],
+            rows, empty="No payments yet.",
+            totals={"transaction_id": "Total paid (refunds excluded)", "amount": total})
+    lines = []
+    if any(s["received"] for s in sections):
+        lines.append(("Total received", money(grand_in)))
+    if any(not s["received"] for s in sections):
+        lines.append(("Total paid", money(grand_out)))
+    _doc_totals(pdf, lines, "Net", money(grand_in - grand_out),
+                ["Only successful payments that were not refunded are counted in the totals."])
+    _doc_closing(pdf, "CoatWise payment statement",
+                 "DEMO / SIMULATED payments for demonstration only: no real money was "
+                 "transferred. Generated by CoatWise from the payment records.")
     return pdf.build()
