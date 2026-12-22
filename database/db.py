@@ -14,16 +14,33 @@ from pymysql.cursors import DictCursor
 
 SCHEMA_PATH = os.path.join(os.path.dirname(__file__), "schema.sql")
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9_]+$")
+_TIME_ZONE = re.compile(r"^[+-]\d{2}:\d{2}$")
+
+
+def _ssl_options(cfg):
+    """TLS settings for the connection, or None for a plain local MySQL one."""
+    ca = cfg.get("DB_SSL_CA")
+    if not ca and cfg.get("DB_SSL"):
+        import certifi  # CA bundle that works on any host (e.g. Linux cloud)
+        ca = certifi.where()
+    if not ca:
+        return None
+    return {"ca": ca, "check_hostname": True}
+
+
+def _init_command(cfg):
+    """SET time_zone for the session when DB_TIME_ZONE is set (e.g. +05:30)."""
+    tz = cfg.get("DB_TIME_ZONE")
+    if not tz:
+        return None
+    if not _TIME_ZONE.match(tz):
+        raise ValueError("DB_TIME_ZONE must look like +05:30.")
+    return f"SET time_zone = '{tz}'"
 
 
 def _connect(with_database=True):
     cfg = current_app.config
-
-    ssl_options = None
-    if cfg.get("DB_SSL_CA"):
-        ssl_options = {
-            "ca": cfg["DB_SSL_CA"]
-        }
+    ssl_options = _ssl_options(cfg)
 
     return pymysql.connect(
         host=cfg["DB_HOST"],
@@ -35,6 +52,7 @@ def _connect(with_database=True):
         cursorclass=DictCursor,
         autocommit=True,
         ssl=ssl_options,
+        init_command=_init_command(cfg),
     )
 
 
@@ -49,6 +67,13 @@ def close_db(_exc=None):
     conn = g.pop("db", None)
     if conn is not None:
         conn.close()
+
+
+def shared_lock_clause():
+    """" FOR SHARE" on MySQL. TiDB does not support FOR SHARE (it would be a
+    no-op read of an older snapshot), so there the locking read is FOR UPDATE,
+    which also reads the latest committed rows."""
+    return " FOR UPDATE" if "TiDB" in (get_db().server_version or "") else " FOR SHARE"
 
 
 def query_one(sql, params=()):

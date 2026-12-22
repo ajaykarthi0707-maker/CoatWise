@@ -24,17 +24,15 @@ the hold - the packs have left the dealer for good, nothing is deducted twice.
 Older requests went straight from APPROVED to COMPLETED (no classification).
 Every step is kept in return_request_events; every stock change is a movement.
 """
-import os
 import uuid
 
 from datetime import date
 
-from flask import (Blueprint, abort, current_app, flash, redirect, render_template, request,
-                   send_file, url_for)
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user
 
 from database.db import execute, query_all, query_one, transaction
-from modules import distributor_stock, inventory
+from modules import distributor_stock, file_store, inventory
 from modules.notifications import notify
 from modules.catalog_common import CatalogError
 from modules.role_management import (ROLE_DEALER, ROLE_DISTRIBUTOR, ROLE_MANUFACTURER,
@@ -62,12 +60,6 @@ TEXT_MAX = 500
 # Optional photo: JPEG, PNG or WebP, checked by its first bytes, kept outside /static.
 IMAGE_TYPES = {b"\xff\xd8\xff": ".jpg", b"\x89PNG\r\n\x1a\n": ".png"}
 IMAGE_MAX_BYTES = 900 * 1024
-
-
-def upload_dir():
-    path = os.path.join(current_app.root_path, "uploads", "returns")
-    os.makedirs(path, exist_ok=True)
-    return path
 
 
 # --- Reading ---------------------------------------------------------------------------------
@@ -322,8 +314,7 @@ def _image(file):
     if extension is None:
         raise CatalogError("The photo must be a JPEG, PNG or WebP image.", field="image")
     name = uuid.uuid4().hex + extension
-    with open(os.path.join(upload_dir(), name), "wb") as fh:
-        fh.write(data)
+    file_store.save("returns", name, data)
     return name
 
 
@@ -601,8 +592,10 @@ def held_aside(dealer_id, finished_good_id):
     taken_in = query_one(
         "SELECT COALESCE(SUM(r.quantity - COALESCE(r.qty_sellable, "
         "IF(r.request_type = 'RETURN', r.quantity, 0))), 0) AS n FROM return_requests r "
-        f"JOIN distributor_stock s ON s.id = {_first_lot_sql('distributor_stock_id')} "
-        "WHERE r.flow = 'CUSTOMER_TO_DEALER' AND r.supplier_id = %s "
+        # The lot match is in WHERE, not ON: TiDB does not allow a subquery in an
+        # ON condition. For an inner join both give the same rows.
+        f"JOIN distributor_stock s WHERE s.id = {_first_lot_sql('distributor_stock_id')} "
+        "AND r.flow = 'CUSTOMER_TO_DEALER' AND r.supplier_id = %s "
         "AND r.status IN ('INSPECTED', 'COMPLETED') AND s.finished_good_id = %s",
         (dealer_id, finished_good_id))["n"]
     sent_back = query_one(
@@ -999,10 +992,7 @@ def image(number):
     row = _request_or_404(number)
     if not row["image_path"]:
         abort(404)
-    path = os.path.join(upload_dir(), os.path.basename(row["image_path"]))
-    if not os.path.isfile(path):
-        abort(404)
-    return send_file(path, max_age=0)
+    return file_store.send("returns", row["image_path"], max_age=0)
 
 
 def _seller_action(number, run, success):

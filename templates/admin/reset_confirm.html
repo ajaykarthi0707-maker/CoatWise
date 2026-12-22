@@ -15,6 +15,10 @@
     </dl>
     <a class="btn cw-btn-primary btn-sm" href="{{ url_for('data_reset.download', filename=state.backup.filename) }}"><i class="bi bi-download" aria-hidden="true"></i> Download backup</a>
     <p class="cw-panel-note mb-0 mt-2"><i class="bi bi-info-circle" aria-hidden="true"></i> Your browser asks where to save it (or saves it to your Downloads folder). A copy also stays in the server's backups folder. Restore with <span class="cw-mono">flask --app app restore-backup &lt;file&gt;</span>.</p>
+    {% if config.RESET_REQUIRE_BACKUP_DOWNLOAD %}
+    <p class="cw-panel-note mb-0 mt-2" role="status"><i class="bi bi-shield-lock" aria-hidden="true"></i>
+        {% if state.backup.downloaded %}Backup downloaded. You can confirm the reset.{% else %}<strong>Download the backup first:</strong> on this server the copy in the backups folder can be lost, so the reset is allowed only after you have downloaded it (then reload this page).{% endif %}</p>
+    {% endif %}
 </section>
 {% else %}
 <p class="alert alert-warning cw-alert" role="alert"><i class="bi bi-exclamation-triangle-fill me-2" aria-hidden="true"></i><span>No backup was taken. The deleted business data cannot be recovered.</span></p>

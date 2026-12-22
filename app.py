@@ -79,6 +79,14 @@ def create_app(test_config=None):
             'print(secrets.token_hex(32))").'
         )
 
+    if app.config.get("PROXY_FIX_HOPS"):
+        # Behind a cloud host's proxy: take the visitor's IP and https scheme
+        # from the X-Forwarded-* headers that proxy sets.
+        from werkzeug.middleware.proxy_fix import ProxyFix
+
+        hops = app.config["PROXY_FIX_HOPS"]
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=hops, x_proto=hops, x_host=hops)
+
     db.init_app(app)
     csrf.init_app(app)
     login_manager.init_app(app)

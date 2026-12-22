@@ -18,6 +18,7 @@
             <p>A complete backup of the database is written and verified first, and you can download it and save it wherever you choose. The reset continues only if the backup succeeds.</p>
             <button type="submit" class="btn cw-btn-primary btn-sm" data-loading>YES – Take Backup</button>
         </form>
+        {% if not config.RESET_REQUIRE_BACKUP_DOWNLOAD %}
         <form method="post" action="{{ url_for('data_reset.skip_backup') }}" class="cw-reset-option">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <h3><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> NO – Continue Without Backup</h3>
@@ -25,6 +26,7 @@
             <button type="submit" class="btn btn-sm cw-btn-action cw-btn-reject"
                     data-confirm="Without a backup, the deleted business data cannot be recovered. Continue without a backup?">NO – Continue Without Backup</button>
         </form>
+        {% endif %}
         <form method="post" action="{{ url_for('data_reset.cancel') }}" class="cw-reset-option">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <h3><i class="bi bi-x-circle" aria-hidden="true"></i> CANCEL</h3>

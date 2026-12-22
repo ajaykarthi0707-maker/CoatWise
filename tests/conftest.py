@@ -46,7 +46,7 @@ def app():
         # deletion of products and materials.
         for table in (
             "distributor_stock_movements", "dispatch_items", "dispatches",
-            "notifications", "review_reports", "product_reviews", "support_messages", "support_tickets",
+            "stored_files", "notifications", "review_reports", "product_reviews", "support_messages", "support_tickets",
     "payments", "refund_events", "refunds", "return_request_events", "return_requests",
             "receivable_payments", "receivables",
             "order_status_history", "order_allocations", "order_items", "orders",
