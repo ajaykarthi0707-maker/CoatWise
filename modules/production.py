@@ -30,7 +30,7 @@ from decimal import Decimal
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
-from database.db import execute, query_all, query_one, transaction
+from database.db import execute, query_all, query_one, shared_lock_clause, transaction
 from modules import costs, formulations, inventory, passports, products, quality
 from modules.catalog_common import (
     MAX_QUANTITY,
@@ -285,14 +285,15 @@ def consumption_lines(batch_id):
 def committed_by_material(manufacturer_id, exclude_batch_id=None, lock=False):
     """Planned quantities of batches in progress, per material (in stock units).
 
-    With ``lock`` the rows are read with FOR SHARE, which returns the latest
-    committed data inside a transaction (not an older snapshot).
+    With ``lock`` the rows are read with a locking read (FOR SHARE; FOR UPDATE
+    on TiDB), which returns the latest committed data inside a transaction (not
+    an older snapshot).
     """
     rows = query_all(
         "SELECT c.raw_material_id, SUM(c.planned_quantity) AS committed "
         "FROM production_consumption c JOIN production_batches b ON b.id = c.batch_id "
         "WHERE b.manufacturer_id = %s AND b.status = 'IN_PROGRESS' AND b.id <> %s "
-        "GROUP BY c.raw_material_id" + (" FOR SHARE" if lock else ""),
+        "GROUP BY c.raw_material_id" + (shared_lock_clause() if lock else ""),
         (manufacturer_id, exclude_batch_id or 0),
     )
     return {r["raw_material_id"]: Decimal(r["committed"]) for r in rows}

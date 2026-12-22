@@ -49,6 +49,7 @@ from flask import (
     url_for,
 )
 from flask_login import current_user
+import pymysql
 
 from database.db import _connect, execute, query_all, query_one, transaction
 from modules.activity import log_activity
@@ -61,6 +62,7 @@ ACTION_DATA_RESET = "DATA_RESET"
 TOKEN_LIFETIME = 30 * 60  # seconds between the backup question and the confirmation
 BACKUP_NAME = re.compile(r"^coatwise-backup-\d{8}-\d{6}(-\d+)?\.sql$")
 ROWS_PER_INSERT = 200
+MAX_INSERT_CHARS = 4 * 1024 * 1024  # one INSERT statement in the backup
 END_MARKER = "-- End of CoatWise backup"
 
 
@@ -146,7 +148,10 @@ def create_backup(folder=None):
         with conn.cursor() as cur:
             # One consistent snapshot of the whole database.
             cur.execute("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-            cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+            # TiDB does not accept READ ONLY here; the snapshot alone is the same
+            # consistent read, and this backup only reads.
+            read_only = "" if "TiDB" in (conn.server_version or "") else ", READ ONLY"
+            cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT" + read_only)
             cur.execute("SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'")
             tables = [list(r.values())[0] for r in cur.fetchall()]
             counts = {}
@@ -167,13 +172,16 @@ def create_backup(folder=None):
                     out.write(f"-- Table `{table}`: {counts[table]} rows\n")
                     out.write(f"DELETE FROM `{table}`;\n")
                     cur.execute(f"SELECT {column_sql} FROM `{table}`")
-                    batch = []
+                    batch, size = [], 0
                     for row in cur.fetchall():
                         batch.append("(" + ", ".join(conn.escape(row[c]) for c in columns) + ")")
-                        if len(batch) == ROWS_PER_INSERT:
+                        size += len(batch[-1])
+                        # Also split on size, so rows with stored files (photos up to
+                        # about 1 MB each) stay well inside the server's packet limit.
+                        if len(batch) == ROWS_PER_INSERT or size >= MAX_INSERT_CHARS:
                             out.write(f"INSERT INTO `{table}` ({column_sql}) VALUES\n"
                                       + ",\n".join(batch) + ";\n")
-                            batch = []
+                            batch, size = [], 0
                     if batch:
                         out.write(f"INSERT INTO `{table}` ({column_sql}) VALUES\n"
                                   + ",\n".join(batch) + ";\n")
@@ -302,9 +310,15 @@ def reset_business_data(admin_id, delete_accounts=False):
                      + (f", {accounts} business accounts removed" if delete_accounts else ""))
     # Fresh numbering for the emptied business tables (after the commit, because
     # ALTER TABLE ends a transaction). Purely a counter; the structure is unchanged.
-    for table in tables:
-        if not query_one(f"SELECT 1 AS x FROM `{table}` LIMIT 1"):
-            execute(f"ALTER TABLE `{table}` AUTO_INCREMENT = 1")
+    # Best effort: the data is already deleted and committed here, so a database
+    # that refuses this (an app user without ALTER, as in the cloud) must not make
+    # the reset look failed or rolled back.
+    try:
+        for table in tables:
+            if not query_one(f"SELECT 1 AS x FROM `{table}` LIMIT 1"):
+                execute(f"ALTER TABLE `{table}` AUTO_INCREMENT = 1")
+    except pymysql.err.MySQLError as exc:
+        current_app.logger.warning("Business data reset: numbering not restarted (%s)", exc)
     return {"tables": deleted, "accounts": accounts, "rows": sum(deleted.values())}
 
 
@@ -365,6 +379,10 @@ def backup():
 @data_reset_bp.route("/skip-backup", methods=["POST"])
 @role_required(ROLE_ADMIN)
 def skip_backup():
+    if current_app.config.get("RESET_REQUIRE_BACKUP_DOWNLOAD"):
+        flash("On this server a reset needs a backup that you have downloaded. "
+              "Nothing was deleted.", "warning")
+        return redirect(url_for("data_reset.index"))
     _start(None)
     return redirect(url_for("data_reset.confirm"))
 
@@ -388,6 +406,11 @@ def run():
         flash("This reset confirmation is no longer valid. Nothing was deleted; please "
               "start again.", "danger")
         return redirect(url_for("data_reset.index"))
+    if current_app.config.get("RESET_REQUIRE_BACKUP_DOWNLOAD") and not (
+            state["backup"] and state["backup"].get("downloaded")):
+        flash("Download the backup before you confirm the reset (on this server a copy "
+              "kept only on the server can be lost). Nothing was deleted.", "warning")
+        return redirect(url_for("data_reset.confirm"))
     if state["backup"]:
         # The backup chosen at step 1 must still be there and intact.
         path = os.path.join(backup_dir(), state["backup"]["filename"])
@@ -423,5 +446,11 @@ def run():
 def download(filename):
     if not BACKUP_NAME.match(filename):
         abort(404)
-    return send_from_directory(backup_dir(), filename, as_attachment=True,
-                               mimetype="application/sql")
+    response = send_from_directory(backup_dir(), filename, as_attachment=True,
+                                   mimetype="application/sql")
+    state = _state()
+    if state and state["backup"] and state["backup"]["filename"] == filename:
+        # Remember (in the signed session) that this reset's backup was downloaded.
+        state["backup"]["downloaded"] = True
+        session["data_reset"] = state
+    return response

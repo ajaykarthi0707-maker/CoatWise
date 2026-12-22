@@ -14,11 +14,11 @@ notified of new tickets. A user sees only their own tickets.
 import os
 import uuid
 
-from flask import (Blueprint, abort, current_app, flash, redirect, render_template, request,
-                   send_file, url_for)
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from database.db import execute, query_all, query_one, transaction
+from modules import file_store
 from modules.catalog_common import CatalogError
 from modules.notifications import notify, notify_admins
 from modules.role_management import (ROLE_ADMIN, ROLE_DEALER, ROLE_DISTRIBUTOR,
@@ -37,12 +37,6 @@ ATTACHMENT_TYPES = {b"\xff\xd8\xff": ".jpg", b"\x89PNG\r\n\x1a\n": ".png", b"%PD
 PER_PAGE = 25
 
 
-def upload_dir():
-    path = os.path.join(current_app.root_path, "uploads", "support")
-    os.makedirs(path, exist_ok=True)
-    return path
-
-
 def _attachment(file):
     """Validate and store an optional attachment; returns (stored name, original name)."""
     if file is None or not file.filename:
@@ -57,8 +51,7 @@ def _attachment(file):
         raise CatalogError("The attachment must be a JPEG or PNG image or a PDF file.",
                            field={"attachment": "JPEG, PNG or PDF only."})
     name = uuid.uuid4().hex + extension
-    with open(os.path.join(upload_dir(), name), "wb") as fh:
-        fh.write(data)
+    file_store.save("support", name, data)
     original = os.path.basename(file.filename.replace("\\", "/"))[:150] or "attachment" + extension
     return name, original
 
@@ -291,11 +284,9 @@ def attachment(number):
     ticket = _ticket_or_404(number, admin=current_user.role == ROLE_ADMIN)
     if not ticket["attachment_path"]:
         abort(404)
-    path = os.path.join(upload_dir(), os.path.basename(ticket["attachment_path"]))
-    if not os.path.isfile(path):
-        abort(404)
-    return send_file(path, download_name=ticket["attachment_name"] or os.path.basename(path),
-                     as_attachment=ticket["attachment_path"].endswith(".pdf"), max_age=0)
+    stored = os.path.basename(ticket["attachment_path"])
+    return file_store.send("support", stored, download_name=ticket["attachment_name"] or stored,
+                           as_attachment=stored.endswith(".pdf"), max_age=0)
 
 
 # --- Administrator --------------------------------------------------------------------------

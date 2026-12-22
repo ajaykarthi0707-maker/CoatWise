@@ -33,6 +33,8 @@ BUSINESS_TABLES = {
     "refunds", "refund_events",
     # Operating expenses (Profit & Loss): defaults and weekly/monthly entries.
     "operating_expenses", "operating_expense_entries",
+    # Uploaded return photos and support attachments, when kept in the database.
+    "stored_files",
 }
 ROUTES = [("get", "/admin/reset-data"), ("post", "/admin/reset-data/backup"),
           ("post", "/admin/reset-data/skip-backup"), ("get", "/admin/reset-data/confirm"),
@@ -157,7 +159,9 @@ def test_backup_then_reset_then_restore(app, admin, seeded, backups):
                 "refunds", "refund_events",
                 # Empty until the manufacturer enters their own (defaults apply);
                 # batch expenses are no longer entered.
-                "operating_expenses", "operating_expense_entries", "production_expenses"}
+                "operating_expenses", "operating_expense_entries", "production_expenses",
+                # Uploaded files are kept on disk unless FILE_STORAGE is "database".
+                "stored_files"}
     assert all(v for t, v in business_before.items() if t not in optional), business_before
 
     response = admin.post("/admin/reset-data/backup")

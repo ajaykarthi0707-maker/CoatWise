@@ -1375,3 +1375,16 @@ CREATE TABLE IF NOT EXISTS operating_expense_entries (
     CONSTRAINT chk_opex_entries_amount CHECK (amount >= 0),
     CONSTRAINT chk_opex_entries_period CHECK (period_end >= period_start)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+--  stored_files  (uploaded photos and attachments, used when
+--  FILE_STORAGE=database: a cloud host's disk can be wiped on
+--  every restart, the database is kept)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS stored_files (
+    folder      VARCHAR(20)  NOT NULL,
+    name        VARCHAR(64)  NOT NULL,
+    content     MEDIUMBLOB   NOT NULL,
+    created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (folder, name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

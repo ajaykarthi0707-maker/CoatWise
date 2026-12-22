@@ -13,7 +13,12 @@ BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 # environment. Without it, the debug server's automatic restarts keep the
 # values from when it was first started, so editing .env (for example a new
 # DB_PASSWORD) had no effect until the server was stopped by hand.
-load_dotenv(os.path.join(BASE_DIR, ".env.tidb"), override=True)
+#
+# Which settings file: ".env" (local MySQL) unless COATWISE_ENV_FILE names
+# another one, e.g. ".env.tidb" for TiDB Cloud. On a cloud host there is no
+# such file: every setting comes from the host's environment variables.
+ENV_FILE = os.environ.get("COATWISE_ENV_FILE", ".env")
+load_dotenv(os.path.join(BASE_DIR, ENV_FILE), override=True)
 
 
 def _as_bool(value, default=False):
@@ -33,7 +38,29 @@ class Config:
     DB_USER = os.environ.get("DB_USER", "root")
     DB_PASSWORD = os.environ.get("DB_PASSWORD", "")
     DB_NAME = os.environ.get("DB_NAME", "coatwise_db")
-    DB_SSL_CA = os.environ.get("DB_SSL_CA", "")  
+    # TLS (required by TiDB Cloud). DB_SSL_CA: path of a CA certificate file.
+    # DB_SSL=true without DB_SSL_CA uses the certifi CA bundle (works on Linux
+    # hosts). The server certificate and host name are always verified.
+    DB_SSL = _as_bool(os.environ.get("DB_SSL"))
+    DB_SSL_CA = os.environ.get("DB_SSL_CA", "")
+    # Time zone of every database session, e.g. "+05:30" (IST) for TiDB Cloud,
+    # which runs in UTC. Empty: the server's own (local MySQL is already IST).
+    DB_TIME_ZONE = os.environ.get("DB_TIME_ZONE", "")
+
+    # --- Reverse proxy ---------------------------------------------------------
+    # Number of proxies in front of the app on a cloud host (0 = none, local).
+    # Lets the app see the visitor's real IP (login lockout) and https scheme.
+    PROXY_FIX_HOPS = int(os.environ.get("PROXY_FIX_HOPS", "0"))
+
+    # --- Cloud hosting safety ------------------------------------------------------
+    # Where uploaded photos and attachments are kept: "disk" (the uploads folder,
+    # fine locally) or "database" (the stored_files table; needed on a host whose
+    # disk is wiped on every restart, such as Render's free plan).
+    FILE_STORAGE = os.environ.get("FILE_STORAGE", "disk").strip().lower()
+    # true: Reset Business Data deletes nothing until a verified backup has been
+    # downloaded (a backup kept only on the server's disk can be lost there).
+    RESET_REQUIRE_BACKUP_DOWNLOAD = _as_bool(os.environ.get("RESET_REQUIRE_BACKUP_DOWNLOAD"))
+
     # --- Session security ---------------------------------------------------
     SESSION_COOKIE_NAME = "coatwise_session"
     SESSION_COOKIE_HTTPONLY = True
