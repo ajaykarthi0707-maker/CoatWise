@@ -1,10 +1,12 @@
-﻿import subprocess
+﻿import os
+import subprocess
 import re
 from dotenv import dotenv_values
 import pymysql
 
 result = subprocess.check_output(
-    ["python", "migration_order_check.py"],
+    # The helper script sits in the same folder as this one (tools/migration/).
+    ["python", os.path.join(os.path.dirname(os.path.abspath(__file__)), "migration_order_check.py")],
     text=True
 )
 
