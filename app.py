@@ -12,6 +12,8 @@ Create tables:  flask --app app init-db
 Create admin:   flask --app app create-admin
 Demo data:      flask --app app seed-demo   (remove with: flask --app app remove-demo)
 """
+import os
+
 import click
 import pymysql
 from flask import Flask, flash, g, jsonify, redirect, render_template, request, url_for
@@ -78,6 +80,23 @@ def create_app(test_config=None):
             'to a long random value (python -c "import secrets; '
             'print(secrets.token_hex(32))").'
         )
+
+    # A cloud deployment is recognised by any one of these signals, so forgetting
+    # one setting cannot switch the check off: RENDER is set by Render on every
+    # service; the others are the cloud settings documented in the README.
+    cloud = (os.environ.get("RENDER", "").strip().lower() not in ("", "0", "false", "no")
+             or app.config.get("PROXY_FIX_HOPS")
+             or app.config.get("DB_SSL")
+             or app.config.get("FILE_STORAGE") == "database")
+    if cloud:
+        # On a cloud host the database settings must come from its environment:
+        # never fall back to the local defaults (127.0.0.1, root, coatwise_db).
+        # Only the names of missing settings are reported, never any value.
+        missing = [k for k in ("DB_HOST", "DB_USER", "DB_PASSWORD", "DB_NAME")
+                   if not os.environ.get(k) and not (test_config or {}).get(k)]
+        if missing:
+            raise RuntimeError(f"{', '.join(missing)} not set. On the cloud host, set the "
+                               "database settings as environment variables.")
 
     if app.config.get("PROXY_FIX_HOPS"):
         # Behind a cloud host's proxy: take the visitor's IP and https scheme

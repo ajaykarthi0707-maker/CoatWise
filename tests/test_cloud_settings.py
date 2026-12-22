@@ -159,3 +159,54 @@ def test_reset_succeeds_when_the_numbering_cannot_be_restarted(app, admin, seede
     assert not any(business(app).values())
     with app.app_context():
         assert db.query_one("SELECT id FROM activity_log WHERE action = 'DATA_RESET'")
+
+
+# --- Startup safety on a cloud host ---------------------------------------------------------
+DB_SETTINGS = ("DB_HOST", "DB_USER", "DB_PASSWORD", "DB_NAME")
+CLOUD_SIGNALS = ({"RENDER": "true"}, {"PROXY_FIX_HOPS": "1"}, {"DB_SSL": "true"},
+                 {"FILE_STORAGE": "database"})
+
+
+def start(monkeypatch, env, config=None):
+    """create_app() with exactly these environment settings (no .env values), no
+    database connection is made at startup."""
+    import importlib
+
+    import config as config_module
+    from app import create_app
+
+    for key in DB_SETTINGS + ("RENDER", "PROXY_FIX_HOPS", "DB_SSL", "FILE_STORAGE"):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *a, **k: None)  # ignore local .env files
+    importlib.reload(config_module)
+    import app as app_module
+    monkeypatch.setattr(app_module, "Config", config_module.Config)
+    try:
+        return create_app({"SECRET_KEY": "x", **(config or {})})
+    finally:
+        monkeypatch.undo()
+        importlib.reload(config_module)
+
+
+def test_cloud_signals_require_every_database_setting(monkeypatch):
+    for signal in CLOUD_SIGNALS:
+        try:
+            start(monkeypatch, {**signal, "DB_HOST": "db.example.com"})
+            raise AssertionError(f"started without database settings: {signal}")
+        except RuntimeError as exc:
+            message = str(exc)
+            assert "DB_USER, DB_PASSWORD, DB_NAME not set" in message, (signal, message)
+            assert "db.example.com" not in message  # names only, never values
+
+
+def test_cloud_starts_when_every_database_setting_is_given(monkeypatch):
+    env = {"RENDER": "true", "DB_HOST": "db.example.com", "DB_USER": "app",
+           "DB_PASSWORD": "pw", "DB_NAME": "coatwise_demo"}
+    assert start(monkeypatch, env).config["DB_HOST"] == "db.example.com"
+
+
+def test_without_cloud_signals_local_defaults_still_work(monkeypatch):
+    app = start(monkeypatch, {"RENDER": "false"})
+    assert (app.config["DB_HOST"], app.config["DB_NAME"]) == ("127.0.0.1", "coatwise_db")
