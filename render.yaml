@@ -1,0 +1,43 @@
+# Render Blueprint for CoatWise (free web service in Singapore, database on TiDB Cloud).
+# Secret values (sync: false) are typed into the Render dashboard, never stored here.
+services:
+  - type: web
+    name: coatwise
+    runtime: python
+    plan: free
+    region: singapore
+    branch: test
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn "app:create_app()" --bind 0.0.0.0:$PORT --workers 2 --timeout 120
+    healthCheckPath: /
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: TZ
+        value: Asia/Kolkata
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        value: "4000"
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_NAME
+        value: coatwise_demo
+      - key: DB_SSL
+        value: "true"
+      - key: DB_TIME_ZONE
+        value: "+05:30"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: SESSION_COOKIE_SECURE
+        value: "true"
+      - key: PROXY_FIX_HOPS
+        value: "1"
+      - key: APP_BASE_URL
+        sync: false
+      - key: FILE_STORAGE
+        value: database
+      - key: RESET_REQUIRE_BACKUP_DOWNLOAD
+        value: "true"
