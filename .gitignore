@@ -13,6 +13,7 @@ uploads/
 !.env.example
 *.pem
 *.key
+certs/
 
 # --- Python caches and tools ---
 *.pyo
@@ -31,6 +32,7 @@ node_modules/
 *.log
 *.tmp
 *.bak
+*.backup
 *.swp
 .DS_Store
 Thumbs.db

@@ -496,6 +496,39 @@ Set the `MAIL_*` values in `.env` to send reset links by SMTP. While
 the flow can be used in development. Links expire after 30 minutes and work
 once. Set `APP_BASE_URL` in production so links always use your real address.
 
+## Cloud deployment (TiDB Cloud + a Linux host such as Render)
+
+The same code runs locally on MySQL and in the cloud on TiDB Cloud; only the
+settings differ. On the host, set these as **environment variables** (never
+commit real values; `.env` files are ignored by Git):
+
+| Variable | Value |
+| --- | --- |
+| `DB_HOST`, `DB_PORT`, `DB_NAME` | TiDB Cloud endpoint, `4000`, database name |
+| `DB_USER`, `DB_PASSWORD` | a limited application user (SELECT, INSERT, UPDATE, DELETE), not root |
+| `DB_SSL` | `true` (TLS with the certifi CA bundle; certificate and host name verified) |
+| `DB_TIME_ZONE`, `TZ` | `+05:30`, `Asia/Kolkata` (TiDB Cloud runs in UTC) |
+| `SECRET_KEY` | a long random value |
+| `SESSION_COOKIE_SECURE` | `true` |
+| `PROXY_FIX_HOPS` | `1` (one proxy in front of the app) |
+| `FILE_STORAGE` | `database` (the host's disk can be wiped on restart) |
+| `RESET_REQUIRE_BACKUP_DOWNLOAD` | `true` |
+| `APP_BASE_URL` | the public https address |
+
+Build command: `pip install -r requirements.txt`. Start command:
+
+```
+gunicorn "app:create_app()" --bind 0.0.0.0:$PORT --workers 2 --timeout 120
+```
+
+On a cloud host (recognised by Render's own `RENDER` variable, or by any of
+`PROXY_FIX_HOPS`, `DB_SSL` or `FILE_STORAGE=database`), the app refuses to start
+unless `DB_HOST`, `DB_USER`, `DB_PASSWORD` and `DB_NAME` are set, so it never
+falls back to a local database. The error names the missing settings only.
+**Never run `flask init-db` against an existing cloud database.** To run the app
+locally against TiDB, put the settings in `.env.tidb` and use
+`start_coatwise_tidb.bat`.
+
 ## Running the tests
 
 The tests cover the 18 Phase 1 scenarios (`tests/test_phase1.py`) and the
@@ -573,6 +606,7 @@ CoatWise/
 │   ├── order_views.py      Phase 6 pages for every role
 │   ├── orders_api.py       Phase 6 REST API
 │   ├── data_reset.py       Admin business data reset, backup and restore
+│   ├── file_store.py       uploaded photos and attachments (disk or database)
 │   ├── reports.py          Phase 7 analytics, calculated from MySQL
 │   ├── report_views.py     Phase 7 pages, exports and API
 │   ├── report_export.py    Phase 7 PDF and Excel files (standard library only)
