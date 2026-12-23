@@ -1,11 +1,18 @@
 """Login, logout, forgot-password and password reset."""
 import hashlib
+import json
+import re
 import smtplib
 import ssl
 import threading
 import time
+import urllib.error
+import urllib.request
 from collections import deque
 from email.message import EmailMessage
+from email.utils import parseaddr
+
+import certifi
 
 from flask import (
     Blueprint,
@@ -298,44 +305,140 @@ def _send_email(app, message):
         app.logger.exception("Could not send the password reset e-mail.")
 
 
+# --- Brevo transactional e-mail API (HTTPS, port 443) ---------------------------------
+MAIL_PROVIDERS = ("smtp", "brevo")
+BREVO_API_URL = "https://api.brevo.com/v3/smtp/email"
+_RESET_PATH = re.compile(r"/reset-password/[^\s\"'<>]+")
+
+
+def _redact(text, *secrets):
+    """Text safe to log: secrets and reset tokens removed, length capped."""
+    text = str(text)
+    for secret in secrets:
+        if secret:
+            text = text.replace(secret, "[redacted]")
+    return _RESET_PATH.sub("/reset-password/[redacted]", text)[:300]
+
+
+def _brevo_post(url, body, headers, timeout):
+    """POST to the Brevo API. Returns (HTTP status, response text). Tests replace
+    this function, so automated tests never reach the network."""
+    request_ = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    context = ssl.create_default_context(cafile=certifi.where())
+    try:
+        with urllib.request.urlopen(request_, timeout=timeout, context=context) as response:
+            return response.status, response.read(4000).decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:  # 4xx / 5xx: still a readable answer
+        return exc.code, exc.read(4000).decode("utf-8", "replace")
+
+
+def _send_brevo(app, user_id, to_email, to_name, subject, text, reset_url):
+    cfg = app.config
+    api_key = cfg["BREVO_API_KEY"]
+    sender_name, sender_email = parseaddr(cfg["MAIL_DEFAULT_SENDER"] or "")
+    if "@" not in sender_email:
+        app.logger.error(
+            "Could not send the password reset e-mail for user id %s through Brevo: "
+            "MAIL_DEFAULT_SENDER is not a valid sender address.", user_id)
+        return
+
+    sender = {"email": sender_email}
+    if sender_name:
+        sender["name"] = sender_name
+    payload = {
+        "sender": sender,
+        "to": [{"email": to_email, "name": to_name}],
+        "subject": subject,
+        "textContent": text,
+    }
+    headers = {
+        "api-key": api_key,
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    try:
+        status, answer = _brevo_post(
+            BREVO_API_URL, json.dumps(payload).encode("utf-8"), headers, timeout=15)
+    except Exception as exc:  # noqa: BLE001 - network error, timeout, TLS failure
+        # No traceback: only the error type and a redacted message are logged.
+        app.logger.error(
+            "Could not send the password reset e-mail for user id %s through Brevo "
+            "(%s: %s).", user_id, type(exc).__name__, _redact(exc, api_key, reset_url))
+        return
+
+    if 200 <= status < 300:
+        app.logger.info("Password reset e-mail for user id %s accepted by Brevo.", user_id)
+        return
+    try:
+        error = json.loads(answer)
+        detail = f"{error.get('code', '')}: {error.get('message', '')}"
+    except (ValueError, AttributeError):
+        detail = answer
+    app.logger.error(
+        "Could not send the password reset e-mail for user id %s through Brevo "
+        "(HTTP %s, %s).", user_id, status, _redact(detail, api_key, reset_url))
+
+
+def _mail_configured(cfg):
+    if cfg["MAIL_PROVIDER"] == "brevo":
+        return bool(cfg["BREVO_API_KEY"])
+    return bool(cfg["MAIL_SERVER"])
+
+
 def send_reset_email(row, reset_url):
     app = current_app._get_current_object()
-    minutes = app.config["RESET_TOKEN_MAX_AGE"] // 60
+    cfg = app.config
+    minutes = cfg["RESET_TOKEN_MAX_AGE"] // 60
+    provider = cfg["MAIL_PROVIDER"]
 
-    if not app.config["MAIL_SERVER"]:
-        if app.config.get("IS_CLOUD"):
+    if provider not in MAIL_PROVIDERS:
+        app.logger.error(
+            "MAIL_PROVIDER must be smtp or brevo: the password reset e-mail for "
+            "user id %s was not sent.", row["id"])
+        return
+
+    if not _mail_configured(cfg):
+        missing = "BREVO_API_KEY" if provider == "brevo" else "MAIL_SERVER"
+        if cfg.get("IS_CLOUD"):
             # Never write a reset link (or the address) to a cloud host's logs,
             # where anyone who can read them could take over the account.
             app.logger.warning(
-                "SMTP is not configured (MAIL_SERVER is empty): the password reset "
+                "E-mail is not configured (%s is empty): the password reset "
                 "e-mail for user id %s was not sent.",
+                missing,
                 row["id"],
             )
             return
         # Local development only: write the link to the server console so the
-        # flow can still be used without SMTP.
+        # flow can still be used without an e-mail provider.
         app.logger.warning(
-            "SMTP is not configured. Password reset link for %s: %s",
+            "E-mail is not configured (%s is empty). Password reset link for %s: %s",
+            missing,
             row["email"],
             reset_url,
         )
         return
 
-    message = EmailMessage()
-    message["Subject"] = "CoatWise - Reset your password"
-    message["From"] = app.config["MAIL_DEFAULT_SENDER"]
-    message["To"] = row["email"]
-    message.set_content(
-        render_template(
-            "email/reset_password.txt",
-            full_name=row["full_name"],
-            reset_url=reset_url,
-            minutes=minutes,
-        )
+    subject = "CoatWise - Reset your password"
+    text = render_template(
+        "email/reset_password.txt",
+        full_name=row["full_name"],
+        reset_url=reset_url,
+        minutes=minutes,
     )
+    if provider == "brevo":
+        target = _send_brevo
+        args = (app, row["id"], row["email"], row["full_name"], subject, text, reset_url)
+    else:
+        message = EmailMessage()
+        message["Subject"] = subject
+        message["From"] = cfg["MAIL_DEFAULT_SENDER"]
+        message["To"] = row["email"]
+        message.set_content(text)
+        target, args = _send_email, (app, message)
     # Sent in the background so the response time is the same whether or not
     # the address belongs to an account.
-    threading.Thread(target=_send_email, args=(app, message), daemon=True).start()
+    threading.Thread(target=target, args=args, daemon=True).start()
 
 
 class _RequestLimiter:

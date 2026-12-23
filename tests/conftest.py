@@ -31,6 +31,8 @@ def app():
             "DB_NAME": TEST_DB_NAME,
             "WTF_CSRF_ENABLED": False,
             "MAIL_SERVER": "",
+            "MAIL_PROVIDER": "smtp",
+            "BREVO_API_KEY": "",
             "APP_BASE_URL": "",
         }
     )
@@ -67,6 +69,18 @@ def app():
 @pytest.fixture()
 def client(app):
     return app.test_client()
+
+
+@pytest.fixture(autouse=True)
+def no_real_email(monkeypatch):
+    """No test may ever send a real e-mail: real Brevo calls and SMTP
+    connections fail. Tests that check sending replace these with fakes."""
+    def blocked(*args, **kwargs):
+        raise AssertionError("Real e-mail sending is blocked in tests.")
+
+    monkeypatch.setattr(authentication, "_brevo_post", blocked)
+    monkeypatch.setattr(authentication.smtplib, "SMTP", blocked)
+    monkeypatch.setattr(authentication.smtplib, "SMTP_SSL", blocked)
 
 
 @pytest.fixture()

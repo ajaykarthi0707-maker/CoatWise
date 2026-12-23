@@ -103,10 +103,19 @@ def create_app(test_config=None):
             app.logger.warning(
                 "APP_BASE_URL is not set: password-reset links will use the address "
                 "of the incoming request. Set it to the site's public https address.")
-        if not app.config.get("MAIL_SERVER"):
+        if app.config.get("MAIL_PROVIDER") == "brevo":
+            for key in ("BREVO_API_KEY", "MAIL_DEFAULT_SENDER"):
+                if not app.config.get(key):
+                    app.logger.warning(
+                        "%s is not set: password-reset e-mails cannot be sent "
+                        "through Brevo.", key)
+        elif not app.config.get("MAIL_SERVER"):
             app.logger.warning(
                 "MAIL_SERVER is not set: password-reset e-mails cannot be sent. "
                 "Set the MAIL_* environment variables.")
+    if app.config.get("MAIL_PROVIDER") not in ("smtp", "brevo"):
+        app.logger.warning(
+            "MAIL_PROVIDER must be smtp or brevo: password-reset e-mails cannot be sent.")
     # Read by the password reset: on a cloud host reset links are never logged.
     app.config["IS_CLOUD"] = bool(cloud)
 

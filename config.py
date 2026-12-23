@@ -105,8 +105,17 @@ class Config:
     RESET_REQUESTS_PER_EMAIL = int(os.environ.get("RESET_REQUESTS_PER_EMAIL", "3"))
     RESET_REQUESTS_PER_IP = int(os.environ.get("RESET_REQUESTS_PER_IP", "10"))
 
+    # --- E-mail provider ----------------------------------------------------
+    # "smtp" (default; e.g. Gmail for local development) or "brevo" (Brevo's
+    # transactional e-mail API over HTTPS port 443, for hosts such as Render's
+    # free plan that block outbound SMTP ports).
+    MAIL_PROVIDER = (os.environ.get("MAIL_PROVIDER") or "").strip().lower() or "smtp"
+    # Brevo API key (only for MAIL_PROVIDER=brevo). The sender is
+    # MAIL_DEFAULT_SENDER, which must be a sender verified in Brevo.
+    BREVO_API_KEY = (os.environ.get("BREVO_API_KEY") or "").strip()
+
     # --- SMTP (optional) ----------------------------------------------------
-    # Reset e-mails are sent only when MAIL_SERVER is set.
+    # With MAIL_PROVIDER=smtp, reset e-mails are sent only when MAIL_SERVER is set.
     MAIL_SERVER = os.environ.get("MAIL_SERVER", "")
     # An empty (or blank) value, e.g. a key created on the host without one,
     # uses the default instead of stopping the app (port) or turning TLS off.

@@ -300,8 +300,12 @@ CLOUD_ENV = {"RENDER": "true", "DB_HOST": "db.example.com", "DB_USER": "app",
              "DB_PASSWORD": "pw", "DB_NAME": "coatwise_demo"}
 
 
+MAIL_KEYS = ("APP_BASE_URL", "MAIL_SERVER", "MAIL_PASSWORD", "MAIL_USERNAME",
+             "MAIL_DEFAULT_SENDER", "MAIL_PROVIDER", "BREVO_API_KEY")
+
+
 def _start_cloud(monkeypatch, **extra):
-    for key in ("APP_BASE_URL", "MAIL_SERVER", "MAIL_PASSWORD", "MAIL_USERNAME"):
+    for key in MAIL_KEYS:
         monkeypatch.delenv(key, raising=False)
     return start(monkeypatch, {**CLOUD_ENV, **extra})
 
@@ -326,7 +330,7 @@ def test_cloud_startup_is_quiet_when_both_are_set(monkeypatch, caplog):
 
 def test_local_startup_gives_no_cloud_warnings(monkeypatch, caplog):
     caplog.set_level(logging.WARNING)
-    for key in ("APP_BASE_URL", "MAIL_SERVER"):
+    for key in MAIL_KEYS:
         monkeypatch.delenv(key, raising=False)
     app = start(monkeypatch, {"RENDER": "false"})
     assert app.config["IS_CLOUD"] is False

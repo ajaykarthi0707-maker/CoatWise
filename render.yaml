@@ -37,9 +37,16 @@ services:
         value: "1"
       - key: APP_BASE_URL
         sync: false
-      # SMTP for password-reset e-mails. All typed into the Render dashboard
-      # (sync: false), so a Blueprint sync never overwrites them. Render's free
-      # plan blocks outbound ports 25, 465 and 587: use a provider's port 2525.
+      # Password-reset e-mails. All typed into the Render dashboard (sync: false),
+      # so a Blueprint sync never overwrites them. Render's free plan blocks
+      # outbound SMTP ports (25, 465, 587): there use MAIL_PROVIDER=brevo, which
+      # sends through Brevo's HTTPS API (port 443) with BREVO_API_KEY and a
+      # sender verified in Brevo as MAIL_DEFAULT_SENDER. MAIL_SERVER etc. are
+      # only used with MAIL_PROVIDER=smtp.
+      - key: MAIL_PROVIDER
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
       - key: MAIL_SERVER
         sync: false
       - key: MAIL_PORT

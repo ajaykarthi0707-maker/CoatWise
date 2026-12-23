@@ -511,23 +511,42 @@ reveals nothing about which addresses have accounts.
 
 On a cloud host the reset link is **never** written to the logs. If SMTP is
 missing there, only "the e-mail for user id N was not sent" is logged. At
-startup the app logs a warning (and still starts) when `APP_BASE_URL` or
-`MAIL_SERVER` is missing.
+startup the app logs a warning (and still starts) when `APP_BASE_URL` or a
+setting of the chosen e-mail provider is missing.
 
-#### SMTP on Render
+#### E-mail provider
 
-Add these in the Render dashboard (Environment). They are declared in
-`render.yaml` with `sync: false`, so no value is ever stored in Git:
+`MAIL_PROVIDER` chooses how reset e-mails are sent:
 
-| Variable | Example |
+- `smtp` (the default): any SMTP server, e.g. Gmail with an app password for
+  local development (`MAIL_SERVER=smtp.gmail.com`, port 587, TLS).
+- `brevo`: Brevo's transactional e-mail API over HTTPS (port 443). Use it on
+  Render's free plan, which blocks outbound SMTP ports (25, 465, 587).
+
+Either way the e-mail, link, 30-minute expiry, single use and request limits
+are the same. Errors are logged with the HTTP status and Brevo's error code
+only; the API key, reset links and recipient addresses are never logged.
+
+#### E-mail on Render (Brevo)
+
+1. In Brevo: verify a sender (Senders, Domains & Dedicated IPs > Senders),
+   then create an API key (SMTP & API > API Keys). Menu names may change in
+   Brevo's dashboard; the API key starts with `xkeysib-`.
+2. Add these in the Render dashboard (Environment). They are declared in
+   `render.yaml` with `sync: false`, so no value is ever stored in Git:
+
+| Variable | Value |
 | --- | --- |
+| `MAIL_PROVIDER` | `brevo` |
+| `BREVO_API_KEY` | the Brevo API key (`xkeysib-...`) |
+| `MAIL_DEFAULT_SENDER` | the verified sender, e.g. `CoatWise <no-reply@your-domain>` |
 | `APP_BASE_URL` | `https://<your-service>.onrender.com` (no trailing slash) |
-| `MAIL_SERVER` | your provider's SMTP host |
-| `MAIL_PORT` | `2525` on Render's free plan (25, 465 and 587 are blocked there); `587` on a paid plan |
-| `MAIL_USE_TLS` | `true` |
-| `MAIL_USE_SSL` | `false` (`true` only with port 465 on a paid plan, then `MAIL_USE_TLS=false`) |
-| `MAIL_USERNAME`, `MAIL_PASSWORD` | the provider's SMTP login (an app password or SMTP key, not your normal password) |
-| `MAIL_DEFAULT_SENDER` | an address the provider lets you send from, e.g. `CoatWise <no-reply@your-domain>` |
+
+The `MAIL_SERVER`, `MAIL_PORT`, `MAIL_USE_TLS`, `MAIL_USE_SSL`,
+`MAIL_USERNAME` and `MAIL_PASSWORD` keys are only used with
+`MAIL_PROVIDER=smtp` (for example on a paid Render plan) and can stay unset
+with Brevo. At startup on Render the app warns (and still starts) when a
+setting the chosen provider needs is missing.
 
 Changing these never touches the database settings (`DB_*`).
 
@@ -549,7 +568,7 @@ commit real values; `.env` files are ignored by Git):
 | `FILE_STORAGE` | `database` (the host's disk can be wiped on restart) |
 | `RESET_REQUIRE_BACKUP_DOWNLOAD` | `true` |
 | `APP_BASE_URL` | the public https address |
-| `MAIL_*` | SMTP for password-reset e-mails (see [SMTP on Render](#smtp-on-render)) |
+| `MAIL_PROVIDER`, `BREVO_API_KEY`, `MAIL_*` | password-reset e-mails (see [E-mail on Render (Brevo)](#e-mail-on-render-brevo)) |
 
 Build command: `pip install -r requirements.txt`. Start command:
 
