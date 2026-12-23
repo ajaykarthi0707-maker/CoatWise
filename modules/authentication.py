@@ -3,6 +3,8 @@ import hashlib
 import smtplib
 import ssl
 import threading
+import time
+from collections import deque
 from email.message import EmailMessage
 
 from flask import (
@@ -56,6 +58,9 @@ MSG_INACTIVE = "Your account has been deactivated. Please contact the administra
 MSG_RESET_REQUESTED = (
     "If an account is registered with that email address, "
     "a password reset link has been sent to it."
+)
+MSG_RESET_TOO_MANY = (
+    "Too many password reset requests. Please try again in {minutes} minutes."
 )
 MSG_RESET_LINK_INVALID = (
     "This password reset link is invalid or has expired. Please request a new one."
@@ -298,8 +303,17 @@ def send_reset_email(row, reset_url):
     minutes = app.config["RESET_TOKEN_MAX_AGE"] // 60
 
     if not app.config["MAIL_SERVER"]:
-        # SMTP is not configured: write the link to the server console so the
-        # flow can still be used during development.
+        if app.config.get("IS_CLOUD"):
+            # Never write a reset link (or the address) to a cloud host's logs,
+            # where anyone who can read them could take over the account.
+            app.logger.warning(
+                "SMTP is not configured (MAIL_SERVER is empty): the password reset "
+                "e-mail for user id %s was not sent.",
+                row["id"],
+            )
+            return
+        # Local development only: write the link to the server console so the
+        # flow can still be used without SMTP.
         app.logger.warning(
             "SMTP is not configured. Password reset link for %s: %s",
             row["email"],
@@ -324,19 +338,71 @@ def send_reset_email(row, reset_url):
     threading.Thread(target=_send_email, args=(app, message), daemon=True).start()
 
 
+class _RequestLimiter:
+    """Sliding-window request counter kept in this worker's memory.
+
+    No database table is used, so the counts are per app worker and start again
+    when the app restarts; that is enough to stop one visitor flooding an inbox
+    or sending reset e-mails to many addresses.
+    """
+
+    _MAX_KEYS = 10_000
+
+    def __init__(self):
+        self._hits = {}
+        self._lock = threading.Lock()
+
+    def allow(self, key, limit, window_seconds):
+        """Count one request for key. False when key already used its limit
+        within the window (the refused request is not counted). limit <= 0
+        switches the limit off."""
+        if limit <= 0:
+            return True
+        now = time.monotonic()
+        cutoff = now - window_seconds
+        with self._lock:
+            if len(self._hits) > self._MAX_KEYS:
+                self._hits = {k: q for k, q in self._hits.items() if q and q[-1] > cutoff}
+            hits = self._hits.setdefault(key, deque())
+            while hits and hits[0] <= cutoff:
+                hits.popleft()
+            if len(hits) >= limit:
+                return False
+            hits.append(now)
+            return True
+
+
+def _reset_limiter():
+    return current_app.extensions.setdefault("coatwise_reset_limiter", _RequestLimiter())
+
+
 @auth_bp.route("/forgot-password", methods=["GET", "POST"])
 def forgot_password():
     if current_user.is_authenticated:
         return redirect(dashboard_url_for(current_user.role))
 
     if request.method == "POST":
+        cfg = current_app.config
+        minutes = cfg["RESET_REQUEST_WINDOW_MINUTES"]
+        window = minutes * 60
+        limiter = _reset_limiter()
+
+        # Per visitor IP: says so openly, as it reveals nothing about accounts.
+        if not limiter.allow(("ip", _client_ip()), cfg["RESET_REQUESTS_PER_IP"], window):
+            flash(MSG_RESET_TOO_MANY.format(minutes=minutes), "danger")
+            return render_template("forgot_password.html"), 429
+
         email = clean_email(request.form.get("email"))
         if email is None:
             flash("Please enter a valid email address.", "danger")
             return render_template("forgot_password.html"), 400
 
+        # Per email address: counted whether or not an account exists, and when
+        # the limit is reached no e-mail is sent but the visitor sees the usual
+        # message, so the limit cannot be used to discover accounts.
+        within_limit = limiter.allow(("email", email), cfg["RESET_REQUESTS_PER_EMAIL"], window)
         row = query_one("SELECT * FROM users WHERE email = %s", (email,))
-        if row is not None:
+        if row is not None and within_limit:
             send_reset_email(row, _reset_url(generate_reset_token(row)))
 
         # The same message is shown whether or not the account exists.

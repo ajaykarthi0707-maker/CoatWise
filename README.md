@@ -496,6 +496,41 @@ Set the `MAIL_*` values in `.env` to send reset links by SMTP. While
 the flow can be used in development. Links expire after 30 minutes and work
 once. Set `APP_BASE_URL` in production so links always use your real address.
 
+The reset uses no database table: the link is signed with `SECRET_KEY` and
+carries a fingerprint of the current password hash, so it stops working as
+soon as the password changes (single use) or after `RESET_TOKEN_MAX_AGE`
+seconds. Keep `SECRET_KEY` stable: changing it cancels open reset links and
+signs everyone out.
+
+Requests are limited (per app worker, in memory): at most
+`RESET_REQUESTS_PER_EMAIL` reset e-mails (default 3) per address and
+`RESET_REQUESTS_PER_IP` requests (default 10) per visitor IP within
+`RESET_REQUEST_WINDOW_MINUTES` (default 15). Past the per-address limit the
+visitor still sees the usual message but no e-mail is sent, so the limit
+reveals nothing about which addresses have accounts.
+
+On a cloud host the reset link is **never** written to the logs. If SMTP is
+missing there, only "the e-mail for user id N was not sent" is logged. At
+startup the app logs a warning (and still starts) when `APP_BASE_URL` or
+`MAIL_SERVER` is missing.
+
+#### SMTP on Render
+
+Add these in the Render dashboard (Environment). They are declared in
+`render.yaml` with `sync: false`, so no value is ever stored in Git:
+
+| Variable | Example |
+| --- | --- |
+| `APP_BASE_URL` | `https://<your-service>.onrender.com` (no trailing slash) |
+| `MAIL_SERVER` | your provider's SMTP host |
+| `MAIL_PORT` | `2525` on Render's free plan (25, 465 and 587 are blocked there); `587` on a paid plan |
+| `MAIL_USE_TLS` | `true` |
+| `MAIL_USE_SSL` | `false` (`true` only with port 465 on a paid plan, then `MAIL_USE_TLS=false`) |
+| `MAIL_USERNAME`, `MAIL_PASSWORD` | the provider's SMTP login (an app password or SMTP key, not your normal password) |
+| `MAIL_DEFAULT_SENDER` | an address the provider lets you send from, e.g. `CoatWise <no-reply@your-domain>` |
+
+Changing these never touches the database settings (`DB_*`).
+
 ## Cloud deployment (TiDB Cloud + a Linux host such as Render)
 
 The same code runs locally on MySQL and in the cloud on TiDB Cloud; only the
@@ -514,6 +549,7 @@ commit real values; `.env` files are ignored by Git):
 | `FILE_STORAGE` | `database` (the host's disk can be wiped on restart) |
 | `RESET_REQUIRE_BACKUP_DOWNLOAD` | `true` |
 | `APP_BASE_URL` | the public https address |
+| `MAIL_*` | SMTP for password-reset e-mails (see [SMTP on Render](#smtp-on-render)) |
 
 Build command: `pip install -r requirements.txt`. Start command:
 
@@ -573,7 +609,8 @@ QR code, so no webcam is needed.
 - Session cookies are `HttpOnly` and `SameSite=Lax`, expire after 30 minutes
   idle, and a new session is issued at login. Set `SESSION_COOKIE_SECURE=true`
   once the site runs on HTTPS.
-- Forgot-password answers identically whether or not the email exists.
+- Forgot-password answers identically whether or not the email exists, is
+  rate limited per address and per IP, and never logs reset links on a cloud host.
 - Profile forms update only the signed-in user's own name and phone; email,
   company details, role and account status are never read from them.
 - Changing a password needs the current password and signs out other devices.

@@ -37,6 +37,23 @@ services:
         value: "1"
       - key: APP_BASE_URL
         sync: false
+      # SMTP for password-reset e-mails. All typed into the Render dashboard
+      # (sync: false), so a Blueprint sync never overwrites them. Render's free
+      # plan blocks outbound ports 25, 465 and 587: use a provider's port 2525.
+      - key: MAIL_SERVER
+        sync: false
+      - key: MAIL_PORT
+        sync: false
+      - key: MAIL_USE_TLS
+        sync: false
+      - key: MAIL_USE_SSL
+        sync: false
+      - key: MAIL_USERNAME
+        sync: false
+      - key: MAIL_PASSWORD
+        sync: false
+      - key: MAIL_DEFAULT_SENDER
+        sync: false
       - key: FILE_STORAGE
         value: database
       - key: RESET_REQUIRE_BACKUP_DOWNLOAD

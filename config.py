@@ -98,12 +98,20 @@ class Config:
 
     # --- Password reset -----------------------------------------------------
     RESET_TOKEN_MAX_AGE = int(os.environ.get("RESET_TOKEN_MAX_AGE", "1800"))  # 30 min
+    # Forgot-password request limits, counted per app worker in memory (no
+    # database table): at most this many reset e-mails per email address, and
+    # this many requests per visitor IP, within the window.
+    RESET_REQUEST_WINDOW_MINUTES = int(os.environ.get("RESET_REQUEST_WINDOW_MINUTES", "15"))
+    RESET_REQUESTS_PER_EMAIL = int(os.environ.get("RESET_REQUESTS_PER_EMAIL", "3"))
+    RESET_REQUESTS_PER_IP = int(os.environ.get("RESET_REQUESTS_PER_IP", "10"))
 
     # --- SMTP (optional) ----------------------------------------------------
     # Reset e-mails are sent only when MAIL_SERVER is set.
     MAIL_SERVER = os.environ.get("MAIL_SERVER", "")
-    MAIL_PORT = int(os.environ.get("MAIL_PORT", "587"))
-    MAIL_USE_TLS = _as_bool(os.environ.get("MAIL_USE_TLS"), default=True)
+    # An empty (or blank) value, e.g. a key created on the host without one,
+    # uses the default instead of stopping the app (port) or turning TLS off.
+    MAIL_PORT = int((os.environ.get("MAIL_PORT") or "").strip() or "587")
+    MAIL_USE_TLS = _as_bool((os.environ.get("MAIL_USE_TLS") or "").strip() or None, default=True)
     MAIL_USE_SSL = _as_bool(os.environ.get("MAIL_USE_SSL"))
     MAIL_USERNAME = os.environ.get("MAIL_USERNAME", "")
     MAIL_PASSWORD = os.environ.get("MAIL_PASSWORD", "")

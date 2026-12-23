@@ -97,6 +97,18 @@ def create_app(test_config=None):
         if missing:
             raise RuntimeError(f"{', '.join(missing)} not set. On the cloud host, set the "
                                "database settings as environment variables.")
+        # Password reset needs these, but the rest of the site does not, so a
+        # missing one is a warning, never a reason to stop the app starting.
+        if not app.config.get("APP_BASE_URL"):
+            app.logger.warning(
+                "APP_BASE_URL is not set: password-reset links will use the address "
+                "of the incoming request. Set it to the site's public https address.")
+        if not app.config.get("MAIL_SERVER"):
+            app.logger.warning(
+                "MAIL_SERVER is not set: password-reset e-mails cannot be sent. "
+                "Set the MAIL_* environment variables.")
+    # Read by the password reset: on a cloud host reset links are never logged.
+    app.config["IS_CLOUD"] = bool(cloud)
 
     if app.config.get("PROXY_FIX_HOPS"):
         # Behind a cloud host's proxy: take the visitor's IP and https scheme
