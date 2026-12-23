@@ -540,6 +540,7 @@ only; the API key, reset links and recipient addresses are never logged.
 | `MAIL_PROVIDER` | `brevo` |
 | `BREVO_API_KEY` | the Brevo API key (`xkeysib-...`) |
 | `MAIL_DEFAULT_SENDER` | the verified sender, e.g. `CoatWise <no-reply@your-domain>` |
+| `MAIL_SENDER_NAME` | optional: the name shown as the sender; empty or missing means `CoatWise` |
 | `APP_BASE_URL` | `https://<your-service>.onrender.com` (no trailing slash) |
 
 The `MAIL_SERVER`, `MAIL_PORT`, `MAIL_USE_TLS`, `MAIL_USE_SSL`,

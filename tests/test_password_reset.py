@@ -301,7 +301,7 @@ CLOUD_ENV = {"RENDER": "true", "DB_HOST": "db.example.com", "DB_USER": "app",
 
 
 MAIL_KEYS = ("APP_BASE_URL", "MAIL_SERVER", "MAIL_PASSWORD", "MAIL_USERNAME",
-             "MAIL_DEFAULT_SENDER", "MAIL_PROVIDER", "BREVO_API_KEY")
+             "MAIL_DEFAULT_SENDER", "MAIL_PROVIDER", "BREVO_API_KEY", "MAIL_SENDER_NAME")
 
 
 def _start_cloud(monkeypatch, **extra):
@@ -335,3 +335,41 @@ def test_local_startup_gives_no_cloud_warnings(monkeypatch, caplog):
     app = start(monkeypatch, {"RENDER": "false"})
     assert app.config["IS_CLOUD"] is False
     assert "is not set" not in caplog.text
+
+
+# --- Sender display name ---------------------------------------------------------------------
+@pytest.mark.parametrize("sender", ["no-reply@test.invalid",
+                                    "ajayproject0707 <no-reply@test.invalid>"])
+def test_smtp_sender_name_is_coatwise(actions, app, client, fake_smtp, sender):
+    """A bare address, or one with a mailbox name, is still shown as CoatWise."""
+    app.config["MAIL_DEFAULT_SENDER"] = sender
+    actions.approved_user("DEALER", "dealer@example.com")
+    client.post("/forgot-password", data={"email": "dealer@example.com"})
+    [message] = fake_smtp.sent
+    assert message["From"] == "CoatWise <no-reply@test.invalid>"
+    assert message["From"].addresses[0].display_name == "CoatWise"
+    assert message["From"].addresses[0].addr_spec == "no-reply@test.invalid"
+
+
+def test_smtp_sender_name_can_be_configured(actions, app, client, fake_smtp):
+    app.config["MAIL_SENDER_NAME"] = "CoatWise Support"
+    actions.approved_user("DEALER", "dealer@example.com")
+    client.post("/forgot-password", data={"email": "dealer@example.com"})
+    assert fake_smtp.sent[0]["From"] == "CoatWise Support <no-reply@test.invalid>"
+
+
+@pytest.mark.parametrize("value, expected", [(None, "CoatWise"), ("", "CoatWise"),
+                                             ("   ", "CoatWise"), ("CoatWise Support", "CoatWise Support")])
+def test_sender_name_setting_defaults_to_coatwise(monkeypatch, value, expected):
+    import importlib
+    import config as config_module
+    if value is None:
+        monkeypatch.delenv("MAIL_SENDER_NAME", raising=False)
+    else:
+        monkeypatch.setenv("MAIL_SENDER_NAME", value)
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *a, **k: False)
+    try:
+        assert importlib.reload(config_module).Config.MAIL_SENDER_NAME == expected
+    finally:
+        monkeypatch.undo()
+        importlib.reload(config_module)

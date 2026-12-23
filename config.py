@@ -125,6 +125,9 @@ class Config:
     MAIL_USERNAME = os.environ.get("MAIL_USERNAME", "")
     MAIL_PASSWORD = os.environ.get("MAIL_PASSWORD", "")
     MAIL_DEFAULT_SENDER = os.environ.get("MAIL_DEFAULT_SENDER", "") or MAIL_USERNAME
+    # Display name on reset e-mails (both providers). Empty uses "CoatWise";
+    # a name inside MAIL_DEFAULT_SENDER is replaced by this one.
+    MAIL_SENDER_NAME = (os.environ.get("MAIL_SENDER_NAME") or "").strip() or "CoatWise"
 
     # Limit request bodies (forms only) to 1 MB.
     MAX_CONTENT_LENGTH = 1 * 1024 * 1024

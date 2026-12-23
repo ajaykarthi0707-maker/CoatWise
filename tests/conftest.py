@@ -33,6 +33,7 @@ def app():
             "MAIL_SERVER": "",
             "MAIL_PROVIDER": "smtp",
             "BREVO_API_KEY": "",
+            "MAIL_SENDER_NAME": "CoatWise",
             "APP_BASE_URL": "",
         }
     )

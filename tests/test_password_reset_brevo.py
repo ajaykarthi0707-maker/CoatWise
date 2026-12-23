@@ -101,11 +101,24 @@ def test_reset_email_is_sent_through_the_brevo_api(actions, client, brevo, caplo
     _assert_clean(caplog.text, _token(link), "maker@example.com")
 
 
-def test_sender_without_a_name_is_sent_as_address_only(actions, app, client, brevo):
-    app.config["MAIL_DEFAULT_SENDER"] = "no-reply@coatwise.test.invalid"
+@pytest.mark.parametrize("sender", ["no-reply@coatwise.test.invalid",
+                                    "ajayproject0707 <no-reply@coatwise.test.invalid>"])
+def test_brevo_sender_name_is_always_coatwise(actions, app, client, brevo, sender):
+    """Brevo shows the account's sender name unless the request names one, so
+    the request always carries CoatWise, and the verified address unchanged."""
+    app.config["MAIL_DEFAULT_SENDER"] = sender
     actions.approved_user("DEALER", "dealer@example.com")
     _request_reset(client, "dealer@example.com")
-    assert brevo.calls[0]["payload"]["sender"] == {"email": "no-reply@coatwise.test.invalid"}
+    assert brevo.calls[0]["payload"]["sender"] == {"name": "CoatWise",
+                                                   "email": "no-reply@coatwise.test.invalid"}
+
+
+def test_brevo_sender_name_can_be_configured(actions, app, client, brevo):
+    app.config["MAIL_SENDER_NAME"] = "CoatWise Support"
+    actions.approved_user("DEALER", "dealer@example.com")
+    _request_reset(client, "dealer@example.com")
+    assert brevo.calls[0]["payload"]["sender"] == {"name": "CoatWise Support",
+                                                   "email": "no-reply@coatwise.test.invalid"}
 
 
 @pytest.mark.parametrize("sender", ["", "CoatWise", "not an address"])

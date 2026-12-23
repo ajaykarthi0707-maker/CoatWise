@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 from collections import deque
 from email.message import EmailMessage
-from email.utils import parseaddr
+from email.utils import formataddr, parseaddr
 
 import certifi
 
@@ -332,21 +332,27 @@ def _brevo_post(url, body, headers, timeout):
         return exc.code, exc.read(4000).decode("utf-8", "replace")
 
 
+def _sender(cfg):
+    """(display name, address) for reset e-mails: the address comes from
+    MAIL_DEFAULT_SENDER and the name is always MAIL_SENDER_NAME (CoatWise by
+    default), so the inbox never shows a mailbox or account name instead."""
+    _, address = parseaddr(cfg.get("MAIL_DEFAULT_SENDER") or "")
+    name = (cfg.get("MAIL_SENDER_NAME") or "").strip() or "CoatWise"
+    return name, address
+
+
 def _send_brevo(app, user_id, to_email, to_name, subject, text, reset_url):
     cfg = app.config
     api_key = cfg["BREVO_API_KEY"]
-    sender_name, sender_email = parseaddr(cfg["MAIL_DEFAULT_SENDER"] or "")
+    sender_name, sender_email = _sender(cfg)
     if "@" not in sender_email:
         app.logger.error(
             "Could not send the password reset e-mail for user id %s through Brevo: "
             "MAIL_DEFAULT_SENDER is not a valid sender address.", user_id)
         return
 
-    sender = {"email": sender_email}
-    if sender_name:
-        sender["name"] = sender_name
     payload = {
-        "sender": sender,
+        "sender": {"name": sender_name, "email": sender_email},
         "to": [{"email": to_email, "name": to_name}],
         "subject": subject,
         "textContent": text,
@@ -432,7 +438,10 @@ def send_reset_email(row, reset_url):
     else:
         message = EmailMessage()
         message["Subject"] = subject
-        message["From"] = cfg["MAIL_DEFAULT_SENDER"]
+        sender_name, sender_email = _sender(cfg)
+        # An unparsable sender is passed on unchanged, as before.
+        message["From"] = (formataddr((sender_name, sender_email)) if "@" in sender_email
+                           else cfg["MAIL_DEFAULT_SENDER"])
         message["To"] = row["email"]
         message.set_content(text)
         target, args = _send_email, (app, message)

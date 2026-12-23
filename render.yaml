@@ -61,6 +61,8 @@ services:
         sync: false
       - key: MAIL_DEFAULT_SENDER
         sync: false
+      - key: MAIL_SENDER_NAME
+        sync: false
       - key: FILE_STORAGE
         value: database
       - key: RESET_REQUIRE_BACKUP_DOWNLOAD
